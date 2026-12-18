@@ -99,10 +99,11 @@ func (d *Daemon) handleWorktrees(w http.ResponseWriter, r *http.Request) {
 
 type gitSnapshot struct {
 	sync.Mutex
-	at            time.Time
-	dirty, merged bool
-	branch        string
-	checking      chan struct{}
+	at               time.Time
+	dirty, merged    bool
+	branch           string
+	checking         chan struct{}
+	cancelBackground context.CancelFunc
 }
 
 func (d *Daemon) checkGit(ctx context.Context, it *Item, refresh bool) {
@@ -119,8 +120,9 @@ func (d *Daemon) checkGit(ctx context.Context, it *Item, refresh bool) {
 			}
 			if checking == nil && (it.Checked.IsZero() || time.Since(it.Checked) > time.Second) {
 				snap.checking = make(chan struct{})
+				checkCtx, cancel := context.WithTimeout(d.gitContext, 15*time.Second)
+				snap.cancelBackground = cancel
 				go func(item Item) {
-					checkCtx, cancel := context.WithTimeout(d.gitContext, 15*time.Second)
 					defer cancel()
 					snap.update(checkCtx, item)
 				}(*it)
@@ -133,6 +135,9 @@ func (d *Daemon) checkGit(ctx context.Context, it *Item, refresh bool) {
 			snap.Unlock()
 			it.Dirty, it.Merged, it.Checked = snap.update(ctx, *it)
 			return
+		}
+		if snap.cancelBackground != nil {
+			snap.cancelBackground()
 		}
 		snap.Unlock()
 		select {
@@ -153,6 +158,7 @@ func (snap *gitSnapshot) update(ctx context.Context, it Item) (bool, bool, time.
 	defer snap.Unlock()
 	close(snap.checking)
 	snap.checking = nil
+	snap.cancelBackground = nil
 	if ctx.Err() != nil {
 		return false, false, time.Time{}
 	}
