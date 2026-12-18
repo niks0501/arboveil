@@ -1,9 +1,12 @@
 package onboarding
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -76,7 +79,37 @@ type InitSpec struct {
 	Guard         *config.GuardConfig             `json:"guard,omitempty"`
 }
 
-// Inspect scans repoRoot for stacks, .env keys (masked), live-key hazards, and harness setup.
+var skipWalkDirs = map[string]bool{
+	".git":         true,
+	"node_modules": true,
+	"vendor":       true,
+	".arboveil":    true,
+	"dist":         true,
+	"build":        true,
+	".next":        true,
+	".nuxt":        true,
+	"target":       true,
+	"__pycache__":  true,
+	".venv":        true,
+	"venv":         true,
+	"storage":      true,
+	"tmp":          true,
+	".turbo":       true,
+	".cache":       true,
+	"coverage":     true,
+}
+
+var lockfileManagers = map[string]string{
+	"pnpm-lock.yaml":    "pnpm",
+	"bun.lock":          "bun",
+	"bun.lockb":         "bun",
+	"package-lock.json": "npm",
+	"yarn.lock":         "yarn",
+	"composer.lock":     "composer",
+	"uv.lock":           "uv",
+}
+
+// Inspect scans repoRoot (including nested monorepo packages) for stacks, .env keys (masked), live-key hazards, and harness setup.
 func Inspect(repoRoot string, masker *redact.Masker) (*InspectReport, error) {
 	if masker == nil {
 		masker = redact.NewMasker()
@@ -85,107 +118,131 @@ func Inspect(repoRoot string, masker *redact.Masker) (*InspectReport, error) {
 		Project:           gitwt.Slug(filepath.Base(repoRoot)),
 		RepoRoot:          repoRoot,
 		HasConfig:         fileExists(filepath.Join(repoRoot, config.ConfigFileName)),
+		Stacks:            []string{},
+		PackageManagers:   []string{},
+		Lockfiles:         []string{},
+		DepPaths:          []string{},
+		EnvFiles:          []EnvFileFact{},
+		LiveKeyWarnings:   []redact.LiveKeyFinding{},
+		DetectedHarnesses: []string{},
 		SuggestedDatabase: "none",
 		SuggestedServices: map[string]config.ServiceConfig{},
-		LiveKeyWarnings:   []redact.LiveKeyFinding{},
+		Questions:         []Question{},
 	}
 
 	stackSet := map[string]bool{}
 	pmSet := map[string]bool{}
 	depSet := map[string]bool{}
+	lockSet := map[string]bool{}
+	var envCandidates []string
+	var sqliteFiles []string
 
-	// Detect PHP / Laravel
-	if fileExists(filepath.Join(repoRoot, "artisan")) || fileExists(filepath.Join(repoRoot, "composer.json")) {
-		stackSet["php"] = true
-		if fileExists(filepath.Join(repoRoot, "artisan")) {
-			stackSet["laravel"] = true
-			report.SuggestedServices["api"] = config.ServiceConfig{
-				Cmd:   "php artisan serve --host=127.0.0.1 --port=${PORT}",
-				Ready: "http://127.0.0.1:${PORT}/up",
-				Route: "/",
-			}
+	const maxWalkDepth = 4
+	_ = filepath.WalkDir(repoRoot, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
 		}
-		if fileExists(filepath.Join(repoRoot, "composer.lock")) {
-			report.Lockfiles = append(report.Lockfiles, "composer.lock")
-			pmSet["composer"] = true
+		rel, relErr := filepath.Rel(repoRoot, path)
+		if relErr != nil {
+			return nil
 		}
-		depSet["vendor"] = true
-	}
+		rel = filepath.ToSlash(rel)
 
-	// Detect Node / Vite / Next.js
-	if pkgBytes, err := os.ReadFile(filepath.Join(repoRoot, "package.json")); err == nil {
-		stackSet["node"] = true
-		depSet["node_modules"] = true
-		pkgStr := string(pkgBytes)
-		if strings.Contains(pkgStr, `"vite"`) || fileExists(filepath.Join(repoRoot, "vite.config.ts")) || fileExists(filepath.Join(repoRoot, "vite.config.js")) {
-			stackSet["vite"] = true
-			report.SuggestedServices["vite"] = config.ServiceConfig{
-				Cmd:   "npm run dev -- --host 127.0.0.1 --port ${PORT} --strictPort",
-				Ready: "tcp://127.0.0.1:${PORT}",
-				HMR:   true,
-			}
+		depth := 0
+		if rel != "." {
+			depth = strings.Count(rel, "/") + 1
 		}
-		if strings.Contains(pkgStr, `"next"`) {
-			stackSet["nextjs"] = true
-			report.SuggestedServices["web"] = config.ServiceConfig{
-				Cmd:   "npm run dev -- --hostname 127.0.0.1 --port ${PORT}",
-				Ready: "http://127.0.0.1:${PORT}",
-				Route: "/",
-			}
-		} else if _, hasAPI := report.SuggestedServices["api"]; !hasAPI {
-			if _, hasWeb := report.SuggestedServices["web"]; !hasWeb {
-				report.SuggestedServices["app"] = config.ServiceConfig{
-					Cmd:   "npm start",
-					Ready: "http://127.0.0.1:${PORT}/health",
-					Route: "/",
+
+		if d.IsDir() {
+			name := d.Name()
+			if rel != "." {
+				if skipWalkDirs[name] || strings.HasPrefix(name, ".") {
+					return filepath.SkipDir
+				}
+				if depth > maxWalkDepth {
+					return filepath.SkipDir
 				}
 			}
+			return nil
 		}
-	}
 
-	for _, lf := range []struct {
-		file string
-		pm   string
-	}{
-		{"pnpm-lock.yaml", "pnpm"},
-		{"bun.lock", "bun"},
-		{"bun.lockb", "bun"},
-		{"package-lock.json", "npm"},
-		{"yarn.lock", "yarn"},
-		{"uv.lock", "uv"},
-	} {
-		if fileExists(filepath.Join(repoRoot, lf.file)) {
-			report.Lockfiles = append(report.Lockfiles, lf.file)
-			pmSet[lf.pm] = true
-			if lf.pm == "uv" {
-				stackSet["python"] = true
+		name := d.Name()
+		relDir := filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel)))
+
+		switch name {
+		case ".env", ".env.example":
+			envCandidates = append(envCandidates, rel)
+		case "artisan":
+			stackSet["php"] = true
+			stackSet["laravel"] = true
+			depSet[relJoin(relDir, "vendor")] = true
+			svcName := scopedServiceName("api", relDir)
+			if _, exists := report.SuggestedServices[svcName]; !exists {
+				svc := config.ServiceConfig{
+					Cmd:   "php artisan serve --host=127.0.0.1 --port=${PORT}",
+					Ready: "http://127.0.0.1:${PORT}/up",
+					Route: "/",
+				}
+				if relDir != "." {
+					svc.Cwd = relDir
+				}
+				report.SuggestedServices[svcName] = svc
+			}
+		case "composer.json":
+			stackSet["php"] = true
+			depSet[relJoin(relDir, "vendor")] = true
+		case "package.json":
+			stackSet["node"] = true
+			depSet[relJoin(relDir, "node_modules")] = true
+			if pkgBytes, rerr := os.ReadFile(path); rerr == nil {
+				inspectPackageJSON(report, stackSet, relDir, string(pkgBytes))
+			}
+		default:
+			if pm, ok := lockfileManagers[name]; ok {
+				lockSet[rel] = true
+				pmSet[pm] = true
+				if pm == "uv" {
+					stackSet["python"] = true
+				}
+			} else if strings.HasSuffix(name, ".sqlite") || strings.HasSuffix(name, ".db") {
+				sqliteFiles = append(sqliteFiles, rel)
 			}
 		}
-	}
+		return nil
+	})
 
-	// Scan common .env locations (root, frontend, backend, api, web)
-	envCandidates := []string{
-		".env", ".env.example",
-		"frontend/.env", "frontend/.env.example",
-		"backend/.env", "backend/.env.example",
-		"web/.env", "web/.env.example",
-	}
+	sortEnvCandidates(envCandidates)
+
+	dbEngines := map[string]bool{}
+	hasExplicitDBName := false
+	hasNonExampleEnv := false
+	hasAnyEnvKey := false
+	hasSensitiveOrLiveKey := false
+
 	for _, rel := range envCandidates {
 		full := filepath.Join(repoRoot, filepath.FromSlash(rel))
 		b, err := os.ReadFile(full)
 		if err != nil {
 			continue
 		}
+		isExample := strings.HasSuffix(rel, ".example")
+		if !isExample {
+			hasNonExampleEnv = true
+		}
 		doc := envfile.Parse(string(b))
 		ef := EnvFileFact{
 			Path:      rel,
-			IsExample: strings.HasSuffix(rel, ".example"),
+			IsExample: isExample,
 		}
 		for _, k := range doc.Keys() {
+			hasAnyEnvKey = true
 			v, _ := doc.Get(k)
 			masker.AddEnv(k, v)
 			sens := redact.IsSensitiveKey(k)
 			pattern, isLive := redact.DetectLiveKey(v)
+			if sens || isLive {
+				hasSensitiveOrLiveKey = true
+			}
 			if isLive {
 				report.LiveKeyWarnings = append(report.LiveKeyWarnings, redact.LiveKeyFinding{
 					File:    rel,
@@ -194,18 +251,30 @@ func Inspect(repoRoot string, masker *redact.Masker) (*InspectReport, error) {
 					Masked:  redact.MaskValue(v),
 				})
 			}
-			// Infer DB mode from DB_CONNECTION / DATABASE_URL
+
 			upperK := strings.ToUpper(k)
-			lowerV := strings.ToLower(v)
+			lowerV := strings.ToLower(strings.TrimSpace(v))
 			if upperK == "DB_CONNECTION" || upperK == "DATABASE_URL" {
 				switch {
 				case strings.Contains(lowerV, "sqlite"):
-					report.SuggestedDatabase = "sqlite-backup"
+					dbEngines["sqlite-backup"] = true
+					if upperK == "DATABASE_URL" && hasURLPath(lowerV) {
+						hasExplicitDBName = true
+					}
 				case strings.Contains(lowerV, "pgsql") || strings.Contains(lowerV, "postgres"):
-					report.SuggestedDatabase = "pg-template"
+					dbEngines["pg-template"] = true
+					if upperK == "DATABASE_URL" && hasURLPath(lowerV) {
+						hasExplicitDBName = true
+					}
 				case strings.Contains(lowerV, "mysql") || strings.Contains(lowerV, "mariadb"):
-					report.SuggestedDatabase = "mysql"
+					dbEngines["mysql"] = true
+					if upperK == "DATABASE_URL" && hasURLPath(lowerV) {
+						hasExplicitDBName = true
+					}
 				}
+			}
+			if upperK == "DB_DATABASE" && strings.TrimSpace(v) != "" {
+				hasExplicitDBName = true
 			}
 
 			hint := ""
@@ -223,17 +292,18 @@ func Inspect(repoRoot string, masker *redact.Masker) (*InspectReport, error) {
 		report.EnvFiles = append(report.EnvFiles, ef)
 	}
 
-	// Also detect SQLite file directly if no DB_CONNECTION was set.
-	if report.SuggestedDatabase == "none" {
-		for _, sq := range []string{"database/database.sqlite", "data/app.sqlite", "dev.db"} {
-			if fileExists(filepath.Join(repoRoot, filepath.FromSlash(sq))) {
-				report.SuggestedDatabase = "sqlite-backup"
+	if len(dbEngines) > 0 {
+		for _, candidate := range []string{"mysql", "pg-template", "sqlite-backup"} {
+			if dbEngines[candidate] {
+				report.SuggestedDatabase = candidate
 				break
 			}
 		}
+	} else if len(sqliteFiles) > 0 {
+		report.SuggestedDatabase = "sqlite-backup"
 	}
 
-	// Detect existing harnesses
+	// Detect existing harnesses.
 	if fileExists(filepath.Join(repoRoot, "AGENTS.md")) {
 		report.DetectedHarnesses = append(report.DetectedHarnesses, "agents-md")
 	}
@@ -243,37 +313,134 @@ func Inspect(repoRoot string, masker *redact.Masker) (*InspectReport, error) {
 	if fileExists(filepath.Join(repoRoot, ".claude", "settings.json")) {
 		report.DetectedHarnesses = append(report.DetectedHarnesses, "claude-code")
 	}
-	if fileExists(filepath.Join(repoRoot, ".pi", "extensions")) {
+	if fileExists(filepath.Join(repoRoot, ".pi", "extensions", "arboveil.ts")) {
 		report.DetectedHarnesses = append(report.DetectedHarnesses, "pi")
+	}
+	if hasGitPostCheckoutHook(repoRoot) {
+		report.DetectedHarnesses = append(report.DetectedHarnesses, "git")
 	}
 
 	report.Stacks = sortedKeys(stackSet)
 	report.PackageManagers = sortedKeys(pmSet)
+	report.Lockfiles = sortedKeys(lockSet)
 	report.DepPaths = sortedKeys(depSet)
 
-	// Build 2-3 Prompt-to-Setup questions for ambiguous choices.
-	report.Questions = []Question{
-		{
-			ID:          "database_mode",
-			Prompt:      "How should arboveil isolate databases across parallel worktrees?",
-			Options:     []string{"sqlite-backup", "pg-template", "mysql", "none"},
-			Recommended: report.SuggestedDatabase,
-		},
-		{
-			ID:          "deps_strategy",
-			Prompt:      "Which dependency isolation strategy should arboveil use?",
-			Options:     []string{"auto", "hash-pool", "store", "cow", "install", "none"},
-			Recommended: "auto",
-		},
-		{
-			ID:          "env_policy",
-			Prompt:      "How should unlisted .env keys be handled when hydrating a worktree?",
-			Options:     []string{"copy-safe", "template-only", "strict"},
-			Recommended: "copy-safe",
-		},
+	// Emit questions only for genuine ambiguities when arboveil.toml does not yet exist.
+	if !report.HasConfig {
+		dbAmbiguous := len(dbEngines) > 1 || (len(dbEngines) == 1 && !hasExplicitDBName && len(sqliteFiles) == 0)
+		if dbAmbiguous {
+			report.Questions = append(report.Questions, Question{
+				ID:          "database_mode",
+				Prompt:      "How should arboveil isolate databases across parallel worktrees?",
+				Options:     []string{"sqlite-backup", "pg-template", "mysql", "none"},
+				Recommended: report.SuggestedDatabase,
+			})
+		}
+
+		if len(report.Lockfiles) > 0 || len(report.DepPaths) > 0 {
+			report.Questions = append(report.Questions, Question{
+				ID:          "deps_strategy",
+				Prompt:      "Which dependency isolation strategy should arboveil use?",
+				Options:     []string{"auto", "hash-pool", "store", "cow", "install", "none"},
+				Recommended: "auto",
+			})
+		}
+
+		if len(report.EnvFiles) > 0 && (hasSensitiveOrLiveKey || len(report.EnvFiles) > 1 || (hasNonExampleEnv && hasAnyEnvKey)) {
+			report.Questions = append(report.Questions, Question{
+				ID:          "env_policy",
+				Prompt:      "How should unlisted .env keys be handled when hydrating a worktree?",
+				Options:     []string{"copy-safe", "template-only", "strict"},
+				Recommended: "copy-safe",
+			})
+		}
 	}
 
 	return report, nil
+}
+
+func inspectPackageJSON(report *InspectReport, stackSet map[string]bool, relDir, pkgStr string) {
+	dirFull := report.RepoRoot
+	if relDir != "." {
+		dirFull = filepath.Join(report.RepoRoot, filepath.FromSlash(relDir))
+	}
+	setCwd := func(s config.ServiceConfig) config.ServiceConfig {
+		if relDir != "." {
+			s.Cwd = relDir
+		}
+		return s
+	}
+
+	if strings.Contains(pkgStr, `"vite"`) || fileExists(filepath.Join(dirFull, "vite.config.ts")) || fileExists(filepath.Join(dirFull, "vite.config.js")) {
+		stackSet["vite"] = true
+		name := scopedServiceName("vite", relDir)
+		report.SuggestedServices[name] = setCwd(config.ServiceConfig{
+			Cmd:   "npm run dev -- --host 127.0.0.1 --port ${PORT} --strictPort",
+			Ready: "tcp://127.0.0.1:${PORT}",
+			HMR:   true,
+		})
+	}
+	if strings.Contains(pkgStr, `"next"`) {
+		stackSet["nextjs"] = true
+		name := scopedServiceName("web", relDir)
+		report.SuggestedServices[name] = setCwd(config.ServiceConfig{
+			Cmd:   "npm run dev -- --hostname 127.0.0.1 --port ${PORT}",
+			Ready: "http://127.0.0.1:${PORT}",
+			Route: "/",
+		})
+	} else if relDir == "." {
+		if _, hasAPI := report.SuggestedServices["api"]; !hasAPI {
+			if _, hasWeb := report.SuggestedServices["web"]; !hasWeb {
+				report.SuggestedServices["app"] = config.ServiceConfig{
+					Cmd:   "npm start",
+					Ready: "http://127.0.0.1:${PORT}/health",
+					Route: "/",
+				}
+			}
+		}
+	}
+}
+
+func scopedServiceName(base, relDir string) string {
+	if relDir == "." || relDir == "" {
+		return base
+	}
+	return gitwt.Slug(relDir) + "-" + base
+}
+
+func relJoin(relDir, elem string) string {
+	if relDir == "." || relDir == "" {
+		return elem
+	}
+	return relDir + "/" + elem
+}
+
+func sortEnvCandidates(paths []string) {
+	sort.Slice(paths, func(i, j int) bool {
+		di := strings.Count(paths[i], "/")
+		dj := strings.Count(paths[j], "/")
+		if di != dj {
+			return di < dj
+		}
+		dirI := filepath.Dir(paths[i])
+		dirJ := filepath.Dir(paths[j])
+		if dirI == dirJ && paths[i] != paths[j] {
+			return !strings.HasSuffix(paths[i], ".example")
+		}
+		return paths[i] < paths[j]
+	})
+}
+
+func hasURLPath(lowerURL string) bool {
+	idx := strings.Index(lowerURL, "://")
+	if idx < 0 {
+		return false
+	}
+	rest := strings.TrimPrefix(lowerURL[idx+3:], "/")
+	if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+		return len(strings.TrimSpace(rest[slash+1:])) > 0
+	}
+	return false
 }
 
 // Init writes arboveil.toml and updates .gitignore deterministically from spec (merging with inspected defaults).
@@ -400,17 +567,43 @@ type IntegrateResult struct {
 const (
 	agentsStartMarker = "<!-- arboveil:start -->"
 	agentsEndMarker   = "<!-- arboveil:end -->"
+	gitStartMarker    = "# arboveil:start"
+	gitEndMarker      = "# arboveil:end"
 )
 
-// Integrate generates universal agent skill and working-agreement files (.agents/skills/arboveil/SKILL.md and AGENTS.md).
+// Integrate generates universal agent skill, AGENTS.md, Claude Code hooks, Pi extension, and Git post-checkout hook.
 func Integrate(repoRoot string, harnesses []string) (*IntegrateResult, error) {
 	if len(harnesses) == 0 {
 		harnesses = []string{"universal"}
 	}
-	res := &IntegrateResult{Harnesses: harnesses}
+	var expanded []string
+	seen := map[string]bool{}
+	for _, raw := range harnesses {
+		name := strings.ToLower(strings.TrimSpace(raw))
+		if name == "" {
+			continue
+		}
+		if name == "all" {
+			for _, allName := range []string{"universal", "claude", "pi", "git"} {
+				if !seen[allName] {
+					seen[allName] = true
+					expanded = append(expanded, allName)
+				}
+			}
+			continue
+		}
+		if !seen[name] {
+			seen[name] = true
+			expanded = append(expanded, name)
+		}
+	}
+	if len(expanded) == 0 {
+		expanded = []string{"universal"}
+	}
+	res := &IntegrateResult{Harnesses: expanded}
 
-	for _, h := range harnesses {
-		switch strings.ToLower(strings.TrimSpace(h)) {
+	for _, h := range expanded {
+		switch h {
 		case "universal", "agents", "infinitary", "codex":
 			skillPath := filepath.Join(repoRoot, ".agents", "skills", "arboveil", "SKILL.md")
 			if err := os.MkdirAll(filepath.Dir(skillPath), 0o755); err != nil {
@@ -437,26 +630,76 @@ func Integrate(repoRoot string, harnesses []string) (*IntegrateResult, error) {
 			if err := os.MkdirAll(filepath.Dir(piPath), 0o755); err != nil {
 				return nil, err
 			}
-			piSrc := `// Generated by arboveil integrate
-export const name = "arboveil";
-export const hydrateCommand = ["arboveil", "hydrate", "--json"];
-export const upCommand = ["arboveil", "up", "--json"];
-export const cleanCommand = ["arboveil", "clean", "--json"];
-`
-			if err := os.WriteFile(piPath, []byte(piSrc), 0o644); err != nil {
+			if err := os.WriteFile(piPath, []byte(piExtensionContent), 0o644); err != nil {
 				return nil, err
 			}
 			res.FilesWritten = append(res.FilesWritten, ".pi/extensions/arboveil.ts")
+		case "git":
+			writtenPath, err := integrateGitPostCheckout(repoRoot)
+			if err != nil {
+				return nil, err
+			}
+			res.FilesWritten = append(res.FilesWritten, writtenPath)
 		default:
-			return nil, aperr.New("UNKNOWN_HARNESS", fmt.Sprintf("unsupported harness %q", h), "use --harnesses universal,claude,pi")
+			return nil, aperr.New("UNKNOWN_HARNESS", fmt.Sprintf("unsupported harness %q", h), "use --harnesses universal,claude,pi,git")
 		}
 	}
 	return res, nil
 }
 
+func resolveGitHooksDir(repoRoot string) string {
+	commonDir := filepath.Join(repoRoot, ".git")
+	if wt, err := gitwt.Detect(repoRoot); err == nil && wt.GitCommonDir != "" {
+		commonDir = wt.GitCommonDir
+	}
+	if cfgBytes, err := os.ReadFile(filepath.Join(commonDir, "config")); err == nil && bytes.Contains(bytes.ToLower(cfgBytes), []byte("hookspath")) {
+		cmd := exec.Command("git", "config", "--get", "core.hooksPath")
+		cmd.Dir = repoRoot
+		if out, cerr := cmd.Output(); cerr == nil {
+			if hp := strings.TrimSpace(string(out)); hp != "" {
+				if !filepath.IsAbs(hp) {
+					hp = filepath.Join(repoRoot, filepath.FromSlash(hp))
+				}
+				return filepath.Clean(hp)
+			}
+		}
+	}
+	return filepath.Join(commonDir, "hooks")
+}
+
+func hasGitPostCheckoutHook(repoRoot string) bool {
+	hookPath := filepath.Join(resolveGitHooksDir(repoRoot), "post-checkout")
+	b, err := os.ReadFile(hookPath)
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(b), "arboveil hook post-checkout")
+}
+
+func integrateGitPostCheckout(repoRoot string) (string, error) {
+	hooksDir := resolveGitHooksDir(repoRoot)
+	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
+		return "", err
+	}
+	hookPath := filepath.Join(hooksDir, "post-checkout")
+	if _, err := os.Stat(hookPath); os.IsNotExist(err) {
+		if err := os.WriteFile(hookPath, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			return "", err
+		}
+	}
+	hookBody := "if command -v arboveil >/dev/null 2>&1; then\n  arboveil hook post-checkout \"$@\"\nfi"
+	if err := upsertMarkedBlock(hookPath, gitStartMarker, gitEndMarker, hookBody); err != nil {
+		return "", err
+	}
+	_ = os.Chmod(hookPath, 0o755)
+	if rel, err := filepath.Rel(repoRoot, hookPath); err == nil && !strings.HasPrefix(rel, "..") {
+		return filepath.ToSlash(rel), nil
+	}
+	return filepath.ToSlash(hookPath), nil
+}
+
 // mergeClaudeSettings preserves existing .claude/settings.json keys and hooks, adding arboveil
-// hooks in Claude Code's nested matcher/hooks/type:"command" shape on SessionStart (post-create)
-// and WorktreeRemove without hijacking WorktreeCreate's stdout path contract.
+// quiet hook subcommands on SessionStart (post-create) and WorktreeRemove without hijacking WorktreeCreate's stdout path contract.
 func mergeClaudeSettings(claudePath string) error {
 	if err := os.MkdirAll(filepath.Dir(claudePath), 0o755); err != nil {
 		return err
@@ -476,8 +719,8 @@ func mergeClaudeSettings(claudePath string) error {
 		root["hooks"] = hooksMap
 	}
 
-	upsertClaudeHookEvent(hooksMap, "SessionStart", "arboveil hydrate --json >&2")
-	upsertClaudeHookEvent(hooksMap, "WorktreeRemove", "arboveil clean --json >&2")
+	upsertClaudeHookEvent(hooksMap, "SessionStart", "arboveil hook session-start")
+	upsertClaudeHookEvent(hooksMap, "WorktreeRemove", "arboveil hook worktree-remove")
 
 	b, err := json.MarshalIndent(root, "", "  ")
 	if err != nil {
@@ -630,6 +873,106 @@ func sortedKeys(m map[string]bool) []string {
 	return out
 }
 
+const piExtensionContent = `// Generated by arboveil integrate
+import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
+
+function formatResult(stdout: string, stderr: string, code: number) {
+  const text = stdout.trim() || stderr.trim() || JSON.stringify({ ok: code === 0, exit_code: code });
+  return { content: [{ type: "text" as const, text }] };
+}
+
+export default function arboveilExtension(pi: ExtensionAPI) {
+  // Quietly hydrate worktree runtime when Pi opens a session (no-op when arboveil.toml is absent).
+  pi.on("session_start", async (_event, ctx) => {
+    try {
+      const res = await pi.exec("arboveil", ["hook", "session-start", "--cwd", ctx.cwd], { cwd: ctx.cwd });
+      if (res.code !== 0 && res.stderr.trim()) {
+        ctx.ui?.notify?.("arboveil session-start: " + res.stderr.trim(), "warning");
+      }
+    } catch {
+      // Ignore missing arboveil binary so unrelated repositories stay unaffected.
+    }
+  });
+
+  pi.registerTool({
+    name: "arboveil_up",
+    label: "Arboveil Up",
+    description: "Hydrate the current git worktree and start or reuse isolated services, returning the Verification Manifest JSON.",
+    promptSnippet: "arboveil_up({ restart? }) - start or reuse worktree preview services",
+    parameters: {
+      type: "object",
+      properties: {
+        restart: { type: "boolean", description: "Restart running services instead of reusing healthy instances." },
+      },
+    } as never,
+    async execute(_toolCallId, params: { restart?: boolean }, signal, _onUpdate, ctx) {
+      const args = ["up", "--json", "--cwd", ctx.cwd];
+      if (params?.restart) {
+        args.push("--restart");
+      }
+      const res = await pi.exec("arboveil", args, { cwd: ctx.cwd, signal });
+      return formatResult(res.stdout, res.stderr, res.code);
+    },
+  });
+
+  pi.registerTool({
+    name: "arboveil_status",
+    label: "Arboveil Status",
+    description: "Read the current worktree lease, services, recent 5xx traces, unread inbox count, and isolated browser_profile_dir.",
+    promptSnippet: "arboveil_status() - inspect worktree runtime, 5xx traces, inbox count, and browser_profile_dir",
+    parameters: { type: "object", properties: {} } as never,
+    async execute(_toolCallId, _params, signal, _onUpdate, ctx) {
+      const res = await pi.exec("arboveil", ["status", "--json", "--cwd", ctx.cwd], { cwd: ctx.cwd, signal });
+      return formatResult(res.stdout, res.stderr, res.code);
+    },
+  });
+
+  pi.registerTool({
+    name: "arboveil_trace",
+    label: "Arboveil Trace",
+    description: "Read Proxy Flight Recorder traces and correlated backend stderr lines for this worktree.",
+    promptSnippet: "arboveil_trace({ errors_only? }) - inspect HTTP traces and correlated 5xx stderr",
+    parameters: {
+      type: "object",
+      properties: {
+        errors_only: { type: "boolean", description: "Return only 5xx error traces with correlated stderr." },
+      },
+    } as never,
+    async execute(_toolCallId, params: { errors_only?: boolean }, signal, _onUpdate, ctx) {
+      const args = ["trace", "--json", "--cwd", ctx.cwd];
+      if (params?.errors_only !== false) {
+        args.push("--errors");
+      }
+      const res = await pi.exec("arboveil", args, { cwd: ctx.cwd, signal });
+      return formatResult(res.stdout, res.stderr, res.code);
+    },
+  });
+
+  pi.registerTool({
+    name: "arboveil_inbox",
+    label: "Arboveil Inbox",
+    description: "Read captured local SMTP emails and HTTP webhooks for this worktree.",
+    promptSnippet: "arboveil_inbox() - inspect captured outbound mail and webhooks",
+    parameters: { type: "object", properties: {} } as never,
+    async execute(_toolCallId, _params, signal, _onUpdate, ctx) {
+      const res = await pi.exec("arboveil", ["inbox", "--json", "--cwd", ctx.cwd], { cwd: ctx.cwd, signal });
+      return formatResult(res.stdout, res.stderr, res.code);
+    },
+  });
+
+  pi.registerCommand("arboveil", {
+    description: "Run arboveil subcommands (default: status --json)",
+    handler: async (argsText, ctx) => {
+      const parts = argsText.trim().split(/\s+/).filter(Boolean);
+      const subArgs = parts.length > 0 ? [...parts, "--json", "--cwd", ctx.cwd] : ["status", "--json", "--cwd", ctx.cwd];
+      const res = await pi.exec("arboveil", subArgs, { cwd: ctx.cwd });
+      const msg = (res.stdout || res.stderr).trim();
+      ctx.ui?.notify?.(msg || "arboveil completed", res.code === 0 ? "info" : "warning");
+    },
+  });
+}
+`
+
 const skillMDContent = `---
 name: arboveil
 description: Isolate git worktree runtimes with arboveil (*.localhost origins, supervised processes, safe dependencies, golden DB clones, local mail/webhook inbox, and 5xx tracing).
@@ -640,23 +983,28 @@ description: Isolate git worktree runtimes with arboveil (*.localhost origins, s
 Use ` + "`arboveil`" + ` inside any git worktree to obtain an isolated local preview environment without port, cookie, database, or dependency collisions:
 
 1. **First-time repository setup**:
-   - Run ` + "`arboveil inspect --json`" + ` to inspect stacks, ` + "`.env`" + ` keys, and open questions.
+   - Run ` + "`arboveil inspect --json`" + ` to inspect stacks, monorepo ` + "`.env`" + ` files, and genuine onboarding ambiguities.
    - Run ` + "`arboveil init --from-json <answers.json> --json`" + ` (or ` + "`arboveil init --defaults --json`" + `).
-   - Run ` + "`arboveil doctor --json`" + ` to verify configuration and runtime safety.
-2. **Worktree boot & verification**:
-   - Run ` + "`arboveil up --json`" + ` to hydrate the worktree, start declared services inside an OS-enforced process group/Job Object, wait for readiness probes, and receive the Ready Verification Manifest (` + "`origin`" + `, ` + "`services`" + `, ` + "`database`" + `, ` + "`inbox_url`" + `).
-   - Visit the worktree's isolated ` + "`*.localhost`" + ` URL rather than raw ` + "`localhost:<port>`" + `.
-   - On HTTP 500 errors, run ` + "`arboveil trace --errors --json`" + ` to retrieve the response snippet and correlated backend stderr lines in one call.
+   - Run ` + "`arboveil integrate --harnesses universal,claude,pi,git --json`" + ` to install agent agreements and hooks.
+   - Run ` + "`arboveil doctor --json`" + ` to verify configuration, junction writes, hook JSON, database connectivity, and runtime safety.
+2. **Worktree creation & boot**:
+   - Create and hydrate a new worktree in one call with ` + "`arboveil wt new <branch> --json`" + `.
+   - Run ` + "`arboveil up --json`" + ` to hydrate and start services, or reuse healthy running services idempotently (` + "`\"reused\": true`" + `). Pass ` + "`--restart`" + ` after editing code that does not hot-reload.
+   - Run ` + "`arboveil status --json`" + ` to read the active lease, services, recent 5xx traces, unread inbox count, and isolated ` + "`browser_profile_dir`" + ` in a single call without starting services.
+   - Visit the worktree's isolated ` + "`*.localhost`" + ` URL rather than raw ` + "`localhost:<port>`" + `, and pass ` + "`browser_profile_dir`" + ` as your browser user-data directory so parallel agents keep isolated cookies and storage (close the browser before teardown).
+   - On HTTP 500 errors, check ` + "`arboveil status --json`" + ` or ` + "`arboveil trace --errors --json`" + ` for the response snippet and correlated backend stderr lines.
    - Inspect captured outbound emails and webhooks with ` + "`arboveil inbox --json`" + `.
    - Reset the isolated database to its golden snapshot anytime with ` + "`arboveil db reset --json`" + `.
 3. **Teardown**:
    - Run ` + "`arboveil down --json`" + ` to stop services, or ` + "`arboveil clean --json`" + ` to tear down processes, ephemeral DBs, and safe dependency links.
+   - Run ` + "`arboveil wt rm <branch> --json`" + ` to clean runtime state and remove a worktree safely (refuses if uncommitted or unpushed commits exist unless ` + "`--force`" + ` is passed).
 `
 
 const agentsWorkingAgreement = `## Worktree Runtime Isolation (arboveil)
 
-- Always run ` + "`arboveil up --json`" + ` (or ` + "`arboveil hydrate --json`" + `) before booting or verifying services inside a git worktree.
-- Use the ` + "`*.localhost`" + ` URL returned by ` + "`arboveil up --json`" + ` instead of hardcoded ` + "`localhost:<port>`" + ` ports.
-- Diagnose HTTP 5xx failures via ` + "`arboveil trace --errors --json`" + ` and check captured emails/webhooks via ` + "`arboveil inbox --json`" + `.
-- Never delete worktree dependency directories manually with recursive traversal on Windows; use ` + "`arboveil clean --json`" + `.
+- Run ` + "`arboveil up --json`" + ` inside any git worktree to hydrate and start isolated services; ` + "`up`" + ` is idempotent (` + "`\"reused\": true`" + ` when healthy—pass ` + "`--restart`" + ` only after non-HMR code changes).
+- Use ` + "`arboveil status --json`" + ` to fetch the current Verification Manifest (` + "`origin`" + `, ` + "`services`" + `, ` + "`database`" + `, ` + "`recent_5xx`" + `, ` + "`inbox_unread`" + `, and ` + "`browser_profile_dir`" + `) in one call without restarting services.
+- Visit the ` + "`*.localhost`" + ` URL and pass ` + "`browser_profile_dir`" + ` as the browser user-data directory; close the browser before ` + "`arboveil clean --json`" + ` or ` + "`arboveil wt rm`" + `.
+- Diagnose HTTP 5xx failures via ` + "`arboveil status --json`" + ` or ` + "`arboveil trace --errors --json`" + `, and inspect captured emails/webhooks via ` + "`arboveil inbox --json`" + `.
+- Use ` + "`arboveil wt new <branch>`" + ` and ` + "`arboveil wt rm <branch> [--force]`" + ` to create or safely remove worktrees, and never delete dependency directories manually with recursive traversal on Windows—use ` + "`arboveil clean --json`" + `.
 `

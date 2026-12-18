@@ -1,18 +1,42 @@
 package gitwt
 
 import (
+	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func runGitTest(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	var env []string
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "GIT_AUTHOR_") || strings.HasPrefix(kv, "GIT_COMMITTER_") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	cmd.Env = append(env,
+		"GIT_AUTHOR_NAME=Arboveil Test",
+		"GIT_AUTHOR_EMAIL=test@arboveil.local",
+		"GIT_COMMITTER_NAME=Arboveil Test",
+		"GIT_COMMITTER_EMAIL=test@arboveil.local",
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v in %s failed: %v\n%s", args, dir, err, string(out))
+	}
+	return strings.TrimSpace(string(out))
+}
 
 // Verifies Detect succeeds in a freshly initialized repository with zero commits, falling back to branch HEAD.
 func TestDetectUnbornRepoWithZeroCommits(t *testing.T) {
 	repoDir := t.TempDir()
-	cmd := exec.Command("git", "init")
-	cmd.Dir = repoDir
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git init failed: %v\n%s", err, string(out))
-	}
+	runGitTest(t, repoDir, "init")
 
 	info, err := Detect(repoDir)
 	if err != nil {
@@ -26,5 +50,65 @@ func TestDetectUnbornRepoWithZeroCommits(t *testing.T) {
 	}
 	if !PathEqual(info.WorktreePath, repoDir) || !PathEqual(info.MainRepoPath, repoDir) {
 		t.Fatalf("unexpected paths: wt=%q main=%q repo=%q", info.WorktreePath, info.MainRepoPath, repoDir)
+	}
+}
+
+// Verifies CreateWorktree, FindWorktree, HasUnpushedCommits (upstream, remote, and local-only), and RemoveWorktree.
+func TestWorktreeLifecycleAndUnpushedDetection(t *testing.T) {
+	ctx := context.Background()
+	bareDir := t.TempDir()
+	runGitTest(t, bareDir, "init", "--bare", "-b", "main")
+
+	repoDir := t.TempDir()
+	runGitTest(t, repoDir, "init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, repoDir, "add", "README.md")
+	runGitTest(t, repoDir, "commit", "-m", "init")
+	runGitTest(t, repoDir, "remote", "add", "origin", bareDir)
+	runGitTest(t, repoDir, "push", "-u", "origin", "main")
+
+	wtDir := filepath.Join(t.TempDir(), "wt-feat")
+	created, err := CreateWorktree(ctx, repoDir, "feat/launcher", wtDir, "")
+	if err != nil {
+		t.Fatalf("CreateWorktree failed: %v", err)
+	}
+	if created.Branch != "feat/launcher" || created.IsMain {
+		t.Fatalf("unexpected created worktree info: %+v", created)
+	}
+
+	found, err := FindWorktree(repoDir, "feat/launcher")
+	if err != nil || !PathEqual(found.WorktreePath, wtDir) {
+		t.Fatalf("FindWorktree failed: err=%v found=%+v", err, found)
+	}
+
+	unpushed, err := HasUnpushedCommits(ctx, wtDir, "feat/launcher")
+	if err != nil || unpushed {
+		t.Fatalf("fresh branch from pushed main should not report unpushed commits: unpushed=%v err=%v", unpushed, err)
+	}
+
+	if err := os.WriteFile(filepath.Join(wtDir, "feature.txt"), []byte("work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, wtDir, "add", "feature.txt")
+	runGitTest(t, wtDir, "commit", "-m", "unpushed commit")
+
+	unpushed, err = HasUnpushedCommits(ctx, wtDir, "feat/launcher")
+	if err != nil || !unpushed {
+		t.Fatalf("expected HasUnpushedCommits=true before push, got unpushed=%v err=%v", unpushed, err)
+	}
+
+	runGitTest(t, wtDir, "push", "-u", "origin", "feat/launcher")
+	unpushed, err = HasUnpushedCommits(ctx, wtDir, "feat/launcher")
+	if err != nil || unpushed {
+		t.Fatalf("expected HasUnpushedCommits=false after push, got unpushed=%v err=%v", unpushed, err)
+	}
+
+	if err := RemoveWorktree(ctx, repoDir, wtDir, false); err != nil {
+		t.Fatalf("RemoveWorktree failed: %v", err)
+	}
+	if _, err := FindWorktree(repoDir, "feat/launcher"); err == nil {
+		t.Fatalf("expected FindWorktree to fail after RemoveWorktree")
 	}
 }

@@ -57,7 +57,8 @@ On NTFS, package junctions point to the read-only pool, never the main repositor
 | Goal | `arboveil` commands |
 | --- | --- |
 | Configure a repository | `inspect`, `init`, `integrate`, `doctor` |
-| Start a preview | `up` |
+| Create or remove a worktree | `wt new <branch>`, `wt rm <branch> [--force]` |
+| Start a preview | `up`, `status` |
 | Investigate or retest | `logs`, `trace --errors`, `inbox`, `db reset`, `exec` |
 | Stop services or remove runtime artifacts | `down`, `clean` |
 
@@ -67,13 +68,14 @@ On NTFS, package junctions point to the read-only pool, never the main repositor
 # Build static binary
 go build -o arboveil ./cmd/arboveil
 
-# Inspect repository and generate arboveil.toml
+# Inspect repository, generate arboveil.toml, and wire harness/Git hooks
 arboveil inspect --json
 arboveil init --defaults --json
-arboveil integrate --json
+arboveil integrate --harnesses universal,claude,pi,git --json
 arboveil doctor --json
 
-# Hydrate and start services inside a git worktree
+# Create and hydrate a worktree, then start or inspect services
+arboveil wt new feat/demo --json
 arboveil up --json
 arboveil status --json
 
@@ -83,9 +85,10 @@ arboveil trace --errors --json
 arboveil inbox --json
 arboveil db reset --json
 
-# Stop services or tear down worktree runtime artifacts safely
+# Stop services, clean artifacts, or safely remove a worktree
 arboveil down --json
 arboveil clean --json
+arboveil wt rm feat/demo --json
 ```
 
 ## Configuration: `arboveil.toml` (Schema v2)

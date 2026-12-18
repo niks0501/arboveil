@@ -8,6 +8,7 @@ import (
 	"github.com/niks0501/arboveil/internal/daemon"
 	"github.com/niks0501/arboveil/internal/envfile"
 	"github.com/niks0501/arboveil/internal/gitwt"
+	"github.com/niks0501/arboveil/internal/redact"
 	"github.com/niks0501/arboveil/internal/shell"
 )
 
@@ -20,10 +21,7 @@ func (r *Runner) cmdClean(ctx context.Context, args []string) error {
 
 	// Run pre_clean hooks if config exists.
 	if cfgErr == nil {
-		wtEnv := envfile.Load(wt.WorktreePath, cfg.Env.Files, r.Masker)
-		for _, hook := range cfg.Hooks.PreClean {
-			_ = shell.RunHook(wt.WorktreePath, hook, wtEnv)
-		}
+		runPreCleanHooks(wt.WorktreePath, cfg, r.Masker)
 	}
 
 	port := config.DefaultProxyPort
@@ -51,4 +49,14 @@ func (r *Runner) cmdClean(ctx context.Context, args []string) error {
 	}
 	fmt.Fprintf(r.Stdout, "Cleaned worktree %s\n", wt.Slug)
 	return nil
+}
+
+func runPreCleanHooks(worktreePath string, cfg *config.Config, masker *redact.Masker) {
+	if cfg == nil || len(cfg.Hooks.PreClean) == 0 {
+		return
+	}
+	wtEnv := envfile.Load(worktreePath, cfg.Env.Files, masker)
+	for _, hook := range cfg.Hooks.PreClean {
+		_ = shell.RunHook(worktreePath, hook, wtEnv)
+	}
 }
