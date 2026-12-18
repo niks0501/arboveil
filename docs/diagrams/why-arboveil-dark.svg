@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="316" viewBox="0 0 800 316" font-family="Arial, sans-serif" fill="#f3f8ff">
+  <title>Three worktrees on one host, before and after isolation</title>
+  <rect x="0" y="0" width="800" height="316" rx="14" fill="#111b26" stroke="none"/>
+  <rect x="16" y="16" width="284" height="284" rx="10" fill="#192839" stroke="#385064"/>
+  <text x="36" y="46" font-size="13" fill="#ffab92" font-weight="bold">WITHOUT ARBOVEIL</text>
+  <text x="36" y="76" font-size="18" font-weight="bold">One shared environment</text>
+  <path d="M38 102l8 8m0 -8l-8 8" fill="none" stroke="#ffab92" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="58" y="111" font-size="15">Port :3000 already in use</text>
+  <path d="M38 135l8 8m0 -8l-8 8" fill="none" stroke="#ffab92" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="58" y="144" font-size="15">Cookies cross branches</text>
+  <path d="M38 168l8 8m0 -8l-8 8" fill="none" stroke="#ffab92" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="58" y="177" font-size="15">Servers outlive the worktree</text>
+  <path d="M38 201l8 8m0 -8l-8 8" fill="none" stroke="#ffab92" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="58" y="210" font-size="15">Tests overwrite shared data</text>
+  <path d="M38 234l8 8m0 -8l-8 8" fill="none" stroke="#ffab92" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="58" y="243" font-size="15">NTFS links write into main</text>
+  <path d="M38 267l8 8m0 -8l-8 8" fill="none" stroke="#ffab92" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="58" y="276" font-size="15">Real emails and webhooks</text>
+  <rect x="316" y="16" width="468" height="284" rx="10" fill="#103731" stroke="none"/>
+  <text x="336" y="46" font-size="13" fill="#59e1ba" font-weight="bold">WITH ARBOVEIL</text>
+  <text x="336" y="76" font-size="18" font-weight="bold">One preview per worktree</text>
+  <rect x="334" y="94" width="432" height="44" rx="10" fill="#59e1ba" stroke="none"/>
+  <text x="550" y="122" font-size="18" fill="#111b26" font-weight="bold" text-anchor="middle" font-family="Consolas, monospace">*.localhost:1355</text>
+  <path d="M550 138v17H402v16m148 -16H698v16M550 155v16" fill="none" stroke="#59e1ba" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="334" y="171" width="136" height="111" rx="10" fill="#192839" stroke="#385064"/>
+  <text x="402" y="198" font-size="16" fill="#72cfff" font-weight="bold" text-anchor="middle" font-family="Consolas, monospace">main</text>
+  <text x="402" y="223" font-size="15" fill="#b7cadb" text-anchor="middle">Own port</text>
+  <text x="402" y="245" font-size="15" fill="#b7cadb" text-anchor="middle">DB clone 1</text>
+  <text x="402" y="267" font-size="15" fill="#b7cadb" text-anchor="middle">Local inbox</text>
+  <rect x="482" y="171" width="136" height="111" rx="10" fill="#192839" stroke="#385064"/>
+  <text x="550" y="198" font-size="16" fill="#72cfff" font-weight="bold" text-anchor="middle" font-family="Consolas, monospace">auth</text>
+  <text x="550" y="223" font-size="15" fill="#b7cadb" text-anchor="middle">Own port</text>
+  <text x="550" y="245" font-size="15" fill="#b7cadb" text-anchor="middle">DB clone 2</text>
+  <text x="550" y="267" font-size="15" fill="#b7cadb" text-anchor="middle">Local inbox</text>
+  <rect x="630" y="171" width="136" height="111" rx="10" fill="#192839" stroke="#385064"/>
+  <text x="698" y="198" font-size="16" fill="#72cfff" font-weight="bold" text-anchor="middle" font-family="Consolas, monospace">billing</text>
+  <text x="698" y="223" font-size="15" fill="#b7cadb" text-anchor="middle">Own port</text>
+  <text x="698" y="245" font-size="15" fill="#b7cadb" text-anchor="middle">DB clone 3</text>
+  <text x="698" y="267" font-size="15" fill="#b7cadb" text-anchor="middle">Local inbox</text>
+</svg>

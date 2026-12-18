@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="466" viewBox="0 0 800 466" font-family="Arial, sans-serif" fill="#132d43">
+  <title>The local daemon routes requests and manages separate worktree runtimes</title>
+  <rect x="0" y="0" width="800" height="466" rx="14" fill="#f3f7fa" stroke="none"/>
+  <rect x="16" y="16" width="232" height="70" rx="10" fill="#ffffff" stroke="#cbdae3"/>
+  <text x="30" y="44" font-size="18" font-weight="bold">Browser preview</text>
+  <text x="30" y="69" font-size="14" font-family="Consolas, monospace">auth.shop.localhost:1355</text>
+  <path d="M132 87v22m-5 -5l5 5 5 -5" fill="none" stroke="#006c56" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="260" y="16" width="287" height="70" rx="10" fill="#ffffff" stroke="#cbdae3"/>
+  <text x="274" y="44" font-size="18" font-weight="bold">Inbox UI</text>
+  <text x="274" y="69" font-size="14" font-family="Consolas, monospace">inbox.auth.shop.localhost:1355</text>
+  <path d="M403.5 87v22m-5 -5l5 5 5 -5" fill="none" stroke="#006c56" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="559" y="16" width="225" height="70" rx="10" fill="#ffffff" stroke="#cbdae3"/>
+  <text x="573" y="44" font-size="18" font-weight="bold">Agent or developer</text>
+  <text x="573" y="69" font-size="14" font-family="Consolas, monospace">arboveil up --json</text>
+  <path d="M671.5 87v22m-5 -5l5 5 5 -5" fill="none" stroke="#006c56" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="16" y="112" width="768" height="150" rx="10" fill="#def7ee" stroke="#006c56"/>
+  <text x="32" y="143" font-size="18" fill="#006c56" font-weight="bold">arboveil daemon  ·  :1355</text>
+  <text x="768" y="143" text-anchor="end" font-size="15">Starts on demand  /  Reaps orphaned services</text>
+  <rect x="30" y="159" width="176" height="89" rx="10" fill="#ffffff" stroke="#cbdae3"/>
+  <text x="42" y="184" font-size="16" font-weight="bold">Reverse proxy</text>
+  <text x="42" y="209" font-size="15" fill="#425b6e">HTTP/1.1, HTTP/2</text>
+  <text x="42" y="230" font-size="15" fill="#425b6e">SSE, WS and HMR</text>
+  <rect x="218" y="159" width="176" height="89" rx="10" fill="#ffffff" stroke="#cbdae3"/>
+  <text x="230" y="184" font-size="16" font-weight="bold">Flight recorder</text>
+  <text x="230" y="209" font-size="15" fill="#425b6e">200 requests per</text>
+  <text x="230" y="230" font-size="15" fill="#425b6e">worktree + stderr</text>
+  <rect x="406" y="159" width="176" height="89" rx="10" fill="#ffffff" stroke="#cbdae3"/>
+  <text x="418" y="184" font-size="16" font-weight="bold">SQLite WAL</text>
+  <text x="418" y="209" font-size="15" fill="#425b6e">state.db · leases</text>
+  <text x="418" y="230" font-size="15" fill="#425b6e">Redis slots 1–15</text>
+  <rect x="594" y="159" width="176" height="89" rx="10" fill="#ffffff" stroke="#cbdae3"/>
+  <text x="606" y="184" font-size="16" font-weight="bold">Side-effect guard</text>
+  <text x="606" y="209" font-size="15" fill="#425b6e">SMTP + webhooks</text>
+  <text x="606" y="230" font-size="15" fill="#425b6e">Blocks live keys</text>
+  <path d="M204 263v25m-5 -5l5 5 5 -5" fill="none" stroke="#006c56" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="16" y="291" width="376" height="159" rx="10" fill="#ffffff" stroke="#cbdae3"/>
+  <text x="32" y="320" font-size="18" fill="#006e9f" font-weight="bold">Worktree: auth</text>
+  <text x="311" y="319" font-size="13" fill="#006c56" font-weight="bold">REDIS 1</text>
+  <text x="32" y="349" font-size="15" fill="#425b6e">Win32 Job Object or POSIX setpgid</text>
+  <text x="32" y="375" font-size="15" fill="#425b6e">API + Vite on 127.0.0.1:0</text>
+  <text x="32" y="401" font-size="15" fill="#425b6e">DB clone: SQLite, PostgreSQL or MySQL</text>
+  <text x="32" y="427" font-size="15" fill="#425b6e">Rewritten .env, dependencies and caches</text>
+  <path d="M596 263v25m-5 -5l5 5 5 -5" fill="none" stroke="#006c56" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="408" y="291" width="376" height="159" rx="10" fill="#ffffff" stroke="#cbdae3"/>
+  <text x="424" y="320" font-size="18" fill="#006e9f" font-weight="bold">Worktree: billing</text>
+  <text x="703" y="319" font-size="13" fill="#006c56" font-weight="bold">REDIS 2</text>
+  <text x="424" y="349" font-size="15" fill="#425b6e">Win32 Job Object or POSIX setpgid</text>
+  <text x="424" y="375" font-size="15" fill="#425b6e">API + Vite on 127.0.0.1:0</text>
+  <text x="424" y="401" font-size="15" fill="#425b6e">DB clone: SQLite, PostgreSQL or MySQL</text>
+  <text x="424" y="427" font-size="15" fill="#425b6e">Rewritten .env, dependencies and caches</text>
+</svg>
