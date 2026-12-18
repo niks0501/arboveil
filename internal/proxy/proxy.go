@@ -421,7 +421,7 @@ func (s *Server) upstream(u *url.URL, wtSlug, svcName string, port int) *httputi
 			pr.Out.Header.Set("X-Forwarded-Proto", "http")
 			pr.Out.Header.Set("X-Arboveil-Worktree", wtSlug)
 		},
-		FlushInterval: -1,
+		// ReverseProxy flushes streaming and unknown-length responses immediately.
 		ErrorHandler: func(rw http.ResponseWriter, req *http.Request, err error) {
 			writeProxyError(rw, req, http.StatusBadGateway, "UPSTREAM_UNREACHABLE",
 				fmt.Sprintf("service %q on 127.0.0.1:%d failed: %v", svcName, port, err))

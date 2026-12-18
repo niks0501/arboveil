@@ -59,17 +59,37 @@ func TestLoopbackOverhead(t *testing.T) {
 	send := previewRequests(t)
 	send(false)
 	send(true)
-	var direct, forward []time.Duration
-	for range 1000 {
-		direct = append(direct, send(false))
-		forward = append(forward, send(true))
+	var deltas []time.Duration
+	var allDirect, allForward []time.Duration
+	for window := range 5 {
+		var direct, forward []time.Duration
+		for sample := range 1000 {
+			if (sample+window)%2 == 0 {
+				direct = append(direct, send(false))
+				forward = append(forward, send(true))
+			} else {
+				forward = append(forward, send(true))
+				direct = append(direct, send(false))
+			}
+		}
+		slices.Sort(direct)
+		slices.Sort(forward)
+		delta := forward[989] - direct[989]
+		deltas = append(deltas, delta)
+		allDirect = append(allDirect, direct...)
+		allForward = append(allForward, forward...)
+		t.Logf("window %d: p99 direct %v, routed %v, delta %v", window+1, direct[989], forward[989], delta)
 	}
-	slices.Sort(direct)
-	slices.Sort(forward)
-	delta := forward[989] - direct[989]
-	t.Logf("p99 direct %v, routed %v, delta %v", direct[989], forward[989], delta)
+	// A fixed set of windows keeps one scheduler burst from standing in for sustained proxy overhead.
+	slices.Sort(deltas)
+	delta := deltas[len(deltas)/2]
+	t.Logf("median window p99 delta: %v", delta)
 	limit := time.Millisecond
 	if os.Getenv("ARBOVEIL_LATENCY") == "1" {
+		slices.Sort(allDirect)
+		slices.Sort(allForward)
+		delta = allForward[4949] - allDirect[4949]
+		t.Logf("aggregate p99 delta: %v", delta)
 		limit = 500 * time.Microsecond
 	}
 	if delta >= limit {

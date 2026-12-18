@@ -302,3 +302,38 @@ func mustGet(t *testing.T, client *http.Client, target string) string {
 	b, _ := io.ReadAll(resp.Body)
 	return string(b)
 }
+
+// The preview must deliver event streams before their upstream finishes.
+func TestProxyFlushesEventStream(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: preview ready\n\n")
+		if e := http.NewResponseController(w).Flush(); e != nil {
+			return
+		}
+		<-r.Context().Done()
+	}))
+	defer upstream.Close()
+	proxy := New(0, nil, nil, nil)
+	port, e := proxy.Start()
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer proxy.Shutdown(context.Background())
+	proxy.SetServiceRoute("checkout", "demo", "feature", "api", upstream.Listener.Addr().(*net.TCPAddr).Port, "/", false)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	req, e := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/events", port), nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	req.Host = "feature.demo.localhost"
+	resp, e := http.DefaultClient.Do(req)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer resp.Body.Close()
+	if line, e := bufio.NewReader(resp.Body).ReadString('\n'); e != nil || line != "data: preview ready\n" {
+		t.Fatalf("first event %q: %v", line, e)
+	}
+}
