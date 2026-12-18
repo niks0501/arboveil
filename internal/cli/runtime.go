@@ -16,8 +16,12 @@ import (
 )
 
 func (r *Runner) performHydrate(ctx context.Context, opts daemon.HydrateOptions) (*daemon.Hydration, error) {
+	return r.performHydrateAt(ctx, r.Cwd, opts)
+}
+
+func (r *Runner) performHydrateAt(ctx context.Context, cwd string, opts daemon.HydrateOptions) (*daemon.Hydration, error) {
 	start := time.Now()
-	wt, e := gitwt.Detect(r.Cwd)
+	wt, e := gitwt.Detect(cwd)
 	if e != nil {
 		return nil, e
 	}

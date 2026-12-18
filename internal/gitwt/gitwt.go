@@ -5,11 +5,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"sync/atomic"
@@ -187,22 +189,9 @@ func Detect(cwd string) (*Info, error) {
 					return nil, err
 				}
 			}
-			head, err := os.ReadFile(filepath.Join(dir, "HEAD"))
+			branch, err := readHeadBranch(dir, common)
 			if err != nil {
 				return nil, err
-			}
-			branch := "HEAD"
-			if ref, ok := strings.CutPrefix(strings.TrimSpace(string(head)), "ref: "); ok && strings.HasPrefix(ref, "refs/heads/") && filepath.IsLocal(ref) {
-				if _, e := os.Stat(filepath.Join(common, ref)); e == nil {
-					branch = strings.TrimPrefix(ref, "refs/heads/")
-				} else if packed, e := os.ReadFile(filepath.Join(common, "packed-refs")); e == nil {
-					for _, line := range strings.Split(string(packed), "\n") {
-						if strings.HasSuffix(strings.TrimSpace(line), " "+ref) {
-							branch = strings.TrimPrefix(ref, "refs/heads/")
-							break
-						}
-					}
-				}
 			}
 			original := top
 			top = NormalizePath(top)
@@ -306,7 +295,12 @@ func IsDirty(ctx context.Context, dir string) bool {
 func ListWorktrees(repoPath string) ([]WorktreeEntry, error) {
 	info, e := Detect(repoPath)
 	if e == nil && strings.EqualFold(filepath.Base(info.GitCommonDir), ".git") {
-		entries := []WorktreeEntry{{Path: info.MainRepoPath}}
+		mainBranch, _ := readHeadBranch(info.GitCommonDir, info.GitCommonDir)
+		entries := []WorktreeEntry{{
+			Path:     info.MainRepoPath,
+			Branch:   mainBranch,
+			Detached: mainBranch == "HEAD",
+		}}
 		root := filepath.Join(info.GitCommonDir, "worktrees")
 		dirs, err := os.ReadDir(root)
 		if err != nil && !os.IsNotExist(err) {
@@ -316,15 +310,173 @@ func ListWorktrees(repoPath string) ([]WorktreeEntry, error) {
 			if !dir.IsDir() {
 				continue
 			}
-			marker, err := pointer(filepath.Join(root, dir.Name(), "gitdir"), "")
+			adminDir := filepath.Join(root, dir.Name())
+			marker, err := pointer(filepath.Join(adminDir, "gitdir"), "")
 			if err != nil {
 				return nil, err
 			}
-			entries = append(entries, WorktreeEntry{Path: filepath.Dir(marker)})
+			wtPath := NormalizePath(filepath.Dir(marker))
+			branch, _ := readHeadBranch(adminDir, info.GitCommonDir)
+			_, statErr := os.Stat(wtPath)
+			entries = append(entries, WorktreeEntry{
+				Path:     wtPath,
+				Branch:   branch,
+				Detached: branch == "HEAD",
+				Prunable: os.IsNotExist(statErr),
+			})
 		}
 		return entries, nil
 	}
 	return listWithGit(repoPath)
+}
+
+func readHeadBranch(dir, common string) (string, error) {
+	head, err := os.ReadFile(filepath.Join(dir, "HEAD"))
+	if err != nil {
+		return "", err
+	}
+	branch := "HEAD"
+	if ref, ok := strings.CutPrefix(strings.TrimSpace(string(head)), "ref: "); ok && strings.HasPrefix(ref, "refs/heads/") && filepath.IsLocal(ref) {
+		if _, e := os.Stat(filepath.Join(common, ref)); e == nil {
+			branch = strings.TrimPrefix(ref, "refs/heads/")
+		} else if packed, e := os.ReadFile(filepath.Join(common, "packed-refs")); e == nil {
+			for _, line := range strings.Split(string(packed), "\n") {
+				if strings.HasSuffix(strings.TrimSpace(line), " "+ref) {
+					branch = strings.TrimPrefix(ref, "refs/heads/")
+					break
+				}
+			}
+		}
+	}
+	return branch, nil
+}
+
+// FindWorktree resolves a linked or main worktree in repoPath by branch name, path, or slug.
+func FindWorktree(repoPath, target string) (*Info, error) {
+	info, err := Detect(repoPath)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := ListWorktrees(repoPath)
+	if err != nil {
+		return nil, err
+	}
+	branchTarget := strings.TrimPrefix(strings.TrimSpace(target), "refs/heads/")
+	targetSlug := Slug(branchTarget)
+
+	var slugMatch *WorktreeEntry
+	for i := range entries {
+		e := &entries[i]
+		if e.Branch != "" && e.Branch != "HEAD" && e.Branch == branchTarget {
+			return entryToInfo(info, *e), nil
+		}
+		if PathEqual(e.Path, target) {
+			return entryToInfo(info, *e), nil
+		}
+		if WorktreeSlug(e.Path, e.Branch) == target || (e.Branch != "" && e.Branch != "HEAD" && Slug(e.Branch) == targetSlug) {
+			if slugMatch == nil {
+				slugMatch = e
+			}
+		}
+	}
+	if slugMatch != nil {
+		return entryToInfo(info, *slugMatch), nil
+	}
+	return nil, aperr.New("WORKTREE_NOT_FOUND", fmt.Sprintf("no worktree found for %q", target), "arboveil ls --json")
+}
+
+func entryToInfo(repoInfo *Info, e WorktreeEntry) *Info {
+	return &Info{
+		WorktreePath: NormalizePath(e.Path),
+		MainRepoPath: repoInfo.MainRepoPath,
+		GitCommonDir: repoInfo.GitCommonDir,
+		Branch:       e.Branch,
+		Slug:         WorktreeSlug(e.Path, e.Branch),
+		IsMain:       PathEqual(e.Path, repoInfo.MainRepoPath),
+	}
+}
+
+// HasLocalBranch reports whether refs/heads/<branch> exists in repoPath.
+func HasLocalBranch(ctx context.Context, repoPath, branch string) bool {
+	_, err := runGitContext(ctx, repoPath, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+	return err == nil
+}
+
+// CreateWorktree creates a git worktree at wtPath for branch (creating branch from baseRef if absent).
+func CreateWorktree(ctx context.Context, mainRepoPath, branch, wtPath, baseRef string) (*Info, error) {
+	if HasLocalBranch(ctx, mainRepoPath, branch) {
+		if baseRef != "" {
+			return nil, aperr.New("BRANCH_ALREADY_EXISTS",
+				fmt.Sprintf("branch %q already exists locally; omit --base to check it out", branch),
+				fmt.Sprintf("arboveil wt new %s", branch))
+		}
+		if _, err := runGitContext(ctx, mainRepoPath, "worktree", "add", wtPath, branch); err != nil {
+			return nil, aperr.Wrap(err, "WORKTREE_CREATE_FAILED", fmt.Sprintf("failed to create worktree for %q: %v", branch, err), "git worktree list")
+		}
+	} else {
+		args := []string{"worktree", "add", "-b", branch, wtPath}
+		if baseRef != "" {
+			args = append(args, baseRef)
+		}
+		if _, err := runGitContext(ctx, mainRepoPath, args...); err != nil {
+			return nil, aperr.Wrap(err, "WORKTREE_CREATE_FAILED", fmt.Sprintf("failed to create worktree for %q: %v", branch, err), "git worktree list")
+		}
+	}
+	return Detect(wtPath)
+}
+
+// HasUnpushedCommits reports whether the worktree HEAD has commits not pushed to an upstream/remote (or unmerged into main/master when no remote exists).
+func HasUnpushedCommits(ctx context.Context, worktreePath, branch string) (bool, error) {
+	if _, err := runGitContext(ctx, worktreePath, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"); err == nil {
+		out, err := runGitContext(ctx, worktreePath, "rev-list", "--count", "@{u}..HEAD")
+		if err != nil {
+			return false, err
+		}
+		n, _ := strconv.Atoi(strings.TrimSpace(out))
+		return n > 0, nil
+	}
+
+	remotes, err := runGitContext(ctx, worktreePath, "remote")
+	if err == nil && strings.TrimSpace(remotes) != "" {
+		out, rerr := runGitContext(ctx, worktreePath, "rev-list", "--count", "HEAD", "--not", "--remotes")
+		if rerr != nil {
+			return false, rerr
+		}
+		n, _ := strconv.Atoi(strings.TrimSpace(out))
+		return n > 0, nil
+	}
+
+	for _, base := range []string{"main", "master"} {
+		if branch != base && HasLocalBranch(ctx, worktreePath, base) {
+			out, rerr := runGitContext(ctx, worktreePath, "rev-list", "--count", base+"..HEAD")
+			if rerr != nil {
+				return false, rerr
+			}
+			n, _ := strconv.Atoi(strings.TrimSpace(out))
+			return n > 0, nil
+		}
+	}
+	if branch != "" && branch != "HEAD" {
+		out, rerr := runGitContext(ctx, worktreePath, "rev-list", "--count", "HEAD", "--not", "--exclude=refs/heads/"+branch, "--branches")
+		if rerr == nil {
+			n, _ := strconv.Atoi(strings.TrimSpace(out))
+			return n > 0, nil
+		}
+	}
+	return false, nil
+}
+
+// RemoveWorktree removes the git worktree at wtPath.
+func RemoveWorktree(ctx context.Context, mainRepoPath, wtPath string, force bool) error {
+	args := []string{"worktree", "remove"}
+	if force {
+		args = append(args, "--force")
+	}
+	args = append(args, wtPath)
+	if _, err := runGitContext(ctx, mainRepoPath, args...); err != nil {
+		return aperr.Wrap(err, "WORKTREE_REMOVE_FAILED", fmt.Sprintf("failed to remove git worktree %s: %v", wtPath, err), "arboveil wt rm --force")
+	}
+	return nil
 }
 func listWithGit(repoPath string) ([]WorktreeEntry, error) {
 	out, err := runGit(repoPath, "worktree", "list", "--porcelain")
@@ -411,6 +563,9 @@ func runGitContext(ctx context.Context, dir string, args ...string) (string, err
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return "", fmt.Errorf("%w: %s", err, msg)
+		}
 		return "", err
 	}
 	return strings.TrimSpace(stdout.String()), nil

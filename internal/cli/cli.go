@@ -24,9 +24,10 @@ type Runner struct {
 	IsTTY   bool
 	Masker  *redact.Masker
 	JSONOut bool
-	Cwd     string
-	HomeDir string
-	CfgPath string
+	Cwd         string
+	HomeDir     string
+	CfgPath     string
+	cwdExplicit bool
 }
 
 // NewRunner constructs a default CLI runner wired to OS stdio and auto-detected TTY state.
@@ -126,6 +127,10 @@ func (r *Runner) Run(args []string) int {
 		cmdErr = r.cmdDoctor(ctx, rest)
 	case "clean":
 		cmdErr = r.cmdClean(ctx, rest)
+	case "hook":
+		cmdErr = r.cmdHook(ctx, rest)
+	case "wt":
+		cmdErr = r.cmdWT(ctx, rest)
 	case "daemon":
 		cmdErr = r.cmdDaemon(ctx, rest)
 	default:
@@ -169,8 +174,10 @@ func (r *Runner) extractGlobalFlags(args []string) (string, []string, error) {
 			}
 			i++
 			r.Cwd = args[i]
+			r.cwdExplicit = true
 		case strings.HasPrefix(a, "--cwd="):
 			r.Cwd = strings.TrimPrefix(a, "--cwd=")
+			r.cwdExplicit = true
 		case a == "--home":
 			if i+1 >= len(args) {
 				return "", nil, aperr.New("INVALID_FLAG", "--home requires a path argument", "arboveil --home <path> ...")
@@ -261,6 +268,8 @@ Commands:
   ls [--all] [--refresh] List active worktrees, origins, services, DBs, and git status
   doctor                 Validate config, proxy, NTFS/CoW safety, live keys, and hooks
   clean                  Stop services, drop ephemeral DB, safely unlink junctions & lease
+  wt new|rm <branch>     Create+hydrate or safely remove a git worktree (--force overrides guards)
+  hook <event>           Quiet harness hook runner (session-start | worktree-remove | post-checkout)
   daemon                 Manage the on-demand local daemon (status | stop | --foreground)
 
 Global flags:
