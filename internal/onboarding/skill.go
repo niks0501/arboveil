@@ -97,7 +97,7 @@ func ManageSkill(home, op, targets string, dry bool) (*SkillReport, error) {
 		{claudeSkill, []string{"claude-code"}},
 		{nativeSkill, []string{"antigravity-app", "antigravity-cli", "antigravity-ide"}},
 	} {
-		if !selected[dest.path] && (dest.path == claudeSkill || !selected[sharedSkill] && !selected[nativeSkill]) {
+		if !selected[dest.path] && dest.path == claudeSkill {
 			continue
 		}
 		c, err := readChange(root, dest.path)

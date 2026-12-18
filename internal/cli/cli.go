@@ -317,6 +317,7 @@ Global flags:
   --json                 Emit pure schema-valid JSON on stdout; logs go to stderr
   --cwd <path>           Run as if invoked in <path>
   --home <path>          Override state directory (default: ~/.arboveil or $ARBOVEIL_HOME)
+                         For skill, override the user home unless --user-home is given
   --config <path>        Explicit path to arboveil.toml
 `
 	fmt.Fprint(r.Stdout, usage)

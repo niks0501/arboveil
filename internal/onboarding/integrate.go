@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/niks0501/arboveil/internal/aperr"
+	"github.com/niks0501/arboveil/internal/gitwt"
 )
 
 const (
@@ -20,6 +21,9 @@ fi`
 )
 
 func gitPath(repo string) (string, error) {
+	// Compare the same physical checkout spelling as GitCommonDir, including
+	// when a temporary directory has a symlinked ancestor or short name.
+	repo = gitwt.NormalizePath(repo)
 	path, err := filepath.Rel(repo, filepath.Join(resolveGitHooksDir(repo), "post-checkout"))
 	if err != nil || !filepath.IsLocal(path) {
 		return "", fmt.Errorf("Git hook destination outside checkout")
@@ -274,8 +278,12 @@ func detectIntegrations(repo string) ([]string, map[string]string) {
 	if strings.ReplaceAll(string(read(extension)), "\r\n", "\n") == piExtensionContent {
 		found = append(found, "pi")
 	}
-	if path, err := gitPath(repo); err == nil && bytes.Contains(read(path), []byte(gitStartMarker+"\n"+gitBody+"\n"+gitEndMarker)) {
-		found = append(found, "git")
+	if path, err := gitPath(repo); err == nil {
+		if b := read(path); bytes.Contains(b, []byte(gitStartMarker)) {
+			if _, err := marked(b, gitStartMarker, gitEndMarker, gitBody); err == nil {
+				found = append(found, "git")
+			}
+		}
 	}
 	return found, states
 }

@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -137,7 +139,8 @@ func (r *Runner) cmdDoctor(ctx context.Context, args []string) error {
 			} else {
 				checks = append(checks, checkItem{Name: "live_keys", Status: "ok", Message: "no live production keys detected in .env files"})
 			}
-			for path, state := range rep.SkillStates {
+			for _, path := range slices.Sorted(maps.Keys(rep.SkillStates)) {
+				state := rep.SkillStates[path]
 				if state != "missing" && state != "current" {
 					checks = append(checks, checkItem{Name: "project_skill", Status: "warn", Message: path + ": " + state, Fix: "review the main checkout skill"})
 				}

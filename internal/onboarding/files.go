@@ -75,11 +75,6 @@ func (c change) apply(root *os.Root) error {
 	if bytes.Equal(c.before, c.after) && (c.before == nil) == (c.after == nil) {
 		return nil
 	}
-	if c.after != nil {
-		if err := root.MkdirAll(filepath.Dir(c.name), 0755); err != nil {
-			return err
-		}
-	}
 	now, err := readChange(root, c.name)
 	if err != nil {
 		return err
@@ -89,6 +84,9 @@ func (c change) apply(root *os.Root) error {
 	}
 	if c.after == nil {
 		return root.Remove(c.name)
+	}
+	if err := root.MkdirAll(filepath.Dir(c.name), 0755); err != nil {
+		return err
 	}
 	// Never truncate a user file or write through a hard link.
 	name := c.name

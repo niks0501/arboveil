@@ -16,7 +16,7 @@ const skillUsage = `arboveil skill install|status|update|uninstall --global [--d
   --user-home <absolute directory> (default: OS user home; --home also scopes skill commands)`
 
 func (r *Runner) cmdSkill(args []string) error {
-	if len(args) == 0 || args[0] == "--help" || args[0] == "help" {
+	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
 		fmt.Fprintln(r.Stdout, skillUsage)
 		return nil
 	}
