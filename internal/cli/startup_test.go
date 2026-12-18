@@ -94,7 +94,7 @@ post_hydrate = ["echo prepared >> runs.log"]
 	for _, input := range []string{`{`, fmt.Sprintf(`{"cwd":%q}`, wt), fmt.Sprintf(`{"cwd":%q,"worktree_path":%q,"worktree_path":%q}`, wt, repo, wt), fmt.Sprintf(`{"cwd":%q,"worktree_path":%q,"hook_event_name":"SessionEnd"}`, wt, wt)} {
 		call("worktree-remove", "", []byte(input))
 	}
-	code, out, stderr := runCLI(t, bin, wt, home, "ls", "--json")
+	code, out, stderr := runCLI(t, bin, wt, home, "ls", "--all", "--json")
 	var leases struct{ Count int }
 	if code != 0 || json.Unmarshal([]byte(out), &leases) != nil || leases.Count != 1 {
 		t.Fatal(out, stderr)
