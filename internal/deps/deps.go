@@ -395,9 +395,11 @@ func linkVendorEntries(wtVendor, poolDir string) error {
 
 		// Keep autoload.php, composer/, and bin/ as real per-worktree copies so Composer's
 		// __DIR__ . '/../..' resolves App\ classes and binaries relative to this worktree.
+		// Pass poolDir (the vendor root) as srcRoot so relative vendor/bin/* symlinks (../pkg/bin/tool)
+		// remain links resolving through the worktree's package junctions.
 		if lower == "composer" || lower == "bin" {
 			if entry.IsDir() {
-				if err := copyDirSkippingCaches(srcEntry, dstEntry); err != nil {
+				if err := copyDirRecursive(gitwt.NormalizePath(poolDir), srcEntry, dstEntry, map[string]bool{}); err != nil {
 					_ = cleanManagedDepPath(wtVendor, "entry-links")
 					return err
 				}
@@ -530,6 +532,19 @@ func isWithinDir(target, root string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+func pointsIntoSkippedCache(resolved, srcRoot string) bool {
+	rel, err := filepath.Rel(gitwt.NormalizePath(srcRoot), gitwt.NormalizePath(resolved))
+	if err != nil {
+		return false
+	}
+	for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
+		if seg == ".vite" || seg == ".cache" {
+			return true
+		}
+	}
+	return false
+}
+
 // copyDirRecursive copies src into dst while preserving in-tree relative symlinks (such as POSIX
 // node_modules/.bin/* -> ../pkg/bin/cli.js) and materializing links that escape outside srcRoot
 // (such as npm workspace links pointing back into the main repository).
@@ -586,19 +601,23 @@ func copyDirRecursive(srcRoot, src, dst string, ancestors map[string]bool) error
 				continue
 			}
 
-			// Preserve in-tree relative symlinks (e.g. .bin/vite -> ../vite/bin/vite.js) as links
-			// so POSIX relative require() resolution from .bin binaries keeps working.
-			if isSymlink && rawTarget != "" && !filepath.IsAbs(rawTarget) && isWithinDir(resolved, srcRoot) {
-				if serr := os.Symlink(rawTarget, dstPath); serr == nil {
+			fi, serr := os.Stat(resolved)
+			if serr != nil {
+				continue // skip dangling links cleanly before recreating or copying
+			}
+
+			// Preserve in-tree relative symlinks (e.g. .bin/vite -> ../vite/bin/vite.js) only when
+			// BOTH the link's own path and its resolved target sit inside srcRoot (so relative links
+			// inside a materialized out-of-tree workspace directory do not dangle at their new depth)
+			// and the target does not point into a skipped mutable cache directory (.vite, .cache).
+			if isSymlink && rawTarget != "" && !filepath.IsAbs(rawTarget) &&
+				isWithinDir(srcPath, srcRoot) && isWithinDir(resolved, srcRoot) && !pointsIntoSkippedCache(resolved, srcRoot) {
+				if lerr := os.Symlink(rawTarget, dstPath); lerr == nil {
 					continue
 				}
 				// Fall through to copy if OS forbids unprivileged file symlinks on Windows.
 			}
 
-			fi, serr := os.Stat(resolved)
-			if serr != nil {
-				continue // skip dangling links cleanly
-			}
 			if fi.IsDir() {
 				if err := copyDirRecursive(srcRoot, resolved, dstPath, nextAncestors); err != nil {
 					return err

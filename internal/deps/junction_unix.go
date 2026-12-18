@@ -52,12 +52,16 @@ func UnlinkJunctionSafe(path string) error {
 	return os.Remove(path)
 }
 
-// SetReadOnlyTree removes write permissions across an immutable hash pool directory tree.
+// SetReadOnlyTree removes write permissions across an immutable hash pool directory tree,
+// skipping symlink entries so chmod never traverses or fails on relative links.
 func SetReadOnlyTree(root string) error {
 	var dirs []string
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
 		}
 		if d.IsDir() {
 			dirs = append(dirs, p)
@@ -78,10 +82,14 @@ func SetReadOnlyTree(root string) error {
 	return nil
 }
 
-// ClearReadOnlyTree restores owner write bits so a pool directory can be purged cleanly.
+// ClearReadOnlyTree restores owner write bits so a pool directory can be purged cleanly,
+// skipping symlink entries.
 func ClearReadOnlyTree(root string) error {
 	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
 			return nil
 		}
 		if d.IsDir() {

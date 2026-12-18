@@ -285,6 +285,19 @@ func TestHashPoolRuntimeResolutionNodeHoistedSiblingAndComposerVendor(t *testing
 		t.Fatalf("expected write through vendor/acme junction into pool to fail loudly")
 	}
 
+	// Execute real PHP in wt1 when available to verify Composer's autoload base directory resolves to wt1, not the hash pool.
+	if _, err := exec.LookPath("php"); err == nil {
+		cmd := exec.Command("php", "-r", `echo require "vendor/autoload.php";`)
+		cmd.Dir = wt1
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("PHP failed to execute vendor/autoload.php in wt1: %v\n%s", err, string(out))
+		}
+		if !gitwt.PathEqual(strings.TrimSpace(string(out)), wt1) {
+			t.Fatalf("expected Composer base dir %q, got %q", wt1, strings.TrimSpace(string(out)))
+		}
+	}
+
 	// Verify CleanWorktree cleans both node_modules and vendor without touching pool or main repo.
 	unlinked, err := CleanWorktree(wt1, mainDir, cfg)
 	if err != nil {
