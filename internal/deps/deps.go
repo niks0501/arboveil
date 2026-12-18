@@ -611,7 +611,7 @@ func copyDirRecursive(srcRoot, src, dst string, ancestors map[string]bool) error
 			// inside a materialized out-of-tree workspace directory do not dangle at their new depth)
 			// and the target does not point into a skipped mutable cache directory (.vite, .cache).
 			if isSymlink && rawTarget != "" && !filepath.IsAbs(rawTarget) &&
-				isWithinDir(srcPath, srcRoot) && isWithinDir(resolved, srcRoot) && !pointsIntoSkippedCache(resolved, srcRoot) {
+				isWithinDir(src, srcRoot) && isWithinDir(resolved, srcRoot) && !pointsIntoSkippedCache(resolved, srcRoot) {
 				if lerr := os.Symlink(rawTarget, dstPath); lerr == nil {
 					continue
 				}

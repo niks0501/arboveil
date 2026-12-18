@@ -38,6 +38,11 @@ func TestPOSIXPreservesInTreeBinSymlinksAndSkipsDangling(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustWrite(t, filepath.Join(mainDir, "packages", "ui", "index.js"), "module.exports = 1;\n")
+	// Relative link inside the out-of-tree workspace pointing back into node_modules; must be materialized
+	// rather than recreated at the shallower pool depth where ../../node_modules/... would dangle.
+	if err := os.Symlink("../../node_modules/vite/bin/vite.js", filepath.Join(mainDir, "packages", "ui", "back-to-vite")); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Symlink("../../packages/ui", filepath.Join(mainDir, "node_modules", "ui-ws")); err != nil {
 		t.Fatal(err)
 	}
@@ -82,10 +87,14 @@ func TestPOSIXPreservesInTreeBinSymlinksAndSkipsDangling(t *testing.T) {
 		t.Fatalf("expected dangling symlink .bin/broken to be skipped")
 	}
 
-	// 3. Out-of-tree workspace symlink must be materialized, not left pointing into mainDir.
+	// 3. Out-of-tree workspace symlink and its nested relative link back into node_modules must be materialized.
 	poolWS := filepath.Join(res.Paths[0].PoolPath, "ui-ws")
 	if fi, err := os.Lstat(poolWS); err != nil || fi.Mode()&os.ModeSymlink != 0 {
 		t.Fatalf("expected out-of-tree workspace link materialized as real dir, err=%v", err)
+	}
+	poolBackLink := filepath.Join(poolWS, "back-to-vite")
+	if fi, err := os.Lstat(poolBackLink); err != nil || fi.Mode()&os.ModeSymlink != 0 {
+		t.Fatalf("expected relative link inside materialized workspace dir to be copied as a regular file, err=%v", err)
 	}
 
 	// 4. Composer vendor/bin/run.sh in wt1 must stay a relative symlink resolving through vendor/acme junction.
