@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -137,11 +139,16 @@ func (r *Runner) cmdDoctor(ctx context.Context, args []string) error {
 			} else {
 				checks = append(checks, checkItem{Name: "live_keys", Status: "ok", Message: "no live production keys detected in .env files"})
 			}
-			// Harness integration check
+			for _, path := range slices.Sorted(maps.Keys(rep.SkillStates)) {
+				state := rep.SkillStates[path]
+				if state != "missing" && state != "current" {
+					checks = append(checks, checkItem{Name: "project_skill", Status: "warn", Message: path + ": " + state, Fix: "review the main checkout skill"})
+				}
+			}
 			if len(rep.DetectedHarnesses) > 0 {
-				checks = append(checks, checkItem{Name: "harnesses", Status: "ok", Message: "detected: " + strings.Join(rep.DetectedHarnesses, ", ")})
+				checks = append(checks, checkItem{Name: "harnesses", Status: "ok", Message: "main checkout files detected (not agent loading): " + strings.Join(rep.DetectedHarnesses, ", ")})
 			} else {
-				checks = append(checks, checkItem{Name: "harnesses", Status: "warn", Message: "no agent skill or AGENTS.md integration found", Fix: "arboveil integrate --json"})
+				checks = append(checks, checkItem{Name: "harnesses", Status: "warn", Message: "no Arboveil integration detected in the main checkout", Fix: "arboveil integrate --json"})
 			}
 		}
 	}

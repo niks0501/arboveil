@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/skill.schema.json",
+  "title": "arboveil skill --global --json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ok", "operation", "dry_run", "bundled_version", "bundled_sha256", "copies", "antigravity_native_shadows_shared"],
+  "properties": {
+    "ok": {"const": true},
+    "operation": {"enum": ["install", "status", "update", "uninstall"]},
+    "dry_run": {"type": "boolean"},
+    "bundled_version": {"type": "string", "minLength": 1},
+    "bundled_sha256": {"$ref": "#/$defs/hash"},
+    "antigravity_native_shadows_shared": {"type": "boolean"},
+    "copies": {
+      "type": "array", "minItems": 1, "maxItems": 3,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["path", "visible_to", "state", "action"],
+        "properties": {
+          "path": {"type": "string", "minLength": 1},
+          "visible_to": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+          "state": {"enum": ["missing", "current", "stale", "foreign", "edited", "unsafe"]},
+          "version": {"type": "string"},
+          "sha256": {"$ref": "#/$defs/hash"},
+          "action": {"enum": ["none", "install", "update", "uninstall"]}
+        }
+      }
+    }
+  },
+  "$defs": {"hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}
+}

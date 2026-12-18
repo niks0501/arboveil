@@ -53,6 +53,7 @@ type InspectReport struct {
 	DepPaths          []string                        `json:"dep_paths"`
 	EnvFiles          []EnvFileFact                   `json:"env_files"`
 	LiveKeyWarnings   []redact.LiveKeyFinding         `json:"live_key_warnings"`
+	SkillStates       map[string]string               `json:"skill_states"`
 	DetectedHarnesses []string                        `json:"detected_harnesses"`
 	SuggestedDatabase string                          `json:"suggested_database"`
 	SuggestedServices map[string]config.ServiceConfig `json:"suggested_services"`
@@ -303,22 +304,7 @@ func Inspect(repoRoot string, masker *redact.Masker) (*InspectReport, error) {
 		report.SuggestedDatabase = "sqlite-backup"
 	}
 
-	// Detect existing harnesses.
-	if fileExists(filepath.Join(repoRoot, "AGENTS.md")) {
-		report.DetectedHarnesses = append(report.DetectedHarnesses, "agents-md")
-	}
-	if fileExists(filepath.Join(repoRoot, ".agents", "skills", "arboveil", "SKILL.md")) {
-		report.DetectedHarnesses = append(report.DetectedHarnesses, "arboveil-skill")
-	}
-	if fileExists(filepath.Join(repoRoot, ".claude", "settings.json")) {
-		report.DetectedHarnesses = append(report.DetectedHarnesses, "claude-code")
-	}
-	if fileExists(filepath.Join(repoRoot, ".pi", "extensions", "arboveil.ts")) {
-		report.DetectedHarnesses = append(report.DetectedHarnesses, "pi")
-	}
-	if hasGitPostCheckoutHook(repoRoot) {
-		report.DetectedHarnesses = append(report.DetectedHarnesses, "git")
-	}
+	report.DetectedHarnesses, report.SkillStates = detectIntegrations(repoRoot)
 
 	report.Stacks = sortedKeys(stackSet)
 	report.PackageManagers = sortedKeys(pmSet)
@@ -571,82 +557,6 @@ const (
 	gitEndMarker      = "# arboveil:end"
 )
 
-// Integrate generates universal agent skill, AGENTS.md, Claude Code hooks, Pi extension, and Git post-checkout hook.
-func Integrate(repoRoot string, harnesses []string) (*IntegrateResult, error) {
-	if len(harnesses) == 0 {
-		harnesses = []string{"universal"}
-	}
-	var expanded []string
-	seen := map[string]bool{}
-	for _, raw := range harnesses {
-		name := strings.ToLower(strings.TrimSpace(raw))
-		if name == "" {
-			continue
-		}
-		if name == "all" {
-			for _, allName := range []string{"universal", "claude", "pi", "git"} {
-				if !seen[allName] {
-					seen[allName] = true
-					expanded = append(expanded, allName)
-				}
-			}
-			continue
-		}
-		if !seen[name] {
-			seen[name] = true
-			expanded = append(expanded, name)
-		}
-	}
-	if len(expanded) == 0 {
-		expanded = []string{"universal"}
-	}
-	res := &IntegrateResult{Harnesses: expanded}
-
-	for _, h := range expanded {
-		switch h {
-		case "universal", "agents", "infinitary", "codex":
-			skillPath := filepath.Join(repoRoot, ".agents", "skills", "arboveil", "SKILL.md")
-			if err := os.MkdirAll(filepath.Dir(skillPath), 0o755); err != nil {
-				return nil, err
-			}
-			if err := os.WriteFile(skillPath, []byte(skillMDContent), 0o644); err != nil {
-				return nil, err
-			}
-			res.FilesWritten = append(res.FilesWritten, ".agents/skills/arboveil/SKILL.md")
-
-			agentsPath := filepath.Join(repoRoot, "AGENTS.md")
-			if err := upsertMarkedBlock(agentsPath, agentsStartMarker, agentsEndMarker, agentsWorkingAgreement); err != nil {
-				return nil, err
-			}
-			res.FilesWritten = append(res.FilesWritten, "AGENTS.md")
-		case "claude":
-			claudePath := filepath.Join(repoRoot, ".claude", "settings.json")
-			if err := mergeClaudeSettings(claudePath); err != nil {
-				return nil, err
-			}
-			res.FilesWritten = append(res.FilesWritten, ".claude/settings.json")
-		case "pi":
-			piPath := filepath.Join(repoRoot, ".pi", "extensions", "arboveil.ts")
-			if err := os.MkdirAll(filepath.Dir(piPath), 0o755); err != nil {
-				return nil, err
-			}
-			if err := os.WriteFile(piPath, []byte(piExtensionContent), 0o644); err != nil {
-				return nil, err
-			}
-			res.FilesWritten = append(res.FilesWritten, ".pi/extensions/arboveil.ts")
-		case "git":
-			writtenPath, err := integrateGitPostCheckout(repoRoot)
-			if err != nil {
-				return nil, err
-			}
-			res.FilesWritten = append(res.FilesWritten, writtenPath)
-		default:
-			return nil, aperr.New("UNKNOWN_HARNESS", fmt.Sprintf("unsupported harness %q", h), "use --harnesses universal,claude,pi,git")
-		}
-	}
-	return res, nil
-}
-
 func resolveGitHooksDir(repoRoot string) string {
 	commonDir := filepath.Join(repoRoot, ".git")
 	if wt, err := gitwt.Detect(repoRoot); err == nil && wt.GitCommonDir != "" {
@@ -665,140 +575,6 @@ func resolveGitHooksDir(repoRoot string) string {
 		}
 	}
 	return filepath.Join(commonDir, "hooks")
-}
-
-func hasGitPostCheckoutHook(repoRoot string) bool {
-	hookPath := filepath.Join(resolveGitHooksDir(repoRoot), "post-checkout")
-	b, err := os.ReadFile(hookPath)
-	if err != nil {
-		return false
-	}
-	return strings.Contains(string(b), "arboveil hook post-checkout")
-}
-
-func integrateGitPostCheckout(repoRoot string) (string, error) {
-	hooksDir := resolveGitHooksDir(repoRoot)
-	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
-		return "", err
-	}
-	hookPath := filepath.Join(hooksDir, "post-checkout")
-	if _, err := os.Stat(hookPath); os.IsNotExist(err) {
-		if err := os.WriteFile(hookPath, []byte("#!/bin/sh\n"), 0o755); err != nil {
-			return "", err
-		}
-	}
-	hookBody := "if command -v arboveil >/dev/null 2>&1; then\n  arboveil hook post-checkout \"$@\"\nfi"
-	if err := upsertMarkedBlock(hookPath, gitStartMarker, gitEndMarker, hookBody); err != nil {
-		return "", err
-	}
-	_ = os.Chmod(hookPath, 0o755)
-	if rel, err := filepath.Rel(repoRoot, hookPath); err == nil && !strings.HasPrefix(rel, "..") {
-		return filepath.ToSlash(rel), nil
-	}
-	return filepath.ToSlash(hookPath), nil
-}
-
-// mergeClaudeSettings preserves existing .claude/settings.json keys and hooks, adding arboveil
-// quiet hook subcommands on SessionStart (post-create) and WorktreeRemove without hijacking WorktreeCreate's stdout path contract.
-func mergeClaudeSettings(claudePath string) error {
-	if err := os.MkdirAll(filepath.Dir(claudePath), 0o755); err != nil {
-		return err
-	}
-	root := map[string]any{}
-	if existingBytes, err := os.ReadFile(claudePath); err == nil && len(strings.TrimSpace(string(existingBytes))) > 0 {
-		if err := json.Unmarshal(existingBytes, &root); err != nil {
-			return aperr.Wrap(err, "CLAUDE_SETTINGS_INVALID",
-				fmt.Sprintf("existing %s is not valid JSON: %v", claudePath, err),
-				"fix JSON syntax in .claude/settings.json before running arboveil integrate")
-		}
-	}
-
-	hooksMap, ok := root["hooks"].(map[string]any)
-	if !ok || hooksMap == nil {
-		hooksMap = map[string]any{}
-		root["hooks"] = hooksMap
-	}
-
-	upsertClaudeHookEvent(hooksMap, "SessionStart", "arboveil hook session-start")
-	upsertClaudeHookEvent(hooksMap, "WorktreeRemove", "arboveil hook worktree-remove")
-
-	b, err := json.MarshalIndent(root, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(claudePath, append(b, '\n'), 0o644)
-}
-
-func upsertClaudeHookEvent(hooksMap map[string]any, eventName, command string) {
-	entry := map[string]any{
-		"matcher": "",
-		"hooks": []any{
-			map[string]any{
-				"type":    "command",
-				"command": command,
-			},
-		},
-	}
-
-	var existing []any
-	if raw, ok := hooksMap[eventName].([]any); ok {
-		for _, item := range raw {
-			if containsArboveilCommand(item) {
-				continue
-			}
-			existing = append(existing, item)
-		}
-	}
-	hooksMap[eventName] = append(existing, entry)
-}
-
-func containsArboveilCommand(item any) bool {
-	m, ok := item.(map[string]any)
-	if !ok {
-		return false
-	}
-	if cmd, ok := m["command"].(string); ok && strings.Contains(cmd, "arboveil ") {
-		return true
-	}
-	if nested, ok := m["hooks"].([]any); ok {
-		for _, h := range nested {
-			if hm, ok := h.(map[string]any); ok {
-				if cmd, ok := hm["command"].(string); ok && strings.Contains(cmd, "arboveil ") {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
-
-func upsertMarkedBlock(path, startMarker, endMarker, body string) error {
-	block := startMarker + "\n" + strings.TrimSpace(body) + "\n" + endMarker + "\n"
-	existingBytes, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return os.WriteFile(path, []byte(block), 0o644)
-		}
-		return err
-	}
-	existing := string(existingBytes)
-	startIdx := strings.Index(existing, startMarker)
-	endIdx := strings.Index(existing, endMarker)
-	if startIdx >= 0 && endIdx > startIdx {
-		endIdx += len(endMarker)
-		if endIdx < len(existing) && existing[endIdx] == '\n' {
-			endIdx++
-		}
-		updated := existing[:startIdx] + block + existing[endIdx:]
-		return os.WriteFile(path, []byte(updated), 0o644)
-	}
-	if len(existing) > 0 && !strings.HasSuffix(existing, "\n") {
-		existing += "\n"
-	}
-	if len(existing) > 0 {
-		existing += "\n"
-	}
-	return os.WriteFile(path, []byte(existing+block), 0o644)
 }
 
 func ensureGitignoreEntries(repoRoot string, entries []string) bool {
@@ -971,37 +747,6 @@ export default function arboveilExtension(pi: ExtensionAPI) {
     },
   });
 }
-`
-
-const skillMDContent = `---
-name: arboveil
-description: Isolate git worktree runtimes with arboveil (*.localhost origins, supervised processes, safe dependencies, golden DB clones, local mail/webhook inbox, and 5xx tracing).
----
-
-# arboveil Worktree Runtime
-
-Use ` + "`arboveil`" + ` inside any git worktree to obtain an isolated local preview environment without port, cookie, database, or dependency collisions:
-
-1. **First-time repository setup**:
-   - Run ` + "`arboveil inspect --json`" + ` to inspect stacks, monorepo ` + "`.env`" + ` files, and genuine onboarding ambiguities.
-   - Run ` + "`arboveil init --from-json <answers.json> --json`" + ` (or ` + "`arboveil init --defaults --json`" + `).
-   - Run ` + "`arboveil integrate --harnesses universal,claude,pi,git --json`" + ` to install agent agreements and hooks.
-   - Run ` + "`arboveil doctor --json`" + ` to verify configuration, junction writes, hook JSON, database connectivity, and runtime safety.
-2. **Worktree creation & boot**:
-   - Create and hydrate a new worktree in one call with ` + "`arboveil wt new <branch> --json`" + `.
-   - Run ` + "`arboveil up --json`" + ` to hydrate and start services, or reuse healthy running services idempotently (` + "`\"reused\": true`" + `). Pass ` + "`--restart`" + ` after editing code that does not hot-reload.
-   - Run ` + "`arboveil status --json`" + ` to read the active lease, services, recent 5xx traces, unread inbox count, and isolated ` + "`browser_profile_dir`" + ` in a single call without starting services.
-   - Visit the worktree's isolated ` + "`*.localhost`" + ` URL rather than raw ` + "`localhost:<port>`" + `, and pass ` + "`browser_profile_dir`" + ` as your browser user-data directory so parallel agents keep isolated cookies and storage (close the browser before teardown).
-   - On HTTP 500 errors, check ` + "`arboveil status --json`" + ` or ` + "`arboveil trace --errors --json`" + ` for the response snippet and correlated backend stderr lines.
-   - Inspect captured outbound emails and webhooks with ` + "`arboveil inbox --json`" + `.
-   - Reset the isolated database to its golden snapshot anytime with ` + "`arboveil db reset --json`" + `.
-3. **Teardown**:
-   - Run ` + "`arboveil down --json`" + ` to stop services, or ` + "`arboveil clean --json`" + ` to tear down processes, ephemeral DBs, and safe dependency links.
-   - Run ` + "`arboveil wt rm <branch> --json`" + ` to clean runtime state and remove a worktree safely (refuses if uncommitted or unpushed commits exist unless ` + "`--force`" + ` is passed).
-4. **JSON output schemas**:
-   - Every ` + "`arboveil <command> --json`" + ` response conforms to a standalone JSON Schema (Draft 2020-12) at ` + "`docs/schemas/<command>.schema.json`" + ` (e.g. ` + "`docs/schemas/up.schema.json`" + `, ` + "`docs/schemas/status.schema.json`" + `, ` + "`docs/schemas/wt-new.schema.json`" + `).
-   - Structured ` + "`{ok, code, reason, fix_command}`" + ` errors conform to ` + "`docs/schemas/error.schema.json`" + ` (with optional ` + "`details`" + `).
-   - For external repositories without a local ` + "`docs/schemas/`" + ` directory, reference ` + "`https://github.com/niks0501/arboveil/tree/main/docs/schemas`" + `.
 `
 
 const agentsWorkingAgreement = `## Worktree Runtime Isolation (arboveil)

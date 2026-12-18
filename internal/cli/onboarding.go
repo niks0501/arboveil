@@ -35,6 +35,7 @@ func (r *Runner) cmdInspect(args []string) error {
 			"env_files":          rep.EnvFiles,
 			"live_key_warnings":  rep.LiveKeyWarnings,
 			"detected_harnesses": rep.DetectedHarnesses,
+			"skill_states":       rep.SkillStates,
 			"suggested_database": rep.SuggestedDatabase,
 			"suggested_services": rep.SuggestedServices,
 			"questions":          rep.Questions,
@@ -44,6 +45,7 @@ func (r *Runner) cmdInspect(args []string) error {
 	fmt.Fprintf(r.Stdout, "Project: %s (%s)\n", rep.Project, rep.RepoRoot)
 	fmt.Fprintf(r.Stdout, "Stacks:  %s\n", strings.Join(rep.Stacks, ", "))
 	fmt.Fprintf(r.Stdout, "DB mode: %s\n", rep.SuggestedDatabase)
+	fmt.Fprintf(r.Stdout, "Main checkout skills: %v\n", rep.SkillStates)
 	if len(rep.LiveKeyWarnings) > 0 {
 		fmt.Fprintf(r.Stdout, "Live-key warnings: %d\n", len(rep.LiveKeyWarnings))
 	}
@@ -146,9 +148,11 @@ func (r *Runner) cmdIntegrate(args []string) error {
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--harnesses" && i+1 < len(args) {
 			i++
-			harnesses = strings.Split(args[i], ",")
+			harnesses = append(harnesses, strings.Split(args[i], ",")...)
 		} else if strings.HasPrefix(args[i], "--harnesses=") {
-			harnesses = strings.Split(strings.TrimPrefix(args[i], "--harnesses="), ",")
+			harnesses = append(harnesses, strings.Split(strings.TrimPrefix(args[i], "--harnesses="), ",")...)
+		} else {
+			return aperr.New("INVALID_FLAG", "expected --harnesses with a target list", "arboveil help")
 		}
 	}
 	wt, err := gitwt.Detect(r.Cwd)

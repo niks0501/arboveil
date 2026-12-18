@@ -17,6 +17,7 @@
     "env_files",
     "live_key_warnings",
     "detected_harnesses",
+    "skill_states",
     "suggested_database",
     "suggested_services",
     "questions"
@@ -58,6 +59,10 @@
     "live_key_warnings": {
       "type": ["array", "null"],
       "items": { "$ref": "#/$defs/liveKeyFinding" }
+    },
+    "skill_states": {
+      "type": "object",
+      "additionalProperties": { "enum": ["missing", "current", "stale", "foreign", "edited", "unsafe"] }
     },
     "detected_harnesses": {
       "type": ["array", "null"],

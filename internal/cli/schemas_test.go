@@ -37,6 +37,7 @@ var expectedSchemaFiles = []string{
 	"integrate.schema.json",
 	"logs.schema.json",
 	"ls.schema.json",
+	"skill.schema.json",
 	"status.schema.json",
 	"trace.schema.json",
 	"up.schema.json",
@@ -612,7 +613,15 @@ ready = "http://127.0.0.1:${PORT}/health"
 	}
 	validateAgainstSchema(t, schemas, seen, "daemon-stop.schema.json", out)
 
-	// Assert 100% coverage of all 24 schemas.
+	// The bundled skill lifecycle shares one output contract outside Git.
+	for _, op := range []string{"install", "status", "update", "uninstall"} {
+		code, out, stderr := runCLI(t, bin, t.TempDir(), homeDir, "skill", op, "--global", "--user-home", homeDir, "--json")
+		if code != 0 {
+			t.Fatalf("skill %s: %s / %s", op, out, stderr)
+		}
+		validateAgainstSchema(t, schemas, seen, "skill.schema.json", out)
+	}
+
 	for _, name := range expectedSchemaFiles {
 		if !seen[name] {
 			t.Fatalf("schema %q was never validated against real CLI output", name)

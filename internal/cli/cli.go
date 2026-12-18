@@ -112,6 +112,12 @@ func (r *Runner) Run(args []string) int {
 		return 0
 	}
 
+	if sub == "skill" {
+		if err := r.cmdSkill(rest); err != nil {
+			return r.emitError(err)
+		}
+		return 0
+	}
 	if r.Cwd == "" {
 		r.Cwd, _ = os.Getwd()
 	}
@@ -210,11 +216,13 @@ func (r *Runner) extractGlobalFlags(args []string) (string, []string, error) {
 			r.Cwd = strings.TrimPrefix(a, "--cwd=")
 			r.cwdExplicit = true
 		case a == "--home":
-			if i+1 >= len(args) {
+			if i+1 >= len(args) || args[i+1] == "" {
 				return "", nil, aperr.New("INVALID_FLAG", "--home requires a path argument", "arboveil --home <path> ...")
 			}
 			i++
 			r.HomeDir = args[i]
+		case a == "--home=":
+			return "", nil, aperr.New("INVALID_FLAG", "--home requires a path argument", "arboveil --home <path> ...")
 		case strings.HasPrefix(a, "--home="):
 			r.HomeDir = strings.TrimPrefix(a, "--home=")
 		case a == "--config":
@@ -285,7 +293,9 @@ Usage:
 Commands:
   inspect                Scan repository stacks, .env keys (masked), and onboarding questions
   init                   Generate arboveil.toml (--from-json <file|-> or --defaults)
-  integrate              Generate .agents/skills/arboveil/SKILL.md and AGENTS.md agreement
+  skill install --global Enable the bundled user skill (preview with --dry-run; see skill --help)
+  integrate              Main checkout: --harnesses universal,codex,gemini,antigravity,claude-skill
+                         Existing execution targets: claude,pi,git or all
   hydrate                Isolate .env, safe dependencies, DB clone, and mail/webhook sink
   up [--restart]         Start services or reuse the running stack
   status                 Read this worktree’s lease and services in one call
@@ -307,6 +317,7 @@ Global flags:
   --json                 Emit pure schema-valid JSON on stdout; logs go to stderr
   --cwd <path>           Run as if invoked in <path>
   --home <path>          Override state directory (default: ~/.arboveil or $ARBOVEIL_HOME)
+                         For skill, override the user home unless --user-home is given
   --config <path>        Explicit path to arboveil.toml
 `
 	fmt.Fprint(r.Stdout, usage)

@@ -47,7 +47,7 @@ Arboveil lets people and agents run, verify and remove one worktree without chan
 | Safe reuse: `up` reuses only a matching live stack; spares go to one claimant | [`internal/daemon/session.go`](internal/daemon/session.go), [`internal/db/standby.go`](internal/db/standby.go) | [`TestMySQLStandby`](internal/db/mysql_test.go) | Partial: needs a disposable MariaDB or MySQL via `ARBOVEIL_TEST_MYSQL` and skips otherwise; lost-reply replay is untested; file stamps are not content hashes |
 | Lifecycle: only ready services get traffic; sleep can wake, explicit stop cannot | [`internal/supervisor`](internal/supervisor/supervisor.go), [`internal/daemon/preview.go`](internal/daemon/preview.go), [`internal/proxy`](internal/proxy/proxy.go) | [`TestPreviewSleepAndWake`](internal/cli/sleep_test.go) | Partial: a failed sleep transition has no test |
 | Verified cleanup: removal rechecks the lease and preserves what it cannot verify | [`internal/daemon/fleet.go`](internal/daemon/fleet.go) (`remove`), [`internal/cli/wt.go`](internal/cli/wt.go), [`internal/deps`](internal/deps/deps.go) | [`TestRemoveRefusesStaleLeaseAfterReplacement`](internal/daemon/fleet_stale_cleanup_test.go) | Partial: a failed Git dirty check reads as clean before forced removal, with no test |
-| Truthful automation: one redacted machine result with meaningful exit status | [`internal/cli`](internal/cli/cli.go), [`internal/aperr`](internal/aperr/errors.go), [`internal/onboarding`](internal/onboarding/onboarding.go) | [`TestE2E_HookSubcommandsQuietAndClean`](internal/cli/part3_e2e_test.go) | Partial: machine-readable output schemas are not yet published or checked |
+| Truthful automation: one redacted machine result with meaningful exit status | [`internal/cli`](internal/cli/cli.go), [`internal/aperr`](internal/aperr/errors.go), [`internal/onboarding`](internal/onboarding/onboarding.go) | [`TestE2E_HookSubcommandsQuietAndClean`](internal/cli/part3_e2e_test.go) | [Output schemas](docs/schemas) checked against real CLI results by `TestSchemasCompileAndValidateAllOutputs` |
 | Standalone performance: a CGO-free binary with measured warm and proxy budgets | [`internal/cli`](internal/cli/latency_test.go), [`internal/proxy`](internal/proxy/latency_test.go), [CI](.github/workflows/ci.yml) | [`TestWarmCommands`](internal/cli/latency_test.go) | Partial: CI builds and tests Windows and Ubuntu only; cross-compiling proves no runtime behavior |
 
 Gaps are open defects or missing checks, not accepted behavior. Close one by adding its check with the owning change.
@@ -92,6 +92,34 @@ Each tagged release publishes archives for Windows, macOS and Linux on amd64 and
 
 Check the install with `arboveil --version`. Binaries built from a git checkout report `dev`.
 
+### Optional agent skill
+
+Every package embeds the same [guide](internal/onboarding/SKILL.md). Installing or starting Arboveil does not install instructions or hooks. Run these commands anywhere, even offline outside Git:
+
+```bash
+arboveil skill install --global --dry-run
+arboveil skill install --global
+arboveil skill status --global --json
+arboveil skill update --global
+arboveil skill uninstall --global
+```
+
+The default covers all four hosts. Limit any command with `--targets codex,gemini,claude,antigravity` or a subset. Selecting or removing either shared target affects both.
+
+| User file | Visibility |
+| --- | --- |
+| `~/.agents/skills/arboveil/SKILL.md` | Codex, Gemini CLI and Antigravity App/CLI |
+| `~/.claude/skills/arboveil/SKILL.md` | Claude Code |
+| `~/.gemini/config/skills/arboveil/SKILL.md` | Antigravity including standalone IDE; App/CLI prefer this over the shared copy |
+
+`~` means the OS user home (`USERPROFILE` on Windows, `HOME` on Unix). For a scoped install use `--user-home` with an existing absolute directory. For skill commands it overrides explicit `--home`, then the OS home. `ARBOVEIL_HOME` is runtime state, not a skill destination.
+
+[Skill JSON](docs/schemas/skill.schema.json) shows the starting state and planned or performed action per destination, plus resulting Antigravity shadowing. Run status after upgrading the binary. Install fills missing locations; update only replaces known stale copies. Ownership is recorded in the guide, not an external registry. Arboveil recognizes exact bundled bytes and the original generator’s SHA-256. It refuses edited, unknown or unsafe destinations; back up and reconcile them yourself. Uninstall before removing the package: package managers leave these files behind. No command here sets global hooks or writes global `AGENTS.md`.
+
+For a repository instead, `arboveil integrate --harnesses codex,gemini,antigravity,claude-skill --json` adds the shared guide, a marked `AGENTS.md` agreement and the Claude guide without hooks. `universal` (default), `agents`, `infinitary`, `codex`, `gemini`, `gemini-cli` and `antigravity` share one target. `claude-code` aliases `claude-skill`. The existing `claude` target also configures hooks; `all` includes Claude, Pi and Git execution. Use those only in trusted projects.
+
+Integration and `inspect` target the main checkout even from a linked worktree. Commit and bring the files into other checkouts to share them there. Project instructions can shadow user instructions. `inspect --json` reports project `skill_states`; `doctor` checks integration files, not whether a live agent loaded them.
+
 ## Quick Start
 
 ```bash
@@ -106,18 +134,22 @@ arboveil doctor --json
 
 # Create and hydrate a worktree, then start or inspect services
 arboveil wt new feat/demo --json
+# Change into the returned worktree_path, or pass --cwd with that path.
+cd "<worktree_path>"
 arboveil up --json
 arboveil status --json
 
-# Inspect logs, 5xx traces, captured emails/webhooks, and reset DB
+# Inspect logs, 5xx traces and captured emails/webhooks
 arboveil logs --json
 arboveil trace --errors --json
 arboveil inbox --json
-arboveil db reset --json
 
-# Stop services, clean artifacts, or safely remove a worktree
+# Only when explicitly intended: reset data, stop services or clean artifacts
+arboveil db reset --json
 arboveil down --json
 arboveil clean --json
+# Return to the main checkout before requesting removal
+cd "<main_checkout>"
 arboveil wt rm feat/demo --json
 ```
 
