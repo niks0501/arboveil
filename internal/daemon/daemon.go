@@ -497,10 +497,7 @@ func (d *Daemon) handleGC(w http.ResponseWriter, r *http.Request) {
 
 func (d *Daemon) handleShutdown(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "stopping": true})
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		d.Shutdown()
-	}()
+	go d.Shutdown()
 }
 
 // ReapedWorktree records an orphaned worktree cleaned up by GC reconciliation.

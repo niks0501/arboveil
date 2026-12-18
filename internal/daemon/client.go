@@ -324,7 +324,9 @@ func (c *Client) GC(ctx context.Context) ([]ReapedWorktree, error) {
 	return resp.Reaped, nil
 }
 
-// Shutdown asks the daemon to shut down cleanly.
+// A shutdown acknowledgement precedes teardown. Wait for ownership release before the caller can restart or replace the binary.
 func (c *Client) Shutdown(ctx context.Context) error {
-	return c.doJSON(ctx, http.MethodPost, "/shutdown", nil, nil)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return waitShutdown(ctx, c.meta, c.homeDir, func() error { return c.doJSON(ctx, http.MethodPost, "/shutdown", nil, nil) })
 }
