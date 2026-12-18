@@ -2,6 +2,7 @@ package gitwt
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
@@ -293,8 +294,8 @@ func pointer(path, prefix string) (string, error) {
 }
 
 // IsDirty reports whether the git worktree at dir has uncommitted changes.
-func IsDirty(dir string) bool {
-	statusOut, err := runGit(dir, "status", "--porcelain")
+func IsDirty(ctx context.Context, dir string) bool {
+	statusOut, err := runGitContext(ctx, dir, "status", "--porcelain")
 	if err != nil {
 		return false
 	}
@@ -379,12 +380,12 @@ func ParseWorktreePorcelain(out string) []WorktreeEntry {
 }
 
 // IsBranchMerged checks if a branch is merged into the default branch (main or master) if available.
-func IsBranchMerged(repoPath, branch string) bool {
+func IsBranchMerged(ctx context.Context, repoPath, branch string) bool {
 	if branch == "" || branch == "HEAD" || branch == "main" || branch == "master" {
 		return false
 	}
 	for _, base := range []string{"main", "master"} {
-		out, err := runGit(repoPath, "branch", "--merged", base)
+		out, err := runGitContext(ctx, repoPath, "branch", "--merged", base)
 		if err != nil {
 			continue
 		}
@@ -400,7 +401,11 @@ func IsBranchMerged(repoPath, branch string) bool {
 }
 
 func runGit(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
+	return runGitContext(context.Background(), dir, args...)
+}
+
+func runGitContext(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

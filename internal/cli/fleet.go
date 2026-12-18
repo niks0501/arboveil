@@ -56,7 +56,11 @@ func (r *Runner) cmdLS(ctx context.Context, args []string) error {
 		return nil
 	}
 	for _, it := range items {
-		fmt.Fprintf(r.Stdout, "%-24s %-16s %s  db=%s  dirty=%v\n", it.Slug, it.Branch, it.Origin, it.DBName, it.Dirty)
+		dirty := "unknown"
+		if !it.Checked.IsZero() {
+			dirty = fmt.Sprint(it.Dirty)
+		}
+		fmt.Fprintf(r.Stdout, "%-24s %-16s %s  db=%s  dirty=%s\n", it.Slug, it.Branch, it.Origin, it.DBName, dirty)
 	}
 	return nil
 }

@@ -24,7 +24,7 @@ type Item struct {
 	state.WorktreeRecord
 	Dirty             bool                       `json:"dirty"`
 	Merged            bool                       `json:"merged"`
-	Checked           time.Time                  `json:"git_checked_at,omitempty"`
+	Checked           time.Time                  `json:"git_checked_at,omitzero"`
 	Services          []supervisor.ServiceStatus `json:"services"`
 	BrowserProfileDir string                     `json:"browser_profile_dir"`
 }
@@ -90,7 +90,7 @@ func (d *Daemon) handleWorktrees(w http.ResponseWriter, r *http.Request) {
 	if q.Path == "" {
 		var wg sync.WaitGroup
 		for i := range out.Worktrees {
-			wg.Go(func() { d.checkGit(&out.Worktrees[i], q.Refresh) })
+			wg.Go(func() { d.checkGit(r.Context(), &out.Worktrees[i], q.Refresh) })
 		}
 		wg.Wait()
 	}
@@ -102,24 +102,62 @@ type gitSnapshot struct {
 	at            time.Time
 	dirty, merged bool
 	branch        string
+	checking      chan struct{}
 }
 
-func (d *Daemon) checkGit(it *Item, refresh bool) {
+func (d *Daemon) checkGit(ctx context.Context, it *Item, refresh bool) {
 	snap := &d.session(it.WorktreePath).git
-	snap.Lock()
-	defer snap.Unlock()
 	if info, e := gitwt.Detect(it.WorktreePath); e == nil {
 		it.Branch = info.Branch
 	}
-	if refresh || snap.branch != it.Branch || time.Since(snap.at) > time.Second {
-		var wg sync.WaitGroup
-		wg.Go(func() { snap.dirty = gitwt.IsDirty(it.WorktreePath) })
-		snap.merged = gitwt.IsBranchMerged(it.MainRepoPath, it.Branch)
-		wg.Wait()
-		snap.branch = it.Branch
-		snap.at = time.Now()
+	for {
+		snap.Lock()
+		checking := snap.checking
+		if !refresh {
+			if snap.branch == it.Branch {
+				it.Dirty, it.Merged, it.Checked = snap.dirty, snap.merged, snap.at
+			}
+			if checking == nil && (it.Checked.IsZero() || time.Since(it.Checked) > time.Second) {
+				snap.checking = make(chan struct{})
+				go func(item Item) {
+					checkCtx, cancel := context.WithTimeout(d.gitContext, 15*time.Second)
+					defer cancel()
+					snap.update(checkCtx, item)
+				}(*it)
+			}
+			snap.Unlock()
+			return
+		}
+		if checking == nil {
+			snap.checking = make(chan struct{})
+			snap.Unlock()
+			it.Dirty, it.Merged, it.Checked = snap.update(ctx, *it)
+			return
+		}
+		snap.Unlock()
+		select {
+		case <-checking:
+		case <-ctx.Done():
+			return
+		}
 	}
-	it.Dirty, it.Merged, it.Checked = snap.dirty, snap.merged, snap.at
+}
+
+func (snap *gitSnapshot) update(ctx context.Context, it Item) (bool, bool, time.Time) {
+	var dirty bool
+	var wg sync.WaitGroup
+	wg.Go(func() { dirty = gitwt.IsDirty(ctx, it.WorktreePath) })
+	merged := gitwt.IsBranchMerged(ctx, it.MainRepoPath, it.Branch)
+	wg.Wait()
+	snap.Lock()
+	defer snap.Unlock()
+	close(snap.checking)
+	snap.checking = nil
+	if ctx.Err() != nil {
+		return false, false, time.Time{}
+	}
+	snap.dirty, snap.merged, snap.branch, snap.at = dirty, merged, it.Branch, time.Now()
+	return dirty, merged, snap.at
 }
 
 func Collect(ctx context.Context, home string, port, keep int) ([]string, error) {

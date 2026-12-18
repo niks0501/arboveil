@@ -19,11 +19,16 @@ import (
 )
 
 type manifest struct {
-	Reused   bool                       `json:"reused"`
-	Services []supervisor.ServiceStatus `json:"services"`
-	Profile  string                     `json:"browser_profile_dir"`
-	Count    int                        `json:"count"`
-	SMTP     int                        `json:"smtp_port"`
+	Reused    bool                       `json:"reused"`
+	Services  []supervisor.ServiceStatus `json:"services"`
+	Profile   string                     `json:"browser_profile_dir"`
+	Count     int                        `json:"count"`
+	SMTP      int                        `json:"smtp_port"`
+	Worktrees []struct {
+		Branch  string    `json:"branch"`
+		Checked time.Time `json:"git_checked_at"`
+		Dirty   bool      `json:"dirty"`
+	} `json:"worktrees"`
 }
 type stack struct {
 	home, root, wt string
@@ -188,6 +193,70 @@ func TestWarmCommands(t *testing.T) {
 	if m := s.run(t, "status"); m.SMTP <= 0 || m.SMTP == first.SMTP {
 		t.Fatalf("expected replacement SMTP port, got %d", m.SMTP)
 	}
+}
+
+// Phase 2 list returns the last Git flags immediately, even after they expire; --refresh waits for new flags.
+func TestListExpiredGitSnapshot(t *testing.T) {
+	s := prepareStack(t)
+	runGitClean(t, s.root, "config", "status.showUntrackedFiles", "no")
+	want := func(m manifest) (time.Time, bool) {
+		t.Helper()
+		if m.Count != 5 {
+			t.Fatalf("expected five worktrees, got %d", m.Count)
+		}
+		for _, wt := range m.Worktrees {
+			if wt.Branch == "feature/4" {
+				return wt.Checked, wt.Dirty
+			}
+		}
+		t.Fatal("feature/4 missing")
+		return time.Time{}, false
+	}
+	before, dirty := want(s.run(t, "ls", "--refresh"))
+	if before.IsZero() || dirty {
+		t.Fatalf("expected a timestamp for the clean checkout: %v dirty %v", before, dirty)
+	}
+	server := filepath.Join(s.wt, "server.js")
+	original, err := os.ReadFile(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWriteFile(t, server, "// edited after explicit refresh\n")
+	// Pass the production TTL instead of changing the clock or mocking Git.
+	<-time.After(time.Until(before.Add(1100 * time.Millisecond)))
+	start := time.Now()
+	cached, _ := want(s.run(t, "ls"))
+	elapsed := time.Since(start)
+	if !cached.Equal(before) {
+		t.Fatalf("expired list waited for a new Git check: got %v, want %v", cached, before)
+	}
+	limit := 50 * time.Millisecond
+	if os.Getenv("ARBOVEIL_LATENCY") == "1" {
+		limit = 40 * time.Millisecond
+	}
+	if elapsed >= limit {
+		t.Errorf("five-worktree list with expired snapshot took %v, want below %v", elapsed, limit)
+	}
+	var checked time.Time
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	poll := time.NewTicker(25 * time.Millisecond)
+	defer poll.Stop()
+	for checked.IsZero() {
+		select {
+		case <-poll.C:
+			if at, dirty := want(s.run(t, "ls")); at.After(before) && dirty {
+				checked = at
+			}
+		case <-deadline.C:
+			t.Fatal("background Git check did not pick up the edit")
+		}
+	}
+	mustWriteFile(t, server, string(original))
+	if at, dirty := want(s.run(t, "ls", "--refresh")); !at.After(checked) || dirty {
+		t.Fatalf("explicit refresh did not see the restored file: timestamp %v, dirty %v", at, dirty)
+	}
+	t.Logf("expired five-worktree list returned in %v; background check saw the edit and explicit refresh saw the restored file", elapsed)
 }
 
 func BenchmarkWarmCommands(b *testing.B) {

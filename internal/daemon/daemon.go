@@ -68,6 +68,8 @@ type Daemon struct {
 	stopOnce     sync.Once
 	stopCh       chan struct{}
 	stopping     chan struct{}
+	gitContext   context.Context
+	cancelGit    context.CancelFunc
 }
 
 // MetaPath returns the path to daemon.json inside homeDir.
@@ -137,6 +139,7 @@ func Start(opts Options) (*Daemon, error) {
 	_, _ = rand.Read(tokBytes[:])
 	token := hex.EncodeToString(tokBytes[:])
 
+	gitCtx, cancelGit := context.WithCancel(context.Background())
 	owned = true
 	d := &Daemon{writer: writer,
 		opts:         opts,
@@ -149,6 +152,8 @@ func Start(opts Options) (*Daemon, error) {
 		lastActivity: time.Now(),
 		stopCh:       make(chan struct{}),
 		stopping:     make(chan struct{}),
+		gitContext:   gitCtx,
+		cancelGit:    cancelGit,
 		meta: Meta{
 			PID:         os.Getpid(),
 			ControlAddr: controlLn.Addr().String(),
@@ -262,6 +267,7 @@ func (d *Daemon) Shutdown() {
 		d.closing = true
 		close(d.stopping)
 		d.mu.Unlock()
+		d.cancelGit()
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_ = d.proxySrv.Shutdown(ctx)
