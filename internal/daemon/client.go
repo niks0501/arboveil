@@ -1,0 +1,307 @@
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"time"
+
+	"github.com/niks0501/arboveil/internal/aperr"
+	"github.com/niks0501/arboveil/internal/config"
+	"github.com/niks0501/arboveil/internal/proxy"
+	"github.com/niks0501/arboveil/internal/sink"
+	"github.com/niks0501/arboveil/internal/state"
+	"github.com/niks0501/arboveil/internal/supervisor"
+)
+
+// Client communicates with the local on-demand arboveil daemon over its authenticated loopback control API.
+type Client struct {
+	meta    Meta
+	homeDir string
+	http    *http.Client
+}
+
+// HealthInfo describes a running daemon's health response.
+type HealthInfo struct {
+	OK               bool   `json:"ok"`
+	PID              int    `json:"pid"`
+	ProxyPort        int    `json:"proxy_port"`
+	ControlAddr      string `json:"control_addr"`
+	RunningWorktrees int    `json:"running_worktrees"`
+	ActiveRoutes     int    `json:"active_routes"`
+	StartedAt        string `json:"started_at"`
+}
+
+// Connect returns a Client connected to an already-running daemon if healthy.
+func Connect(homeDir string) (*Client, *HealthInfo, error) {
+	meta, err := ReadMeta(homeDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	c := &Client{
+		meta:    *meta,
+		homeDir: homeDir,
+		http:    &http.Client{Timeout: 60 * time.Second},
+	}
+	h, err := c.Health()
+	if err != nil {
+		return nil, nil, err
+	}
+	return c, h, nil
+}
+
+// EnsureRunning returns a connected Client, lazily spawning the local daemon if it is not running yet.
+func EnsureRunning(homeDir string, proxyPort int) (*Client, error) {
+	if c, _, err := Connect(homeDir); err == nil {
+		return c, nil
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, aperr.Wrap(err, "DAEMON_SPAWN_FAILED", "cannot locate arboveil executable", "arboveil daemon --foreground")
+	}
+	if proxyPort <= 0 {
+		proxyPort = config.DefaultProxyPort
+	}
+	args := []string{
+		"daemon",
+		"--foreground",
+		"--home", homeDir,
+		"--proxy-port", strconv.Itoa(proxyPort),
+	}
+	if err := startDetachedDaemon(exe, args); err != nil {
+		return nil, aperr.Wrap(err, "DAEMON_SPAWN_FAILED", fmt.Sprintf("failed to launch background daemon: %v", err), "arboveil daemon --foreground")
+	}
+
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		if c, _, err := Connect(homeDir); err == nil {
+			return c, nil
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	return nil, aperr.New("DAEMON_START_TIMEOUT",
+		fmt.Sprintf("arboveil daemon did not become healthy within 8s (proxy port %d)", proxyPort),
+		fmt.Sprintf("arboveil daemon --foreground --proxy-port %d", proxyPort))
+}
+
+// Meta returns the connected daemon metadata.
+func (c *Client) Meta() Meta {
+	return c.meta
+}
+
+// Health queries /health on the daemon.
+func (c *Client) Health() (*HealthInfo, error) {
+	req, err := http.NewRequest(http.MethodGet, "http://"+c.meta.ControlAddr+"/health", nil)
+	if err != nil {
+		return nil, err
+	}
+	short := &http.Client{Timeout: 2 * time.Second}
+	resp, err := short.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("daemon health returned %d", resp.StatusCode)
+	}
+	var h HealthInfo
+	if err := json.NewDecoder(resp.Body).Decode(&h); err != nil {
+		return nil, err
+	}
+	return &h, nil
+}
+
+func (c *Client) doJSON(ctx context.Context, method, path string, payload any, out any) error {
+	var body io.Reader
+	if payload != nil {
+		b, err := json.Marshal(payload)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "http://"+c.meta.ControlAddr+path, body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.meta.Token)
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return aperr.Wrap(err, "DAEMON_RPC_FAILED", fmt.Sprintf("daemon request %s failed: %v", path, err), "arboveil doctor --json")
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode >= 400 {
+		var errEnv struct {
+			Code       string         `json:"code"`
+			Reason     string         `json:"reason"`
+			FixCommand string         `json:"fix_command"`
+			Details    map[string]any `json:"details"`
+		}
+		if json.Unmarshal(raw, &errEnv) == nil && errEnv.Code != "" {
+			return (&aperr.Error{
+				Code:       errEnv.Code,
+				Reason:     errEnv.Reason,
+				FixCommand: errEnv.FixCommand,
+				Details:    errEnv.Details,
+			})
+		}
+		return aperr.New("DAEMON_ERROR", fmt.Sprintf("daemon returned HTTP %d: %s", resp.StatusCode, string(raw)), "arboveil doctor --json")
+	}
+	if out != nil {
+		return json.Unmarshal(raw, out)
+	}
+	return nil
+}
+
+// RegisterWorktree registers a worktree route and SMTP sink with the daemon.
+func (c *Client) RegisterWorktree(ctx context.Context, req registerWorktreeReq) (*state.WorktreeRecord, error) {
+	var resp struct {
+		OK       bool                 `json:"ok"`
+		Worktree state.WorktreeRecord `json:"worktree"`
+	}
+	if err := c.doJSON(ctx, http.MethodPost, "/worktree/register", req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp.Worktree, nil
+}
+
+// RegisterParams is the exported request shape for RegisterWorktree.
+type RegisterParams = registerWorktreeReq
+
+// Up starts all declared services for a worktree inside the daemon.
+func (c *Client) Up(ctx context.Context, worktreePath, project, slug string, cfg config.Config, baseEnv map[string]string, timeoutSec int) ([]supervisor.ServiceStatus, error) {
+	var resp struct {
+		OK       bool                       `json:"ok"`
+		Services []supervisor.ServiceStatus `json:"services"`
+	}
+	err := c.doJSON(ctx, http.MethodPost, "/worktree/up", upReq{
+		WorktreePath: worktreePath,
+		Project:      project,
+		Slug:         slug,
+		Config:       cfg,
+		BaseEnv:      baseEnv,
+		TimeoutSec:   timeoutSec,
+	}, &resp)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Services, nil
+}
+
+// Down stops all running services for a worktree.
+func (c *Client) Down(ctx context.Context, worktreePath string) error {
+	return c.doJSON(ctx, http.MethodPost, "/worktree/down", worktreeOnlyReq{WorktreePath: worktreePath}, nil)
+}
+
+// Clean stops services, closes SMTP sink, evicts proxy routes, and removes the worktree record.
+func (c *Client) Clean(ctx context.Context, worktreePath string) error {
+	return c.doJSON(ctx, http.MethodPost, "/worktree/clean", worktreeOnlyReq{WorktreePath: worktreePath}, nil)
+}
+
+// Logs fetches scoped stdout/stderr log lines for a worktree.
+func (c *Client) Logs(ctx context.Context, worktreePath, service string, tail int, stderrOnly bool) ([]supervisor.LogLine, error) {
+	q := url.Values{}
+	q.Set("worktree", worktreePath)
+	if service != "" {
+		q.Set("service", service)
+	}
+	if tail > 0 {
+		q.Set("tail", strconv.Itoa(tail))
+	}
+	if stderrOnly {
+		q.Set("stderr", "true")
+	}
+	var resp struct {
+		OK    bool                 `json:"ok"`
+		Lines []supervisor.LogLine `json:"lines"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, "/worktree/logs?"+q.Encode(), nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Lines, nil
+}
+
+// Trace fetches Flight Recorder entries for a worktree.
+func (c *Client) Trace(ctx context.Context, worktreePath string, errorsOnly bool, limit int) ([]proxy.TraceEntry, error) {
+	q := url.Values{}
+	q.Set("worktree", worktreePath)
+	if errorsOnly {
+		q.Set("errors", "true")
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	var resp struct {
+		OK     bool               `json:"ok"`
+		Traces []proxy.TraceEntry `json:"traces"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, "/worktree/trace?"+q.Encode(), nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Traces, nil
+}
+
+// Inbox fetches captured SMTP emails and HTTP webhooks for a worktree.
+func (c *Client) Inbox(ctx context.Context, worktreePath string) (int, []sink.Message, error) {
+	q := url.Values{}
+	q.Set("worktree", worktreePath)
+	var resp struct {
+		OK       bool           `json:"ok"`
+		SMTPPort int            `json:"smtp_port"`
+		Messages []sink.Message `json:"messages"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, "/worktree/inbox?"+q.Encode(), nil, &resp); err != nil {
+		return 0, nil, err
+	}
+	return resp.SMTPPort, resp.Messages, nil
+}
+
+// ClearInbox clears captured inbox messages for a worktree.
+func (c *Client) ClearInbox(ctx context.Context, worktreePath string) error {
+	return c.doJSON(ctx, http.MethodPost, "/worktree/inbox/clear", worktreeOnlyReq{WorktreePath: worktreePath}, nil)
+}
+
+// Services returns live service statuses for a worktree.
+func (c *Client) Services(ctx context.Context, worktreePath string) ([]supervisor.ServiceStatus, error) {
+	q := url.Values{}
+	q.Set("worktree", worktreePath)
+	var resp struct {
+		OK       bool                       `json:"ok"`
+		Services []supervisor.ServiceStatus `json:"services"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, "/worktree/services?"+q.Encode(), nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Services, nil
+}
+
+// GC triggers immediate orphan worktree reconciliation in the daemon.
+func (c *Client) GC(ctx context.Context) ([]ReapedWorktree, error) {
+	var resp struct {
+		OK     bool             `json:"ok"`
+		Reaped []ReapedWorktree `json:"reaped"`
+	}
+	if err := c.doJSON(ctx, http.MethodPost, "/gc", nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Reaped, nil
+}
+
+// Shutdown asks the daemon to shut down cleanly.
+func (c *Client) Shutdown(ctx context.Context) error {
+	return c.doJSON(ctx, http.MethodPost, "/shutdown", nil, nil)
+}

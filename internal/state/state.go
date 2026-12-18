@@ -1,0 +1,354 @@
+package state
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/niks0501/arboveil/internal/aperr"
+	"github.com/niks0501/arboveil/internal/gitwt"
+	_ "modernc.org/sqlite"
+)
+
+// Store manages arboveil's SQLite WAL state database (~/.arboveil/state.db).
+type Store struct {
+	db   *sql.DB
+	path string
+}
+
+// WorktreeRecord stores persistent lease metadata for one hydrated worktree.
+type WorktreeRecord struct {
+	WorktreePath string `json:"worktree_path"`
+	MainRepoPath string `json:"main_repo_path"`
+	Project      string `json:"project"`
+	Slug         string `json:"slug"`
+	Branch       string `json:"branch"`
+	Origin       string `json:"origin"`
+	InboxURL     string `json:"inbox_url"`
+	SMTPPort     int    `json:"smtp_port"`
+	RedisDB      int    `json:"redis_db"`
+	DBMode       string `json:"db_mode"`
+	DBName       string `json:"db_name"`
+	DBPath       string `json:"db_path"`
+	GoldenPath   string `json:"golden_path"`
+	HydratedAt   string `json:"hydrated_at"`
+	UpdatedAt    string `json:"updated_at"`
+}
+
+// ServiceRecord tracks a supervised service inside a worktree.
+type ServiceRecord struct {
+	WorktreePath string `json:"worktree_path"`
+	Name         string `json:"name"`
+	PID          int    `json:"pid"`
+	Port         int    `json:"port"`
+	Route        string `json:"route"`
+	HMR          bool   `json:"hmr"`
+	Origin       string `json:"origin"`
+	ReadyURL     string `json:"ready_url"`
+	Status       string `json:"status"`
+	StartedAt    string `json:"started_at"`
+}
+
+const schemaSQL = `
+CREATE TABLE IF NOT EXISTS worktrees (
+	worktree_path TEXT PRIMARY KEY,
+	main_repo_path TEXT NOT NULL,
+	project TEXT NOT NULL,
+	slug TEXT NOT NULL,
+	branch TEXT NOT NULL,
+	origin TEXT NOT NULL,
+	inbox_url TEXT NOT NULL DEFAULT '',
+	smtp_port INTEGER NOT NULL DEFAULT 0,
+	redis_db INTEGER NOT NULL DEFAULT 1,
+	db_mode TEXT NOT NULL DEFAULT 'none',
+	db_name TEXT NOT NULL DEFAULT '',
+	db_path TEXT NOT NULL DEFAULT '',
+	golden_path TEXT NOT NULL DEFAULT '',
+	hydrated_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_worktrees_project_slug ON worktrees(project, slug);
+
+CREATE TABLE IF NOT EXISTS services (
+	worktree_path TEXT NOT NULL,
+	name TEXT NOT NULL,
+	pid INTEGER NOT NULL DEFAULT 0,
+	port INTEGER NOT NULL DEFAULT 0,
+	route TEXT NOT NULL DEFAULT '',
+	hmr INTEGER NOT NULL DEFAULT 0,
+	origin TEXT NOT NULL DEFAULT '',
+	ready_url TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'stopped',
+	started_at TEXT NOT NULL,
+	PRIMARY KEY (worktree_path, name),
+	FOREIGN KEY (worktree_path) REFERENCES worktrees(worktree_path) ON DELETE CASCADE
+);
+`
+
+// Open initializes or opens the SQLite WAL state database under homeDir.
+func Open(homeDir string) (*Store, error) {
+	if err := os.MkdirAll(homeDir, 0o755); err != nil {
+		return nil, aperr.Wrap(err, "STATE_DIR_ERROR", fmt.Sprintf("failed to create state directory %s", homeDir), "check directory permissions")
+	}
+	dbPath := filepath.Join(homeDir, "state.db")
+	// Use busy_timeout and WAL journal mode via connection pragmas so concurrent processes wait cleanly.
+	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)", filepath.ToSlash(dbPath))
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, aperr.Wrap(err, "STATE_DB_OPEN_FAILED", fmt.Sprintf("failed to open state database %s", dbPath), "arboveil doctor --json")
+	}
+	// Single connection per process prevents intra-process lock contention while WAL + busy_timeout coordinates across processes.
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+
+	if _, err := db.Exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=10000; PRAGMA foreign_keys=ON;"); err != nil {
+		_ = db.Close()
+		return nil, aperr.Wrap(err, "STATE_DB_PRAGMA_FAILED", fmt.Sprintf("failed to configure WAL mode on %s", dbPath), "arboveil doctor --json")
+	}
+	if _, err := db.Exec(schemaSQL); err != nil {
+		_ = db.Close()
+		return nil, aperr.Wrap(err, "STATE_DB_MIGRATE_FAILED", fmt.Sprintf("failed to initialize state schema: %v", err), "arboveil doctor --json")
+	}
+
+	return &Store{db: db, path: dbPath}, nil
+}
+
+// Path returns the filesystem path to state.db.
+func (s *Store) Path() string {
+	return s.path
+}
+
+// Close closes the underlying SQLite connection.
+func (s *Store) Close() error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	return s.db.Close()
+}
+
+// JournalMode returns the active SQLite journal_mode (should be "wal").
+func (s *Store) JournalMode() (string, error) {
+	var mode string
+	err := s.db.QueryRow("PRAGMA journal_mode;").Scan(&mode)
+	return mode, err
+}
+
+// UpsertWorktree idempotently registers or updates a worktree lease, atomically assigning an isolated REDIS_DB slot (1..15).
+func (s *Store) UpsertWorktree(ctx context.Context, rec WorktreeRecord) (WorktreeRecord, error) {
+	rec.WorktreePath = gitwt.NormalizePath(rec.WorktreePath)
+	rec.MainRepoPath = gitwt.NormalizePath(rec.MainRepoPath)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return rec, err
+	}
+	defer conn.Close()
+
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return rec, aperr.Wrap(err, "STATE_LOCK_ERROR", "failed to acquire state.db write transaction", "retry command")
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+		}
+	}()
+
+	var existingRedis int
+	var existingHydrated string
+	var existingSMTP int
+	err = conn.QueryRowContext(ctx,
+		`SELECT redis_db, hydrated_at, smtp_port FROM worktrees WHERE worktree_path = ?`,
+		rec.WorktreePath,
+	).Scan(&existingRedis, &existingHydrated, &existingSMTP)
+
+	if err == nil {
+		if rec.RedisDB <= 0 {
+			rec.RedisDB = existingRedis
+		}
+		if rec.SMTPPort <= 0 {
+			rec.SMTPPort = existingSMTP
+		}
+		rec.HydratedAt = existingHydrated
+		rec.UpdatedAt = now
+		_, err = conn.ExecContext(ctx, `
+			UPDATE worktrees SET
+				main_repo_path=?, project=?, slug=?, branch=?, origin=?, inbox_url=?,
+				smtp_port=?, redis_db=?, db_mode=?, db_name=?, db_path=?, golden_path=?, updated_at=?
+			WHERE worktree_path=?`,
+			rec.MainRepoPath, rec.Project, rec.Slug, rec.Branch, rec.Origin, rec.InboxURL,
+			rec.SMTPPort, rec.RedisDB, rec.DBMode, rec.DBName, rec.DBPath, rec.GoldenPath, rec.UpdatedAt,
+			rec.WorktreePath,
+		)
+	} else if err == sql.ErrNoRows {
+		if rec.RedisDB <= 0 {
+			rec.RedisDB, err = pickFreeRedisDB(ctx, conn, rec.Project)
+			if err != nil {
+				return rec, err
+			}
+		}
+		rec.HydratedAt = now
+		rec.UpdatedAt = now
+		_, err = conn.ExecContext(ctx, `
+			INSERT INTO worktrees (
+				worktree_path, main_repo_path, project, slug, branch, origin, inbox_url,
+				smtp_port, redis_db, db_mode, db_name, db_path, golden_path, hydrated_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			rec.WorktreePath, rec.MainRepoPath, rec.Project, rec.Slug, rec.Branch, rec.Origin, rec.InboxURL,
+			rec.SMTPPort, rec.RedisDB, rec.DBMode, rec.DBName, rec.DBPath, rec.GoldenPath, rec.HydratedAt, rec.UpdatedAt,
+		)
+	}
+	if err != nil {
+		return rec, err
+	}
+
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return rec, err
+	}
+	committed = true
+	return rec, nil
+}
+
+func pickFreeRedisDB(ctx context.Context, conn *sql.Conn, project string) (int, error) {
+	rows, err := conn.QueryContext(ctx, `SELECT redis_db FROM worktrees WHERE project = ?`, project)
+	if err != nil {
+		return 1, err
+	}
+	defer rows.Close()
+	used := make(map[int]bool)
+	for rows.Next() {
+		var dbIdx int
+		if err := rows.Scan(&dbIdx); err == nil {
+			used[dbIdx] = true
+		}
+	}
+	// Reserve Redis DB 0 for the main/default environment; assign 1..15 to isolated worktrees.
+	for i := 1; i <= 15; i++ {
+		if !used[i] {
+			return i, nil
+		}
+	}
+	return 15, nil
+}
+
+// GetWorktree returns the record for a worktree path if registered.
+func (s *Store) GetWorktree(worktreePath string) (*WorktreeRecord, error) {
+	wt := gitwt.NormalizePath(worktreePath)
+	var rec WorktreeRecord
+	err := s.db.QueryRow(`
+		SELECT worktree_path, main_repo_path, project, slug, branch, origin, inbox_url,
+			smtp_port, redis_db, db_mode, db_name, db_path, golden_path, hydrated_at, updated_at
+		FROM worktrees WHERE worktree_path = ?`, wt,
+	).Scan(
+		&rec.WorktreePath, &rec.MainRepoPath, &rec.Project, &rec.Slug, &rec.Branch, &rec.Origin, &rec.InboxURL,
+		&rec.SMTPPort, &rec.RedisDB, &rec.DBMode, &rec.DBName, &rec.DBPath, &rec.GoldenPath, &rec.HydratedAt, &rec.UpdatedAt,
+	)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &rec, nil
+}
+
+// ListWorktrees returns all registered worktrees, optionally filtered by project.
+func (s *Store) ListWorktrees(project string) ([]WorktreeRecord, error) {
+	query := `
+		SELECT worktree_path, main_repo_path, project, slug, branch, origin, inbox_url,
+			smtp_port, redis_db, db_mode, db_name, db_path, golden_path, hydrated_at, updated_at
+		FROM worktrees`
+	var args []any
+	if project != "" {
+		query += " WHERE project = ?"
+		args = append(args, project)
+	}
+	query += " ORDER BY hydrated_at ASC"
+
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []WorktreeRecord
+	for rows.Next() {
+		var rec WorktreeRecord
+		if err := rows.Scan(
+			&rec.WorktreePath, &rec.MainRepoPath, &rec.Project, &rec.Slug, &rec.Branch, &rec.Origin, &rec.InboxURL,
+			&rec.SMTPPort, &rec.RedisDB, &rec.DBMode, &rec.DBName, &rec.DBPath, &rec.GoldenPath, &rec.HydratedAt, &rec.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+// DeleteWorktree removes a worktree and cascades removal of its services.
+func (s *Store) DeleteWorktree(worktreePath string) error {
+	wt := gitwt.NormalizePath(worktreePath)
+	_, err := s.db.Exec(`DELETE FROM worktrees WHERE worktree_path = ?`, wt)
+	return err
+}
+
+// UpsertService stores or updates a service record for a worktree.
+func (s *Store) UpsertService(rec ServiceRecord) error {
+	rec.WorktreePath = gitwt.NormalizePath(rec.WorktreePath)
+	if rec.StartedAt == "" {
+		rec.StartedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	}
+	hmrInt := 0
+	if rec.HMR {
+		hmrInt = 1
+	}
+	_, err := s.db.Exec(`
+		INSERT INTO services (worktree_path, name, pid, port, route, hmr, origin, ready_url, status, started_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(worktree_path, name) DO UPDATE SET
+			pid=excluded.pid, port=excluded.port, route=excluded.route, hmr=excluded.hmr,
+			origin=excluded.origin, ready_url=excluded.ready_url, status=excluded.status, started_at=excluded.started_at`,
+		rec.WorktreePath, rec.Name, rec.PID, rec.Port, rec.Route, hmrInt, rec.Origin, rec.ReadyURL, rec.Status, rec.StartedAt,
+	)
+	return err
+}
+
+// ListServices returns services registered for a worktree (or all if worktreePath is empty).
+func (s *Store) ListServices(worktreePath string) ([]ServiceRecord, error) {
+	query := `SELECT worktree_path, name, pid, port, route, hmr, origin, ready_url, status, started_at FROM services`
+	var args []any
+	if worktreePath != "" {
+		query += " WHERE worktree_path = ?"
+		args = append(args, gitwt.NormalizePath(worktreePath))
+	}
+	query += " ORDER BY name ASC"
+
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []ServiceRecord
+	for rows.Next() {
+		var r ServiceRecord
+		var hmrInt int
+		if err := rows.Scan(&r.WorktreePath, &r.Name, &r.PID, &r.Port, &r.Route, &hmrInt, &r.Origin, &r.ReadyURL, &r.Status, &r.StartedAt); err != nil {
+			return nil, err
+		}
+		r.HMR = hmrInt != 0
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// DeleteServices removes all service records for a worktree.
+func (s *Store) DeleteServices(worktreePath string) error {
+	_, err := s.db.Exec(`DELETE FROM services WHERE worktree_path = ?`, gitwt.NormalizePath(worktreePath))
+	return err
+}

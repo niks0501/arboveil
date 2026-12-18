@@ -1,0 +1,555 @@
+package proxy
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/niks0501/arboveil/internal/redact"
+	"github.com/niks0501/arboveil/internal/sink"
+)
+
+const (
+	MaxTracesPerWorktree = 200
+	maxSnippetBytes      = 4096
+)
+
+// StderrProvider fetches timestamped stderr lines from a running supervised service for 5xx correlation.
+type StderrProvider interface {
+	StderrWindow(worktreeKey, service string, from, to time.Time) []string
+}
+
+// ServiceTarget describes one upstream service route inside a worktree.
+type ServiceTarget struct {
+	Name   string
+	Port   int
+	Route  string
+	HMR    bool
+	Target *url.URL
+}
+
+// WorktreeRoutes holds all routing targets for a registered worktree.
+type WorktreeRoutes struct {
+	WorktreeKey string
+	Project     string
+	Slug        string
+	Services    map[string]ServiceTarget
+}
+
+// TraceEntry is one captured HTTP request in the Proxy Flight Recorder.
+type TraceEntry struct {
+	ID              string   `json:"id"`
+	Timestamp       string   `json:"timestamp"`
+	Worktree        string   `json:"worktree"`
+	Service         string   `json:"service"`
+	Method          string   `json:"method"`
+	Host            string   `json:"host"`
+	Path            string   `json:"path"`
+	Status          int      `json:"status"`
+	LatencyMS       int64    `json:"latency_ms"`
+	IsError         bool     `json:"is_error"`
+	ResponseSnippet string   `json:"response_snippet,omitempty"`
+	StderrLines     []string `json:"stderr_lines,omitempty"`
+}
+
+type traceRing struct {
+	mu      sync.Mutex
+	entries []TraceEntry
+	seq     int64
+}
+
+func (r *traceRing) add(e TraceEntry) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.seq++
+	e.ID = fmt.Sprintf("tr-%d", r.seq)
+	if len(r.entries) >= MaxTracesPerWorktree {
+		r.entries = append(r.entries[1:], e)
+	} else {
+		r.entries = append(r.entries, e)
+	}
+}
+
+func (r *traceRing) list(errorsOnly bool, limit int) []TraceEntry {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []TraceEntry
+	for i := len(r.entries) - 1; i >= 0; i-- {
+		e := r.entries[i]
+		if errorsOnly && !e.IsError {
+			continue
+		}
+		out = append(out, e)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
+// Server is the embedded *.localhost reverse proxy and Proxy Flight Recorder.
+type Server struct {
+	mu          sync.RWMutex
+	port        int
+	listeners   []net.Listener
+	httpSrv     *http.Server
+	byHostKey   map[string]*WorktreeRoutes // "<slug>.<project>" -> routes
+	byWorktree  map[string]*WorktreeRoutes // worktreeKey -> routes
+	traces      map[string]*traceRing      // worktreeKey -> ring
+	sinkMgr     *sink.Manager
+	stderrProv  StderrProvider
+	masker      *redact.Masker
+}
+
+// New creates a new *.localhost reverse proxy bound to port (0 assigns an ephemeral port).
+func New(port int, sinkMgr *sink.Manager, stderrProv StderrProvider, masker *redact.Masker) *Server {
+	if masker == nil {
+		masker = redact.NewMasker()
+	}
+	s := &Server{
+		port:       port,
+		byHostKey:  make(map[string]*WorktreeRoutes),
+		byWorktree: make(map[string]*WorktreeRoutes),
+		traces:     make(map[string]*traceRing),
+		sinkMgr:    sinkMgr,
+		stderrProv: stderrProv,
+		masker:     masker,
+	}
+	s.httpSrv = &http.Server{
+		Handler:           s,
+		ReadHeaderTimeout: 30 * time.Second,
+	}
+	return s
+}
+
+// Start binds IPv4 127.0.0.1:<port> and (best-effort) IPv6 [::1]:<port> so *.localhost works across both stacks.
+func (s *Server) Start() (int, error) {
+	ln4, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", s.port))
+	if err != nil {
+		return 0, fmt.Errorf("failed to listen on 127.0.0.1:%d: %w", s.port, err)
+	}
+	actualPort := ln4.Addr().(*net.TCPAddr).Port
+	s.port = actualPort
+	s.listeners = append(s.listeners, ln4)
+
+	// Windows resolves *.localhost to both ::1 and 127.0.0.1; binding [::1] prevents connection-refused retries.
+	if ln6, err6 := net.Listen("tcp6", fmt.Sprintf("[::1]:%d", actualPort)); err6 == nil {
+		s.listeners = append(s.listeners, ln6)
+	}
+
+	for _, ln := range s.listeners {
+		go func(l net.Listener) {
+			_ = s.httpSrv.Serve(l)
+		}(ln)
+	}
+	return actualPort, nil
+}
+
+// Port returns the actual bound proxy port.
+func (s *Server) Port() int {
+	return s.port
+}
+
+// Shutdown stops all listeners gracefully.
+func (s *Server) Shutdown(ctx context.Context) error {
+	return s.httpSrv.Shutdown(ctx)
+}
+
+// RegisterWorktree ensures a worktree host route exists (even before services start, so inbox.<wt>.<project>.localhost works).
+func (s *Server) RegisterWorktree(worktreeKey, project, slug string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	hostKey := strings.ToLower(slug + "." + project)
+	wr, ok := s.byWorktree[worktreeKey]
+	if !ok {
+		wr = &WorktreeRoutes{
+			WorktreeKey: worktreeKey,
+			Project:     strings.ToLower(project),
+			Slug:        strings.ToLower(slug),
+			Services:    make(map[string]ServiceTarget),
+		}
+		s.byWorktree[worktreeKey] = wr
+	}
+	wr.Project = strings.ToLower(project)
+	wr.Slug = strings.ToLower(slug)
+	s.byHostKey[hostKey] = wr
+	if _, ok := s.traces[worktreeKey]; !ok {
+		s.traces[worktreeKey] = &traceRing{}
+	}
+}
+
+// SetServiceRoute registers or updates an upstream service port for a worktree.
+func (s *Server) SetServiceRoute(worktreeKey, project, slug, svcName string, port int, route string, hmr bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	hostKey := strings.ToLower(slug + "." + project)
+	wr, ok := s.byWorktree[worktreeKey]
+	if !ok {
+		wr = &WorktreeRoutes{
+			WorktreeKey: worktreeKey,
+			Project:     strings.ToLower(project),
+			Slug:        strings.ToLower(slug),
+			Services:    make(map[string]ServiceTarget),
+		}
+		s.byWorktree[worktreeKey] = wr
+	}
+	s.byHostKey[hostKey] = wr
+	u, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))
+	wr.Services[strings.ToLower(svcName)] = ServiceTarget{
+		Name:   svcName,
+		Port:   port,
+		Route:  route,
+		HMR:    hmr,
+		Target: u,
+	}
+	if _, ok := s.traces[worktreeKey]; !ok {
+		s.traces[worktreeKey] = &traceRing{}
+	}
+}
+
+// ClearServices removes live upstream service routes for a worktree (on `down`) while keeping inbox routing.
+func (s *Server) ClearServices(worktreeKey string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if wr, ok := s.byWorktree[worktreeKey]; ok {
+		wr.Services = make(map[string]ServiceTarget)
+	}
+}
+
+// RemoveWorktree evicts all routes and traces for a deleted/cleaned worktree.
+func (s *Server) RemoveWorktree(worktreeKey string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if wr, ok := s.byWorktree[worktreeKey]; ok {
+		delete(s.byHostKey, strings.ToLower(wr.Slug+"."+wr.Project))
+		delete(s.byWorktree, worktreeKey)
+	}
+	delete(s.traces, worktreeKey)
+}
+
+// Traces returns recorded flight-recorder entries for a worktree (newest first).
+func (s *Server) Traces(worktreeKey string, errorsOnly bool, limit int) []TraceEntry {
+	s.mu.RLock()
+	ring, ok := s.traces[worktreeKey]
+	s.mu.RUnlock()
+	if !ok {
+		return []TraceEntry{}
+	}
+	res := ring.list(errorsOnly, limit)
+	if res == nil {
+		return []TraceEntry{}
+	}
+	return res
+}
+
+// ActiveWorktreeCount returns the number of worktrees with at least one active service route.
+func (s *Server) ActiveWorktreeCount() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	n := 0
+	for _, wr := range s.byWorktree {
+		if len(wr.Services) > 0 {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	host := stripPort(r.Host)
+	lowerHost := strings.ToLower(host)
+
+	if !strings.HasSuffix(lowerHost, ".localhost") {
+		if lowerHost == "localhost" || lowerHost == "127.0.0.1" || lowerHost == "::1" {
+			s.serveIndex(w, r)
+			return
+		}
+		writeProxyError(w, r, http.StatusNotFound, "UNKNOWN_HOST", fmt.Sprintf("host %q is not a *.localhost arboveil route", host))
+		return
+	}
+
+	trimmed := strings.TrimSuffix(lowerHost, ".localhost")
+	labels := strings.Split(trimmed, ".")
+	if len(labels) < 2 {
+		writeProxyError(w, r, http.StatusNotFound, "INVALID_ROUTE_HOST", fmt.Sprintf("expected <worktree>.<project>.localhost, got %q", host))
+		return
+	}
+
+	// Host patterns:
+	//   <slug>.<project>.localhost
+	//   <service>.<slug>.<project>.localhost
+	//   inbox.<slug>.<project>.localhost
+	project := labels[len(labels)-1]
+	slug := labels[len(labels)-2]
+	sub := ""
+	if len(labels) >= 3 {
+		sub = strings.Join(labels[:len(labels)-2], ".")
+	}
+	hostKey := slug + "." + project
+
+	s.mu.RLock()
+	wr, ok := s.byHostKey[hostKey]
+	var ring *traceRing
+	if ok {
+		ring = s.traces[wr.WorktreeKey]
+	}
+	s.mu.RUnlock()
+
+	if !ok || wr == nil {
+		writeProxyError(w, r, http.StatusNotFound, "WORKTREE_NOT_REGISTERED", fmt.Sprintf("no active worktree registered for %s.localhost", hostKey))
+		return
+	}
+
+	if sub == "inbox" {
+		if s.sinkMgr != nil {
+			s.sinkMgr.ServeHTTP(wr.WorktreeKey, wr.Slug, wr.Project, w, r)
+			return
+		}
+		writeProxyError(w, r, http.StatusServiceUnavailable, "INBOX_DISABLED", "side-effect inbox sink is not enabled")
+		return
+	}
+
+	target, found := selectTarget(wr, sub, r)
+	if !found {
+		writeProxyError(w, r, http.StatusBadGateway, "SERVICE_NOT_RUNNING",
+			fmt.Sprintf("no running service matched %s%s (run `arboveil up --json`)", host, r.URL.Path))
+		return
+	}
+
+	start := time.Now()
+	crw := &captureResponseWriter{
+		ResponseWriter: w,
+		status:         http.StatusOK,
+	}
+
+	var transportErr error
+	rp := &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(target.Target)
+			pr.Out.Host = r.Host
+			pr.Out.Header.Set("X-Forwarded-Host", r.Host)
+			pr.Out.Header.Set("X-Forwarded-Proto", "http")
+			pr.Out.Header.Set("X-Arboveil-Worktree", wr.Slug)
+		},
+		FlushInterval: -1,
+		ErrorHandler: func(rw http.ResponseWriter, req *http.Request, err error) {
+			transportErr = err
+			writeProxyError(rw, req, http.StatusBadGateway, "UPSTREAM_UNREACHABLE",
+				fmt.Sprintf("service %q on 127.0.0.1:%d failed: %v", target.Name, target.Port, err))
+		},
+	}
+
+	rp.ServeHTTP(crw, r)
+	end := time.Now()
+
+	status := crw.status
+	isErr := status >= 400 || transportErr != nil
+	snippet := ""
+	var stderrLines []string
+	if isErr {
+		snippet = s.masker.Scrub(strings.TrimSpace(crw.buf.String()))
+		if transportErr != nil && snippet == "" {
+			snippet = s.masker.Scrub(transportErr.Error())
+		}
+		if s.stderrProv != nil {
+			// Give the supervised service's stderr reader goroutine a brief moment to flush lines emitted right at error time.
+			stderrLines = s.stderrProv.StderrWindow(wr.WorktreeKey, target.Name, start.Add(-250*time.Millisecond), end.Add(300*time.Millisecond))
+			if len(stderrLines) == 0 {
+				time.Sleep(35 * time.Millisecond)
+				stderrLines = s.stderrProv.StderrWindow(wr.WorktreeKey, target.Name, start.Add(-250*time.Millisecond), time.Now().Add(50*time.Millisecond))
+			}
+			for i, line := range stderrLines {
+				stderrLines[i] = s.masker.Scrub(line)
+			}
+		}
+	}
+
+	if ring != nil {
+		ring.add(TraceEntry{
+			Timestamp:       start.UTC().Format(time.RFC3339Nano),
+			Worktree:        wr.Slug,
+			Service:         target.Name,
+			Method:          r.Method,
+			Host:            r.Host,
+			Path:            r.URL.RequestURI(),
+			Status:          status,
+			LatencyMS:       end.Sub(start).Milliseconds(),
+			IsError:         isErr,
+			ResponseSnippet: snippet,
+			StderrLines:     stderrLines,
+		})
+	}
+}
+
+func selectTarget(wr *WorktreeRoutes, sub string, r *http.Request) (ServiceTarget, bool) {
+	if sub != "" {
+		t, ok := wr.Services[strings.ToLower(sub)]
+		return t, ok
+	}
+	if len(wr.Services) == 0 {
+		return ServiceTarget{}, false
+	}
+
+	// Route Vite HMR WebSocket upgrades and Vite asset paths directly to an HMR-enabled service.
+	isWS := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+	isVitePath := strings.HasPrefix(r.URL.Path, "/@vite") ||
+		strings.HasPrefix(r.URL.Path, "/__vite") ||
+		strings.HasPrefix(r.URL.Path, "/@fs/") ||
+		strings.HasPrefix(r.URL.Path, "/@react-refresh")
+
+	if isWS || isVitePath {
+		for _, t := range wr.Services {
+			if t.HMR {
+				return t, true
+			}
+		}
+	}
+
+	// Longest path-prefix match among services declaring `route`.
+	var best ServiceTarget
+	bestLen := -1
+	names := make([]string, 0, len(wr.Services))
+	for k := range wr.Services {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+
+	for _, name := range names {
+		t := wr.Services[name]
+		if t.Route == "" {
+			continue
+		}
+		if t.Route == "/" {
+			if bestLen < 1 {
+				best = t
+				bestLen = 1
+			}
+			continue
+		}
+		prefix := strings.TrimRight(t.Route, "/")
+		if r.URL.Path == prefix || strings.HasPrefix(r.URL.Path, prefix+"/") {
+			if len(prefix) > bestLen {
+				best = t
+				bestLen = len(prefix)
+			}
+		}
+	}
+	if bestLen >= 0 {
+		return best, true
+	}
+
+	// Fallback to the first non-HMR service, or first service alphabetically.
+	for _, name := range names {
+		if !wr.Services[name].HMR {
+			return wr.Services[name], true
+		}
+	}
+	return wr.Services[names[0]], true
+}
+
+func (s *Server) serveIndex(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	routes := make([]map[string]any, 0, len(s.byWorktree))
+	for _, wr := range s.byWorktree {
+		svcs := make([]string, 0, len(wr.Services))
+		for name := range wr.Services {
+			svcs = append(svcs, name)
+		}
+		sort.Strings(svcs)
+		routes = append(routes, map[string]any{
+			"project":  wr.Project,
+			"slug":     wr.Slug,
+			"origin":   fmt.Sprintf("http://%s.%s.localhost:%d", wr.Slug, wr.Project, s.port),
+			"inbox":    fmt.Sprintf("http://inbox.%s.%s.localhost:%d", wr.Slug, wr.Project, s.port),
+			"services": svcs,
+		})
+	}
+	s.mu.RUnlock()
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":     true,
+		"proxy":  fmt.Sprintf("127.0.0.1:%d", s.port),
+		"routes": routes,
+	})
+}
+
+func writeProxyError(w http.ResponseWriter, r *http.Request, status int, code, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":     false,
+		"code":   code,
+		"reason": msg,
+	})
+}
+
+func stripPort(host string) string {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		return h
+	}
+	return host
+}
+
+// captureResponseWriter records status and a bounded error body snippet while preserving http.Flusher and http.Hijacker for SSE and WebSockets.
+type captureResponseWriter struct {
+	http.ResponseWriter
+	status      int
+	wroteHeader bool
+	buf         bytes.Buffer
+}
+
+func (w *captureResponseWriter) WriteHeader(code int) {
+	if !w.wroteHeader {
+		w.status = code
+		w.wroteHeader = true
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *captureResponseWriter) Write(p []byte) (int, error) {
+	if !w.wroteHeader {
+		w.status = http.StatusOK
+		w.wroteHeader = true
+	}
+	if w.status >= 400 && w.buf.Len() < maxSnippetBytes {
+		rem := maxSnippetBytes - w.buf.Len()
+		if len(p) > rem {
+			_, _ = w.buf.Write(p[:rem])
+		} else {
+			_, _ = w.buf.Write(p)
+		}
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *captureResponseWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *captureResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	h, ok := w.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, errors.New("underlying ResponseWriter does not support hijacking")
+	}
+	return h.Hijack()
+}
+
+func (w *captureResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+var _ io.Writer = (*captureResponseWriter)(nil)

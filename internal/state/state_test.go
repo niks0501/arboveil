@@ -1,0 +1,77 @@
+package state
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// Source: SCR-626 (SQLite WAL state store, atomic concurrent hydration leases, unique isolated REDIS_DB 1..15).
+func TestStateStoreWALConcurrencyAndUniqueRedisSlots(t *testing.T) {
+	home := t.TempDir()
+	st, err := Open(home)
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer st.Close()
+
+	jm, err := st.JournalMode()
+	if err != nil || !strings.EqualFold(jm, "wal") {
+		t.Fatalf("expected WAL journal_mode, got %q (err=%v)", jm, err)
+	}
+
+	const n = 8
+	results := make([]WorktreeRecord, n)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			rec, uerr := st.UpsertWorktree(context.Background(), WorktreeRecord{
+				WorktreePath: fmt.Sprintf("%s/wt-%d", home, idx),
+				MainRepoPath: home,
+				Project:      "demo",
+				Slug:         fmt.Sprintf("wt-%d", idx),
+				Branch:       fmt.Sprintf("feat-%d", idx),
+				Origin:       fmt.Sprintf("http://wt-%d.demo.localhost:1355", idx),
+			})
+			results[idx] = rec
+			errs[idx] = uerr
+		}(i)
+	}
+	wg.Wait()
+
+	seenRedis := map[int]bool{}
+	for i := 0; i < n; i++ {
+		if errs[i] != nil {
+			t.Fatalf("concurrent UpsertWorktree[%d] failed: %v", i, errs[i])
+		}
+		rdb := results[i].RedisDB
+		if rdb < 1 || rdb > 15 {
+			t.Fatalf("expected RedisDB in 1..15 (never 0), got %d", rdb)
+		}
+		if seenRedis[rdb] {
+			t.Fatalf("duplicate RedisDB slot %d assigned across concurrent worktrees", rdb)
+		}
+		seenRedis[rdb] = true
+	}
+
+	// Re-upserting worktree 0 must be 100% idempotent and preserve its RedisDB slot.
+	again, err := st.UpsertWorktree(context.Background(), WorktreeRecord{
+		WorktreePath: results[0].WorktreePath,
+		MainRepoPath: home,
+		Project:      "demo",
+		Slug:         "wt-0",
+		Branch:       "feat-0",
+		Origin:       results[0].Origin,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.RedisDB != results[0].RedisDB {
+		t.Fatalf("idempotent UpsertWorktree changed RedisDB from %d to %d", results[0].RedisDB, again.RedisDB)
+	}
+}
