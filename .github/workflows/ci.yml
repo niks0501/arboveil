@@ -35,3 +35,27 @@ jobs:
         env:
           CGO_ENABLED: "0"
         run: go test -p=1 -count=1 ./...
+
+  cross-build:
+    name: Cross-compile release targets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build all six release targets
+        # Same flags as the Release workflow, minus the version stamp; nothing is published.
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          for target in windows/amd64 windows/arm64 darwin/amd64 darwin/arm64 linux/amd64 linux/arm64; do
+            goos="${target%/*}"
+            goarch="${target#*/}"
+            executable=arboveil
+            if [[ "$goos" == windows ]]; then executable=arboveil.exe; fi
+            echo "::group::${goos}/${goarch}"
+            GOOS="$goos" GOARCH="$goarch" go build -trimpath -ldflags="-s -w" -o "$RUNNER_TEMP/$goos-$goarch-$executable" ./cmd/arboveil
+            echo "::endgroup::"
+          done

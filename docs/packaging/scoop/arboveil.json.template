@@ -2,6 +2,7 @@
   "version": "VERSION",
   "description": "Fast, isolated development worktrees for agents and developers",
   "homepage": "https://github.com/niks0501/arboveil",
+  "license": "MIT",
   "architecture": {
     "64bit": {
       "url": "https://github.com/niks0501/arboveil/releases/download/vVERSION/arboveil_VERSION_windows_amd64.zip",

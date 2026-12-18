@@ -1,0 +1,30 @@
+{
+  "name": "arboveil",
+  "version": "0.0.0",
+  "description": "Fast, isolated development worktrees for agents and developers",
+  "license": "MIT",
+  "homepage": "https://github.com/niks0501/arboveil",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/niks0501/arboveil.git"
+  },
+  "bin": {
+    "arboveil": "bin/arboveil.js"
+  },
+  "files": [
+    "bin/",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "os": [
+    "darwin",
+    "linux",
+    "win32"
+  ],
+  "cpu": [
+    "x64",
+    "arm64"
+  ]
+}
