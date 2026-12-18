@@ -14,7 +14,7 @@ import (
 	"testing"
 
 	"github.com/niks0501/arboveil/internal/aperr"
-	"github.com/niks0501/arboveil/internal/state"
+	"github.com/niks0501/arboveil/internal/daemon/internal/state"
 	_ "modernc.org/sqlite"
 )
 
