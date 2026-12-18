@@ -25,7 +25,7 @@ import (
 	"github.com/niks0501/arboveil/internal/proxy"
 	"github.com/niks0501/arboveil/internal/redact"
 	"github.com/niks0501/arboveil/internal/sink"
-	"github.com/niks0501/arboveil/internal/state"
+	"github.com/niks0501/arboveil/internal/daemon/internal/state"
 	"github.com/niks0501/arboveil/internal/supervisor"
 )
 
@@ -75,6 +75,11 @@ type Daemon struct {
 // MetaPath returns the path to daemon.json inside homeDir.
 func MetaPath(homeDir string) string {
 	return filepath.Join(homeDir, "daemon.json")
+}
+
+// CheckState inspects state.db read-only without initializing a writer.
+func CheckState(ctx context.Context, home string) error {
+	return state.Check(ctx, home)
 }
 
 // Start boots the daemon and begins serving proxy and control endpoints.

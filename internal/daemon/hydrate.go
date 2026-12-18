@@ -16,7 +16,7 @@ import (
 	"github.com/niks0501/arboveil/internal/gitwt"
 	"github.com/niks0501/arboveil/internal/proxy"
 	"github.com/niks0501/arboveil/internal/shell"
-	"github.com/niks0501/arboveil/internal/state"
+	"github.com/niks0501/arboveil/internal/daemon/internal/state"
 	"github.com/niks0501/arboveil/internal/supervisor"
 )
 

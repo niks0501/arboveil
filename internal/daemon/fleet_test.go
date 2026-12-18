@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/niks0501/arboveil/internal/state"
+	"github.com/niks0501/arboveil/internal/daemon/internal/state"
 )
 
 // An explicit refresh must supersede a background check that started before the request.
