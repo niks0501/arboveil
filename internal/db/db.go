@@ -475,12 +475,14 @@ func provisionPostgres(ctx context.Context, opts Options, forceReset bool) (*Res
 		}
 		if strings.TrimSpace(opts.Config.MigrateCmd) != "" {
 			if merr := runMigrateCmd(opts.MainRepoRoot, opts.Config.MigrateCmd, opts.Config.EnvKey, stageDB, opts.MainEnv, opts.CallerEnv); merr != nil {
-				_, _ = lockConn.ExecContext(context.Background(), `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, stageDB)
-				_, _ = lockConn.ExecContext(context.Background(), fmt.Sprintf(`DROP DATABASE IF EXISTS "%s"`, stageDB))
+				_, _ = lockConn.ExecContext(context.Background(), fmt.Sprintf(`DROP DATABASE IF EXISTS "%s" WITH (FORCE)`, stageDB))
 				return nil, aperr.Wrap(merr, "PG_TEMPLATE_MIGRATE_FAILED", fmt.Sprintf("failed to migrate template DB %s: %v", tplDB, merr), opts.Config.MigrateCmd)
 			}
 		}
-		_, _ = lockConn.ExecContext(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, stageDB)
+		if err := terminateBackends(ctx, lockConn, stageDB); err != nil {
+			_, _ = lockConn.ExecContext(context.Background(), fmt.Sprintf(`DROP DATABASE IF EXISTS "%s" WITH (FORCE)`, stageDB))
+			return nil, err
+		}
 		if _, err := lockConn.ExecContext(ctx, fmt.Sprintf(`ALTER DATABASE "%s" RENAME TO "%s"`, stageDB, tplDB)); err != nil {
 			_, _ = lockConn.ExecContext(context.Background(), fmt.Sprintf(`DROP DATABASE IF EXISTS "%s"`, stageDB))
 			return nil, aperr.Wrap(err, "PG_TEMPLATE_RENAME_FAILED", fmt.Sprintf("failed to finalize template DB %s: %v", tplDB, err), "retry command")
@@ -505,8 +507,10 @@ func provisionPostgres(ctx context.Context, opts Options, forceReset bool) (*Res
 		}
 	}
 
-	// Terminate idle connections on template DB so CREATE DATABASE ... WITH TEMPLATE succeeds cleanly.
-	_, _ = lockConn.ExecContext(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, tplDB)
+	// End sessions on the template DB and wait for them to exit before CREATE DATABASE ... WITH TEMPLATE.
+	if err := terminateBackends(ctx, lockConn, tplDB); err != nil {
+		return nil, err
+	}
 
 	if _, err := lockConn.ExecContext(ctx, fmt.Sprintf(`CREATE DATABASE "%s" WITH TEMPLATE "%s"`, wtDB, tplDB)); err != nil {
 		return nil, aperr.Wrap(err, "PG_CLONE_FAILED", fmt.Sprintf("CREATE DATABASE %s WITH TEMPLATE %s failed: %v", wtDB, tplDB, err), "arboveil db reset --json")
@@ -530,9 +534,36 @@ func advisoryLockID(name string) int64 {
 	return int64(id)
 }
 
+// terminateBackends ends every other session on dbName and waits until they have exited.
+// pg_terminate_backend only signals a backend, and ALTER DATABASE ... RENAME and CREATE DATABASE ... WITH TEMPLATE
+// fail while any session is still attached, so the caller must not continue until the count reaches zero.
+func terminateBackends(ctx context.Context, conn *sql.Conn, dbName string) error {
+	if _, err := conn.ExecContext(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, dbName); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var remaining int
+		if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, dbName).Scan(&remaining); err != nil {
+			return err
+		}
+		if remaining == 0 {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return aperr.New("PG_TERMINATE_TIMEOUT", fmt.Sprintf("%d sessions still attached to PostgreSQL database %s", remaining, dbName), "close other connections to the database and retry")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// DROP DATABASE ... WITH (FORCE) ends attached sessions itself, so drops need no separate terminate step.
 func terminateAndDropPGConn(ctx context.Context, conn *sql.Conn, dbName string) error {
-	_, _ = conn.ExecContext(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, dbName)
-	_, err := conn.ExecContext(ctx, fmt.Sprintf(`DROP DATABASE IF EXISTS "%s"`, dbName))
+	_, err := conn.ExecContext(ctx, fmt.Sprintf(`DROP DATABASE IF EXISTS "%s" WITH (FORCE)`, dbName))
 	return err
 }
 
@@ -553,8 +584,7 @@ func dropPostgres(ctx context.Context, opts Options, dbName string) error {
 }
 
 func terminateAndDropPG(ctx context.Context, adminDB *sql.DB, dbName string) error {
-	_, _ = adminDB.ExecContext(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, dbName)
-	_, err := adminDB.ExecContext(ctx, fmt.Sprintf(`DROP DATABASE IF EXISTS "%s"`, dbName))
+	_, err := adminDB.ExecContext(ctx, fmt.Sprintf(`DROP DATABASE IF EXISTS "%s" WITH (FORCE)`, dbName))
 	return err
 }
 
