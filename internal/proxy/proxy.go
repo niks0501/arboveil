@@ -33,11 +33,12 @@ type StderrProvider interface {
 
 // ServiceTarget describes one upstream service route inside a worktree.
 type ServiceTarget struct {
-	Name   string
-	Port   int
-	Route  string
-	HMR    bool
-	Target *url.URL
+	Name    string
+	Port    int
+	Route   string
+	HMR     bool
+	Target  *url.URL
+	handler *httputil.ReverseProxy
 }
 
 // WorktreeRoutes holds all routing targets for a registered worktree.
@@ -101,16 +102,17 @@ func (r *traceRing) list(errorsOnly bool, limit int) []TraceEntry {
 
 // Server is the embedded *.localhost reverse proxy and Proxy Flight Recorder.
 type Server struct {
-	mu          sync.RWMutex
-	port        int
-	listeners   []net.Listener
-	httpSrv     *http.Server
-	byHostKey   map[string]*WorktreeRoutes // "<slug>.<project>" -> routes
-	byWorktree  map[string]*WorktreeRoutes // worktreeKey -> routes
-	traces      map[string]*traceRing      // worktreeKey -> ring
-	sinkMgr     *sink.Manager
-	stderrProv  StderrProvider
-	masker      *redact.Masker
+	transport  *http.Transport
+	mu         sync.RWMutex
+	port       int
+	listeners  []net.Listener
+	httpSrv    *http.Server
+	byHostKey  map[string]*WorktreeRoutes // "<slug>.<project>" -> routes
+	byWorktree map[string]*WorktreeRoutes // worktreeKey -> routes
+	traces     map[string]*traceRing      // worktreeKey -> ring
+	sinkMgr    *sink.Manager
+	stderrProv StderrProvider
+	masker     *redact.Masker
 }
 
 // New creates a new *.localhost reverse proxy bound to port (0 assigns an ephemeral port).
@@ -118,7 +120,7 @@ func New(port int, sinkMgr *sink.Manager, stderrProv StderrProvider, masker *red
 	if masker == nil {
 		masker = redact.NewMasker()
 	}
-	s := &Server{
+	s := &Server{transport: &http.Transport{MaxIdleConns: 256, MaxIdleConnsPerHost: 64, IdleConnTimeout: 90 * time.Second},
 		port:       port,
 		byHostKey:  make(map[string]*WorktreeRoutes),
 		byWorktree: make(map[string]*WorktreeRoutes),
@@ -164,6 +166,7 @@ func (s *Server) Port() int {
 
 // Shutdown stops all listeners gracefully.
 func (s *Server) Shutdown(ctx context.Context) error {
+	defer s.transport.CloseIdleConnections()
 	return s.httpSrv.Shutdown(ctx)
 }
 
@@ -182,6 +185,7 @@ func (s *Server) RegisterWorktree(worktreeKey, project, slug string) {
 		}
 		s.byWorktree[worktreeKey] = wr
 	}
+	delete(s.byHostKey, wr.Slug+"."+wr.Project)
 	wr.Project = strings.ToLower(project)
 	wr.Slug = strings.ToLower(slug)
 	s.byHostKey[hostKey] = wr
@@ -212,7 +216,7 @@ func (s *Server) SetServiceRoute(worktreeKey, project, slug, svcName string, por
 		Port:   port,
 		Route:  route,
 		HMR:    hmr,
-		Target: u,
+		Target: u, handler: s.upstream(u, slug, svcName, port),
 	}
 	if _, ok := s.traces[worktreeKey]; !ok {
 		s.traces[worktreeKey] = &traceRing{}
@@ -221,9 +225,22 @@ func (s *Server) SetServiceRoute(worktreeKey, project, slug, svcName string, por
 
 // ClearServices removes live upstream service routes for a worktree (on `down`) while keeping inbox routing.
 func (s *Server) ClearServices(worktreeKey string) {
+	// The supervisor drops its log rings on stop. Freeze correlations before retiring a route.
+	entries := s.Traces(worktreeKey, true, 0)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if wr, ok := s.byWorktree[worktreeKey]; ok {
+		if ring := s.traces[worktreeKey]; ring != nil {
+			byID := map[string][]string{}
+			for _, e := range entries {
+				byID[e.ID] = e.StderrLines
+			}
+			ring.mu.Lock()
+			for i, e := range ring.entries {
+				ring.entries[i].StderrLines = byID[e.ID]
+			}
+			ring.mu.Unlock()
+		}
 		wr.Services = make(map[string]ServiceTarget)
 	}
 }
@@ -250,6 +267,18 @@ func (s *Server) Traces(worktreeKey string, errorsOnly bool, limit int) []TraceE
 	res := ring.list(errorsOnly, limit)
 	if res == nil {
 		return []TraceEntry{}
+	}
+	// Correlate on trace reads rather than delaying responses for the stderr pipe.
+	if s.stderrProv != nil {
+		for i, e := range res {
+			if !e.IsError || len(e.StderrLines) > 0 {
+				continue
+			}
+			start, _ := time.Parse(time.RFC3339Nano, e.Timestamp)
+			for _, line := range s.stderrProv.StderrWindow(worktreeKey, e.Service, start.Add(-250*time.Millisecond), start.Add(time.Duration(e.LatencyMS)*time.Millisecond+300*time.Millisecond)) {
+				res[i].StderrLines = append(res[i].StderrLines, s.masker.Scrub(line))
+			}
+		}
 	}
 	return res
 }
@@ -357,47 +386,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		status:         http.StatusOK,
 	}
 
-	var transportErr error
-	rp := &httputil.ReverseProxy{
-		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.SetURL(target.Target)
-			pr.Out.Host = r.Host
-			pr.Out.Header.Set("X-Forwarded-Host", r.Host)
-			pr.Out.Header.Set("X-Forwarded-Proto", "http")
-			pr.Out.Header.Set("X-Arboveil-Worktree", wtSlug)
-		},
-		FlushInterval: -1,
-		ErrorHandler: func(rw http.ResponseWriter, req *http.Request, err error) {
-			transportErr = err
-			writeProxyError(rw, req, http.StatusBadGateway, "UPSTREAM_UNREACHABLE",
-				fmt.Sprintf("service %q on 127.0.0.1:%d failed: %v", target.Name, target.Port, err))
-		},
-	}
-
-	rp.ServeHTTP(crw, r)
+	target.handler.ServeHTTP(crw, r)
 	end := time.Now()
 
 	status := crw.status
-	isErr := status >= 400 || transportErr != nil
+	isErr := status >= 400
 	snippet := ""
-	var stderrLines []string
 	if isErr {
 		snippet = s.masker.Scrub(strings.TrimSpace(crw.buf.String()))
-		if transportErr != nil && snippet == "" {
-			snippet = s.masker.Scrub(transportErr.Error())
-		}
-		if s.stderrProv != nil {
-			stderrLines = s.stderrProv.StderrWindow(wtKey, target.Name, start.Add(-250*time.Millisecond), end.Add(300*time.Millisecond))
-			if len(stderrLines) == 0 {
-				time.Sleep(35 * time.Millisecond)
-				stderrLines = s.stderrProv.StderrWindow(wtKey, target.Name, start.Add(-250*time.Millisecond), time.Now().Add(50*time.Millisecond))
-			}
-			for i, line := range stderrLines {
-				stderrLines[i] = s.masker.Scrub(line)
-			}
-		}
 	}
-
 	if ring != nil {
 		ring.add(TraceEntry{
 			Timestamp:       start.UTC().Format(time.RFC3339Nano),
@@ -410,9 +407,27 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			LatencyMS:       end.Sub(start).Milliseconds(),
 			IsError:         isErr,
 			ResponseSnippet: snippet,
-			StderrLines:     stderrLines,
 		})
 	}
+}
+
+func (s *Server) upstream(u *url.URL, wtSlug, svcName string, port int) *httputil.ReverseProxy {
+	return &httputil.ReverseProxy{
+		Transport: s.transport,
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(u)
+			pr.Out.Host = pr.In.Host
+			pr.Out.Header.Set("X-Forwarded-Host", pr.In.Host)
+			pr.Out.Header.Set("X-Forwarded-Proto", "http")
+			pr.Out.Header.Set("X-Arboveil-Worktree", wtSlug)
+		},
+		FlushInterval: -1,
+		ErrorHandler: func(rw http.ResponseWriter, req *http.Request, err error) {
+			writeProxyError(rw, req, http.StatusBadGateway, "UPSTREAM_UNREACHABLE",
+				fmt.Sprintf("service %q on 127.0.0.1:%d failed: %v", svcName, port, err))
+		},
+	}
+
 }
 
 func selectTarget(wr *WorktreeRoutes, sub string, r *http.Request) (ServiceTarget, bool) {

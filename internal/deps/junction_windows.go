@@ -226,30 +226,8 @@ func UnlinkJunctionSafe(path string) error {
 	return nil
 }
 
-// SetReadOnlyTree applies a Windows deny-write ACL (denying file creation, subdirectory creation,
-// writes, and child deletion across directories and files while keeping WRITE_DAC for owner cleanup)
-// and sets FILE_ATTRIBUTE_READONLY on files inside root.
+// The inheritable deny ACE protects files and directories without a second per-file attribute pass.
 func SetReadOnlyTree(root string) error {
-	if err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			return nil
-		}
-		pUTF16, uerr := windows.UTF16PtrFromString(p)
-		if uerr != nil {
-			return uerr
-		}
-		attrs, gerr := windows.GetFileAttributes(pUTF16)
-		if gerr != nil {
-			return gerr
-		}
-		return windows.SetFileAttributes(pUTF16, attrs|windows.FILE_ATTRIBUTE_READONLY)
-	}); err != nil {
-		return err
-	}
-
 	everyoneSID, err := windows.CreateWellKnownSid(windows.WinWorldSid)
 	if err != nil {
 		return fmt.Errorf("CreateWellKnownSid(World) failed: %w", err)
@@ -288,6 +266,12 @@ func SetReadOnlyTree(root string) error {
 			},
 		},
 	}
+
+	// DELETE on a child alone is sufficient to unlink it. Keep the staging root renameable.
+	childDelete := entries[0]
+	childDelete.AccessPermissions = windows.DELETE
+	childDelete.Inheritance |= windows.INHERIT_ONLY_ACE
+	entries = append(entries, childDelete)
 
 	// Merge our deny-write + read-execute ACEs with the directory's current DACL so owner/SYSTEM
 	// permissions (including WRITE_DAC) stay preserved.

@@ -41,19 +41,19 @@ type Question struct {
 
 // InspectReport is the structured JSON output of `arboveil inspect --json`.
 type InspectReport struct {
-	Project            string                  `json:"project"`
-	RepoRoot           string                  `json:"repo_root"`
-	HasConfig          bool                    `json:"has_config"`
-	Stacks             []string                `json:"stacks"`
-	PackageManagers    []string                `json:"package_managers"`
-	Lockfiles          []string                `json:"lockfiles"`
-	DepPaths           []string                `json:"dep_paths"`
-	EnvFiles           []EnvFileFact           `json:"env_files"`
-	LiveKeyWarnings    []redact.LiveKeyFinding `json:"live_key_warnings"`
-	DetectedHarnesses  []string                `json:"detected_harnesses"`
-	SuggestedDatabase  string                  `json:"suggested_database"`
-	SuggestedServices  map[string]config.ServiceConfig `json:"suggested_services"`
-	Questions          []Question              `json:"questions"`
+	Project           string                          `json:"project"`
+	RepoRoot          string                          `json:"repo_root"`
+	HasConfig         bool                            `json:"has_config"`
+	Stacks            []string                        `json:"stacks"`
+	PackageManagers   []string                        `json:"package_managers"`
+	Lockfiles         []string                        `json:"lockfiles"`
+	DepPaths          []string                        `json:"dep_paths"`
+	EnvFiles          []EnvFileFact                   `json:"env_files"`
+	LiveKeyWarnings   []redact.LiveKeyFinding         `json:"live_key_warnings"`
+	DetectedHarnesses []string                        `json:"detected_harnesses"`
+	SuggestedDatabase string                          `json:"suggested_database"`
+	SuggestedServices map[string]config.ServiceConfig `json:"suggested_services"`
+	Questions         []Question                      `json:"questions"`
 }
 
 // InitSpec is the deterministic JSON payload accepted by `arboveil init --from-json`.
@@ -204,7 +204,7 @@ func Inspect(repoRoot string, masker *redact.Masker) (*InspectReport, error) {
 				case strings.Contains(lowerV, "pgsql") || strings.Contains(lowerV, "postgres"):
 					report.SuggestedDatabase = "pg-template"
 				case strings.Contains(lowerV, "mysql") || strings.Contains(lowerV, "mariadb"):
-					report.SuggestedDatabase = "mysql-pool"
+					report.SuggestedDatabase = "mysql"
 				}
 			}
 
@@ -256,7 +256,7 @@ func Inspect(repoRoot string, masker *redact.Masker) (*InspectReport, error) {
 		{
 			ID:          "database_mode",
 			Prompt:      "How should arboveil isolate databases across parallel worktrees?",
-			Options:     []string{"sqlite-backup", "pg-template", "mysql-pool", "none"},
+			Options:     []string{"sqlite-backup", "pg-template", "mysql", "none"},
 			Recommended: report.SuggestedDatabase,
 		},
 		{

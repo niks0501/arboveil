@@ -60,7 +60,7 @@ func runCLI(t *testing.T, bin, cwd, homeDir string, args ...string) (int, string
 	return code, stdout.String(), stderr.String()
 }
 
-func runGitClean(t *testing.T, dir string, args ...string) string {
+func runGitClean(t testing.TB, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
@@ -86,7 +86,7 @@ func runGitClean(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func pickFreePort(t *testing.T) int {
+func pickFreePort(t testing.TB) int {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -497,7 +497,7 @@ func localhostHTTPClient() *http.Client {
 	}
 }
 
-func mustWriteFile(t *testing.T, p, content string) {
+func mustWriteFile(t testing.TB, p, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)

@@ -1,0 +1,223 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/niks0501/arboveil/internal/config"
+	"github.com/niks0501/arboveil/internal/db"
+	"github.com/niks0501/arboveil/internal/deps"
+	"github.com/niks0501/arboveil/internal/envfile"
+	"github.com/niks0501/arboveil/internal/gitwt"
+	"github.com/niks0501/arboveil/internal/state"
+	"github.com/niks0501/arboveil/internal/supervisor"
+)
+
+type Item struct {
+	state.WorktreeRecord
+	Dirty             bool                       `json:"dirty"`
+	Merged            bool                       `json:"merged"`
+	Checked           time.Time                  `json:"git_checked_at,omitempty"`
+	Services          []supervisor.ServiceStatus `json:"services"`
+	BrowserProfileDir string                     `json:"browser_profile_dir"`
+}
+type Fleet struct {
+	Worktrees []Item           `json:"worktrees"`
+	Reaped    []ReapedWorktree `json:"reaped"`
+	ProxyPort int              `json:"proxy_port"`
+	PID       int              `json:"pid"`
+}
+type Query struct {
+	Project, Path string
+	Refresh       bool
+}
+
+func Worktrees(ctx context.Context, home string, port int, q Query) (Fleet, error) {
+	var out Fleet
+	e := request(ctx, home, port, "/worktrees", q, &out)
+	return out, e
+}
+
+func (d *Daemon) handleWorktrees(w http.ResponseWriter, r *http.Request) {
+	var q Query
+	if json.NewDecoder(r.Body).Decode(&q) != nil {
+		http.Error(w, "invalid query", 400)
+		return
+	}
+	out := Fleet{PID: d.meta.PID, ProxyPort: d.meta.ProxyPort, Worktrees: []Item{}}
+	if q.Path == "" {
+		out.Reaped = d.RunGC(r.Context())
+	}
+	records, e := d.store.ListWorktrees(q.Project)
+	if e != nil {
+		d.failure(w, e)
+		return
+	}
+	for _, rec := range records {
+		if q.Path != "" && q.Path != rec.WorktreePath {
+			continue
+		}
+		services := d.supMgr.ServiceStatuses(rec.WorktreePath)
+		for i := range services {
+			services[i].ReadyURL = d.masker.Scrub(services[i].ReadyURL)
+		}
+		if rec.WorktreePath == rec.MainRepoPath {
+			rec.DBName = ""
+		}
+		out.Worktrees = append(out.Worktrees, Item{WorktreeRecord: rec, Services: services, BrowserProfileDir: filepath.Join(rec.WorktreePath, ".arboveil", "browser-profile")})
+	}
+	if q.Path == "" {
+		var wg sync.WaitGroup
+		for i := range out.Worktrees {
+			wg.Go(func() { d.checkGit(&out.Worktrees[i], q.Refresh) })
+		}
+		wg.Wait()
+	}
+	writeJSON(w, 200, out)
+}
+
+type gitSnapshot struct {
+	sync.Mutex
+	at            time.Time
+	dirty, merged bool
+	branch        string
+}
+
+func (d *Daemon) checkGit(it *Item, refresh bool) {
+	snap := &d.session(it.WorktreePath).git
+	snap.Lock()
+	defer snap.Unlock()
+	if info, e := gitwt.Detect(it.WorktreePath); e == nil {
+		it.Branch = info.Branch
+	}
+	if refresh || snap.branch != it.Branch || time.Since(snap.at) > time.Second {
+		var wg sync.WaitGroup
+		wg.Go(func() { snap.dirty = gitwt.IsDirty(it.WorktreePath) })
+		snap.merged = gitwt.IsBranchMerged(it.MainRepoPath, it.Branch)
+		wg.Wait()
+		snap.branch = it.Branch
+		snap.at = time.Now()
+	}
+	it.Dirty, it.Merged, it.Checked = snap.dirty, snap.merged, snap.at
+}
+
+func Collect(ctx context.Context, home string, port, keep int) ([]string, error) {
+	var removed []string
+	e := request(ctx, home, port, "/deps/gc", keep, &removed)
+	return removed, e
+}
+
+func (d *Daemon) handleDepsGC(w http.ResponseWriter, r *http.Request) {
+	var keep int
+	if json.NewDecoder(r.Body).Decode(&keep) != nil || keep < 0 {
+		http.Error(w, "invalid retention", 400)
+		return
+	}
+	d.RunGC(r.Context())
+	d.pools.Lock()
+	defer d.pools.Unlock()
+	wts, e := d.store.ListWorktrees("")
+	if e != nil {
+		d.failure(w, e)
+		return
+	}
+	var roots []string
+	for _, wt := range wts {
+		roots = append(roots, wt.WorktreePath)
+	}
+	access, pins, e := d.store.Pools()
+	if e != nil {
+		d.failure(w, e)
+		return
+	}
+	removed, e := deps.Evict(d.opts.HomeDir, roots, keep, access, pins)
+	for _, name := range removed {
+		if err := d.store.ForgetPool(name); err != nil && e == nil {
+			e = err
+		}
+	}
+	if e != nil {
+		d.failure(w, e)
+		return
+	}
+	writeJSON(w, 200, removed)
+}
+
+func (d *Daemon) drop(ctx context.Context, wt state.WorktreeRecord) error {
+	if wt.DBName == "" || gitwt.PathEqual(wt.WorktreePath, wt.MainRepoPath) {
+		return nil
+	}
+	src, e := d.store.Source(wt.WorktreePath)
+	if e != nil {
+		return e
+	}
+	cfg := config.DatabaseConfig{Mode: wt.DBMode, EnvKey: src.Key}
+	if src.ExplicitDSN {
+		c, _, e := config.Load(wt.WorktreePath, wt.MainRepoPath, src.ConfigPath)
+		if e != nil {
+			return e
+		}
+		cfg.DSN = c.Database.DSN
+	}
+	env := envfile.Load(wt.MainRepoPath, src.Files, d.masker)
+	o := db.Options{Config: cfg, Project: wt.Project, Slug: wt.Slug, MainRepoRoot: wt.MainRepoPath, WorktreeRoot: wt.WorktreePath, MainEnv: env}
+	endpoint, e := db.Endpoint(o)
+	if e != nil {
+		return e
+	}
+	name, path, _ := db.ResolveTarget(o)
+	if name != wt.DBName || path != wt.DBPath || src.Endpoint != "" && src.Endpoint != endpoint || endpoint != "" && len(env) == 0 && cfg.DSN == "" {
+		return fmt.Errorf("cannot verify original database target for %s; restore its connection settings", wt.Slug)
+	}
+	return db.Drop(ctx, o, wt.DBName, wt.DBPath)
+}
+
+func (d *Daemon) remove(ctx context.Context, wt state.WorktreeRecord, orphan bool) ([]string, error) {
+	s := d.session(wt.WorktreePath)
+	s.Lock()
+	defer s.Unlock()
+	current, e := d.store.GetWorktree(wt.WorktreePath)
+	if e != nil || current == nil {
+		return nil, e
+	}
+	if current.UpdatedAt != wt.UpdatedAt {
+		return nil, fmt.Errorf("lease changed during cleanup")
+	}
+	if orphan {
+		if _, e := os.Stat(wt.WorktreePath); e != nil && !os.IsNotExist(e) {
+			return nil, e
+		} else if e == nil {
+			if !gitwt.MissingAdmin(wt.WorktreePath, wt.MainRepoPath) {
+				return nil, fmt.Errorf("worktree still present")
+			}
+		}
+	}
+	s.cached = nil
+	s.running = [32]byte{}
+	if e = d.supMgr.StopWorktree(wt.WorktreePath); e != nil {
+		return nil, e
+	}
+	d.proxySrv.RemoveWorktree(wt.WorktreePath)
+	if e = d.drop(ctx, wt); e != nil {
+		return nil, e
+	}
+	var unlinked []string
+	if !orphan || gitwt.MissingAdmin(wt.WorktreePath, wt.MainRepoPath) {
+		cfg, _, _ := config.Load(wt.WorktreePath, wt.MainRepoPath, "")
+		if cfg == nil {
+			cfg = &config.Config{}
+		}
+		unlinked, e = deps.CleanWorktree(wt.WorktreePath, wt.MainRepoPath, cfg)
+		if e != nil {
+			return nil, e
+		}
+	}
+	d.sinkMgr.RemoveWorktree(wt.WorktreePath)
+	return unlinked, d.store.DeleteWorktree(wt.WorktreePath)
+}

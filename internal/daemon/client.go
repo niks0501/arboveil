@@ -17,7 +17,6 @@ import (
 	"github.com/niks0501/arboveil/internal/config"
 	"github.com/niks0501/arboveil/internal/proxy"
 	"github.com/niks0501/arboveil/internal/sink"
-	"github.com/niks0501/arboveil/internal/state"
 	"github.com/niks0501/arboveil/internal/supervisor"
 )
 
@@ -220,62 +219,20 @@ func (c *Client) doJSON(ctx context.Context, method, path string, payload any, o
 	return nil
 }
 
-// RegisterWorktree registers a worktree route and SMTP sink with the daemon.
-func (c *Client) RegisterWorktree(ctx context.Context, req registerWorktreeReq) (*state.WorktreeRecord, error) {
-	var resp struct {
-		OK       bool                 `json:"ok"`
-		Worktree state.WorktreeRecord `json:"worktree"`
-	}
-	if err := c.doJSON(ctx, http.MethodPost, "/worktree/register", req, &resp); err != nil {
-		return nil, err
-	}
-	return &resp.Worktree, nil
-}
-
-// RegisterParams is the exported request shape for RegisterWorktree.
-type RegisterParams = registerWorktreeReq
-
-// Up starts all declared services for a worktree inside the daemon.
-func (c *Client) Up(ctx context.Context, worktreePath, project, slug string, cfg config.Config, baseEnv map[string]string, timeoutSec int) ([]supervisor.ServiceStatus, error) {
-	perSvc := timeoutSec
-	if perSvc <= 0 {
-		perSvc = 30
-	}
-	svcCount := len(cfg.Services)
-	if svcCount < 1 {
-		svcCount = 1
-	}
-	// Budget time for every sequential service probe plus retry slack so multi-service stacks never time out prematurely.
-	rpcTimeout := time.Duration(svcCount*perSvc*2+30) * time.Second
-	upCtx, cancel := context.WithTimeout(ctx, rpcTimeout)
-	defer cancel()
-
-	var resp struct {
-		OK       bool                       `json:"ok"`
-		Services []supervisor.ServiceStatus `json:"services"`
-	}
-	err := c.doJSON(upCtx, http.MethodPost, "/worktree/up", upReq{
-		WorktreePath: worktreePath,
-		Project:      project,
-		Slug:         slug,
-		Config:       cfg,
-		BaseEnv:      baseEnv,
-		TimeoutSec:   perSvc,
-	}, &resp)
-	if err != nil {
-		return nil, err
-	}
-	return resp.Services, nil
-}
-
 // Down stops all running services for a worktree.
 func (c *Client) Down(ctx context.Context, worktreePath string) error {
 	return c.doJSON(ctx, http.MethodPost, "/worktree/down", worktreeOnlyReq{WorktreePath: worktreePath}, nil)
 }
 
-// Clean stops services, closes SMTP sink, evicts proxy routes, and removes the worktree record.
-func (c *Client) Clean(ctx context.Context, worktreePath string) error {
-	return c.doJSON(ctx, http.MethodPost, "/worktree/clean", worktreeOnlyReq{WorktreePath: worktreePath}, nil)
+type CleanResult struct {
+	DBName   string
+	Unlinked []string
+}
+
+func Clean(ctx context.Context, home string, port int, path string) (CleanResult, error) {
+	var out CleanResult
+	err := request(ctx, home, port, "/worktree/clean", worktreeOnlyReq{WorktreePath: path}, &out)
+	return out, err
 }
 
 // Logs fetches scoped stdout/stderr log lines for a worktree.

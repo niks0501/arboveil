@@ -75,6 +75,7 @@ arboveil doctor --json
 
 # Hydrate and start services inside a git worktree
 arboveil up --json
+arboveil status --json
 
 # Inspect logs, 5xx traces, captured emails/webhooks, and reset DB
 arboveil logs --json
@@ -92,9 +93,6 @@ arboveil clean --json
 ```toml
 version = 2
 project = "myapp"
-
-[proxy]
-port = 1355
 
 [env]
 files = [".env"]
@@ -119,7 +117,7 @@ paths = ["node_modules", "vendor"]
 lockfiles = ["package-lock.json", "composer.lock"]
 
 [database]
-mode = "mysql-pool" # none | sqlite-backup | pg-template | mysql-pool
+mode = "mysql" # none | sqlite-backup | pg-template | mysql
 env_key = "DB_DATABASE"
 migrate_cmd = "php artisan migrate --seed --force"
 
@@ -130,3 +128,21 @@ redis_isolate = true
 storage_isolate = true
 block_live_keys = true
 ```
+
+## Repeated commands and cleanup
+
+- `hydrate --json` and `up --json` each use one authenticated daemon request when warm. Hydration checks file sizes and nanosecond modification times, including the source and generated env files, dependency lockfiles and manifest. Use `--fresh-deps` to bypass reuse after changes that preserve timestamps. Explicit hydration still runs configured hooks.
+- `up` reuses a running stack with the same configuration and environment. Use `up --restart` after changing application code that does not hot-reload. Independent services start together; each dependency wave waits for readiness. Windows launches plain executables directly, retaining the shell for scripts and shell operators.
+- `status --json` returns the current lease, services, origins, database and `browser_profile_dir` without starting application services. Pass this directory to the browser as its user data directory. Close the browser before `clean`: the profile is temporary and lives under `.arboveil`.
+- `ls --json` reconciles orphaned worktrees and fetches service status in one request. Git dirty and merged checks run concurrently. Check `git_checked_at` for freshness; `ls --refresh` bypasses the one-second snapshot. Always refresh before acting on branch state.
+- `gc --deps --keep 3` retains the three most recently used **unused** pools and all live pools. Without `--keep`, it removes all unused pools. `clean` removes only the current lease and its managed resources. The daemon alone writes `state.db`, restores SMTP port reservations on startup and can exit when no services or control requests are active.
+- Keep database credentials in the main checkout's env files. Cleanup records the server identity and env source, not passwords. If an explicit DSN disappears with the configuration or the server no longer matches, restore the original settings so cleanup can retry safely.
+- `doctor --json` exits 1 for failures, including invalid hook JSON, broken junction writes and unreachable configured databases. Wildcard DNS can differ between the browser and OS, so a failed OS lookup is a warning.
+
+### Shared proxy settings
+
+Set `ARBOVEIL_PROXY_PORT` or put `[proxy]` and `port = 1355` on separate lines in `~/.arboveil/config.toml` (under `ARBOVEIL_HOME` if set). The environment takes precedence. Legacy project ports are only a fallback when starting the daemon. Restart the daemon after changing the port. `[env].ports` is deprecated and ignored; use `${PORT}` in service commands and `${ORIGIN}` in env rewrites.
+
+### Measuring warm paths
+
+Run `go test -bench . -run '^$' ./internal/cli ./internal/proxy` for benchmarks. On an idle development machine with Git and Node, set `ARBOVEIL_LATENCY=1` and run `go test -v -count=1 -run 'TestWarmCommands|TestLoopbackOverhead' ./internal/cli ./internal/proxy` to enforce timing budgets. Regular tests check behavior without relying on shared-runner timing. The warm test measures the Go command runner, including JSON and loopback RPC, without OS process launch. It targets medians below 0.5 ms for cached detection, 12 ms for hydration, 15 ms for service reuse and 40 ms for a five-worktree list with a warm Git snapshot. The proxy test compares direct and routed p99 response times, targeting under 0.5 ms added latency.

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -117,6 +119,19 @@ func startManagedProcess(job *WorktreeJob, command, dir string, env []string) (*
 	}
 	// /d disables AutoRun registry commands; /s /c executes the exact command string.
 	cmdLine := fmt.Sprintf(`"%s" /d /s /c "%s"`, comspec, command)
+	// Preserve the original Windows argument quoting; scripts and shell operators still need cmd.
+	if !needsShell(command) {
+		if argv, e := windows.DecomposeCommandLine(command); e == nil && len(argv) > 0 {
+			name := argv[0]
+			if strings.ContainsAny(name, "/\\") && !filepath.IsAbs(name) {
+				name = filepath.Join(dir, name)
+			}
+			if path, e := exec.LookPath(name); e == nil && strings.EqualFold(filepath.Ext(path), ".exe") {
+				comspec = path
+				cmdLine = command
+			}
+		}
+	}
 	appUTF16, err := windows.UTF16PtrFromString(comspec)
 	if err != nil {
 		cleanupChildPipes(outR, outW, errR, errW, nulIn)
@@ -283,4 +298,23 @@ func buildWindowsEnvBlock(env []string) []uint16 {
 	}
 	block = append(block, 0)
 	return block
+}
+
+// Quoted operators in an argument (for example node -e) are data. Percent
+// expansion and line breaks, on the other hand, still require the interpreter.
+func needsShell(command string) bool {
+	quoted := false
+	for _, c := range command {
+		switch c {
+		case '"':
+			quoted = !quoted
+		case '%', '!', '\r', '\n':
+			return true
+		case '&', '|', '<', '>', '^', '(', ')':
+			if !quoted {
+				return true
+			}
+		}
+	}
+	return quoted
 }

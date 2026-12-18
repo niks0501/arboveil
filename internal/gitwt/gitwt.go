@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/niks0501/arboveil/internal/aperr"
 )
@@ -46,7 +48,7 @@ func NormalizePath(p string) string {
 	if err == nil {
 		p = abs
 	}
-	if eval, err := filepath.EvalSymlinks(p); err == nil {
+	if eval, err := realPath(p); err == nil {
 		p = eval
 	}
 	p = filepath.Clean(p)
@@ -87,18 +89,66 @@ func Slug(name string) string {
 
 // WorktreeSlug computes a deterministic DNS-safe slug unique to a worktree path and branch.
 func WorktreeSlug(worktreePath, branch string) string {
+	return slugForPath(NormalizePath(worktreePath), branch)
+}
+
+func slugForPath(worktreePath, branch string) string {
 	base := branch
 	if base == "" || base == "HEAD" {
 		base = filepath.Base(worktreePath)
 	}
 	s := Slug(base)
 	// Append a short deterministic hash of the normalized path so two detached worktrees or similarly named dirs never collide.
-	h := sha256.Sum256([]byte(strings.ToLower(NormalizePath(worktreePath))))
+	h := sha256.Sum256([]byte(strings.ToLower(worktreePath)))
 	suffix := hex.EncodeToString(h[:2])
 	if len(s) > 36 {
 		s = strings.TrimRight(s[:36], "-")
 	}
 	return s + "-" + suffix
+}
+
+// Keep one immutable hot checkout. Recheck its Git pointers, HEAD and loose ref on
+// every hit; a branch switch, move, prune or packed ref falls back to a fresh read.
+type checkout struct {
+	top   string
+	info  Info
+	files [4]fileStamp
+}
+type fileStamp struct {
+	path           string
+	size, modified int64
+}
+
+var recent atomic.Pointer[checkout]
+
+func (c *checkout) current() bool {
+	var wg sync.WaitGroup
+	var changed atomic.Bool
+	for _, f := range c.files {
+		wg.Go(func() {
+			fi, e := os.Stat(f.path)
+			if e != nil || fi.Size() != f.size || fi.ModTime().UnixNano() != f.modified {
+				changed.Store(true)
+			}
+		})
+	}
+	wg.Wait()
+	return !changed.Load()
+}
+
+func remember(top, dir string, info Info) {
+	if info.IsMain || info.Branch == "HEAD" || top != info.WorktreePath {
+		return
+	}
+	c := &checkout{top: top, info: info}
+	for i, p := range []string{filepath.Join(top, ".git"), filepath.Join(dir, "commondir"), filepath.Join(dir, "HEAD"), filepath.Join(info.GitCommonDir, "refs", "heads", info.Branch)} {
+		fi, e := os.Stat(p)
+		if e != nil {
+			return
+		}
+		c.files[i] = fileStamp{p, fi.Size(), fi.ModTime().UnixNano()}
+	}
+	recent.Store(c)
 }
 
 // Detect inspects the git worktree containing cwd.
@@ -110,50 +160,92 @@ func Detect(cwd string) (*Info, error) {
 			return nil, aperr.Wrap(err, "CWD_ERROR", "failed to resolve current working directory", "cd <repo-path>")
 		}
 	}
-	// Combine rev-parse lookups into one git invocation to keep warm hydration under 200ms on Windows.
-	// In a freshly initialized repository with no commits yet, --abbrev-ref HEAD fails; fall back cleanly to HEAD.
-	out, err := runGit(cwd, "rev-parse", "--show-toplevel", "--git-common-dir", "--abbrev-ref", "HEAD")
+	top, err := filepath.Abs(cwd)
 	if err != nil {
-		out, err = runGit(cwd, "rev-parse", "--show-toplevel", "--git-common-dir")
-		if err != nil {
-			return nil, aperr.Wrap(err, "NOT_A_GIT_REPO", "current directory is not inside a git repository or worktree", "git init")
+		return nil, err
+	}
+	if c := recent.Load(); c != nil && c.top == top && c.current() {
+		info := c.info
+		return &info, nil
+	}
+	for {
+		marker := filepath.Join(top, ".git")
+		fi, e := os.Stat(marker)
+		if e == nil {
+			dir := marker
+			if !fi.IsDir() {
+				dir, err = pointer(marker, "gitdir: ")
+				if err != nil {
+					return nil, err
+				}
+			}
+			common := dir
+			if !fi.IsDir() {
+				common, err = pointer(filepath.Join(dir, "commondir"), "")
+				if os.IsNotExist(err) {
+					common = dir
+				} else if err != nil {
+					return nil, err
+				}
+			}
+			head, err := os.ReadFile(filepath.Join(dir, "HEAD"))
+			if err != nil {
+				return nil, err
+			}
+			branch := "HEAD"
+			if ref, ok := strings.CutPrefix(strings.TrimSpace(string(head)), "ref: "); ok && strings.HasPrefix(ref, "refs/heads/") && filepath.IsLocal(ref) {
+				if _, e := os.Stat(filepath.Join(common, ref)); e == nil {
+					branch = strings.TrimPrefix(ref, "refs/heads/")
+				} else if packed, e := os.ReadFile(filepath.Join(common, "packed-refs")); e == nil {
+					for _, line := range strings.Split(string(packed), "\n") {
+						if strings.HasSuffix(strings.TrimSpace(line), " "+ref) {
+							branch = strings.TrimPrefix(ref, "refs/heads/")
+							break
+						}
+					}
+				}
+			}
+			original := top
+			top = NormalizePath(top)
+			main := top
+			if common != dir {
+				main = NormalizePath(filepath.Dir(common))
+				if !strings.EqualFold(filepath.Base(common), ".git") {
+					return nil, aperr.New("UNSUPPORTED_GIT_LAYOUT", "cannot safely identify the primary checkout", "use a standard linked worktree")
+				}
+				common = filepath.Join(main, ".git")
+			} else if fi.IsDir() {
+				common = filepath.Join(top, ".git")
+			}
+			info := Info{WorktreePath: top, MainRepoPath: main, GitCommonDir: common, Branch: branch, Slug: slugForPath(top, branch), IsMain: common == dir || fi.IsDir() || top == main}
+			remember(original, dir, info)
+			return &info, nil
 		}
-	}
-	parts := strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n")
-	if len(parts) < 2 {
-		return nil, aperr.New("GIT_REVPARSE_FAILED", "unexpected git rev-parse output", "git status")
-	}
-	top := strings.TrimSpace(parts[0])
-	commonDir := strings.TrimSpace(parts[1])
-	branch := "HEAD"
-	if len(parts) >= 3 && strings.TrimSpace(parts[2]) != "" {
-		branch = strings.TrimSpace(parts[2])
-	}
-	if !filepath.IsAbs(commonDir) {
-		commonDir = filepath.Join(cwd, commonDir)
-	}
-	commonDir = NormalizePath(commonDir)
-	top = NormalizePath(top)
-
-	// Main repository root is the parent of .git (when commonDir ends in .git); otherwise fall back to first worktree entry.
-	mainRepo := filepath.Dir(commonDir)
-	if !strings.EqualFold(filepath.Base(commonDir), ".git") {
-		if wts, lerr := ListWorktrees(top); lerr == nil && len(wts) > 0 {
-			mainRepo = NormalizePath(wts[0].Path)
-		} else {
-			mainRepo = top
+		if !os.IsNotExist(e) {
+			return nil, e
 		}
+		parent := filepath.Dir(top)
+		if parent == top {
+			break
+		}
+		top = parent
 	}
+	return nil, aperr.New("NOT_A_GIT_REPO", "current directory is not inside a git repository or worktree", "git init")
+}
 
-	return &Info{
-		WorktreePath: top,
-		MainRepoPath: NormalizePath(mainRepo),
-		GitCommonDir: commonDir,
-		Branch:       branch,
-		Slug:         WorktreeSlug(top, branch),
-		IsMain:       PathEqual(top, mainRepo),
-		Dirty:        false,
-	}, nil
+func pointer(path, prefix string) (string, error) {
+	b, e := os.ReadFile(path)
+	if e != nil {
+		return "", e
+	}
+	v, ok := strings.CutPrefix(strings.TrimSpace(string(b)), prefix)
+	if !ok || v == "" {
+		return "", aperr.New("INVALID_GIT_POINTER", "invalid Git metadata: "+path, "git worktree repair")
+	}
+	if !filepath.IsAbs(v) {
+		v = filepath.Join(filepath.Dir(path), v)
+	}
+	return filepath.Clean(v), nil
 }
 
 // IsDirty reports whether the git worktree at dir has uncommitted changes.
@@ -165,8 +257,28 @@ func IsDirty(dir string) bool {
 	return strings.TrimSpace(statusOut) != ""
 }
 
-// ListWorktrees parses `git worktree list --porcelain` for a repository.
+// ListWorktrees reads registered paths, falling back to Git for nonstandard layouts.
 func ListWorktrees(repoPath string) ([]WorktreeEntry, error) {
+	info, e := Detect(repoPath)
+	if e == nil && strings.EqualFold(filepath.Base(info.GitCommonDir), ".git") {
+		entries := []WorktreeEntry{{Path: info.MainRepoPath}}
+		root := filepath.Join(info.GitCommonDir, "worktrees")
+		dirs, err := os.ReadDir(root)
+		if err != nil && !os.IsNotExist(err) {
+			return nil, err
+		}
+		for _, dir := range dirs {
+			if !dir.IsDir() {
+				continue
+			}
+			marker, err := pointer(filepath.Join(root, dir.Name(), "gitdir"), "")
+			if err != nil {
+				return nil, err
+			}
+			entries = append(entries, WorktreeEntry{Path: filepath.Dir(marker)})
+		}
+		return entries, nil
+	}
 	out, err := runGit(repoPath, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, aperr.Wrap(err, "GIT_WORKTREE_LIST_FAILED", "failed to list git worktrees", "git worktree list")
@@ -250,4 +362,14 @@ func runGit(dir string, args ...string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(stdout.String()), nil
+}
+
+// MissingAdmin distinguishes a stale .git pointer from a replacement checkout or a transient read failure.
+func MissingAdmin(root, main string) bool {
+	dir, e := pointer(filepath.Join(root, ".git"), "gitdir: ")
+	if e != nil || !PathEqual(filepath.Dir(dir), filepath.Join(main, ".git", "worktrees")) {
+		return false
+	}
+	_, e = os.Stat(dir)
+	return os.IsNotExist(e)
 }

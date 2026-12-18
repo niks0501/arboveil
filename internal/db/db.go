@@ -119,7 +119,7 @@ func ResolveTarget(opts Options) (dbName, dbPath, envValue string) {
 		}
 		wtDB := SanitizeDBName(baseDB, opts.Slug)
 		return wtDB, "", wtDB
-	case "mysql-pool", "mysql-schema":
+	case "mysql", "mysql-pool", "mysql-schema":
 		_, baseDB, err := mysqlAdminDSN(opts)
 		if err != nil || baseDB == "" {
 			baseDB = opts.Project
@@ -160,14 +160,14 @@ func Provision(ctx context.Context, opts Options, forceReset bool) (*Result, err
 			res.DurationMS = time.Since(start).Milliseconds()
 		}
 		return res, err
-	case "mysql-pool", "mysql-schema":
+	case "mysql", "mysql-pool", "mysql-schema":
 		res, err := provisionMySQL(ctx, opts, forceReset)
 		if res != nil {
 			res.DurationMS = time.Since(start).Milliseconds()
 		}
 		return res, err
 	default:
-		return nil, aperr.New("DB_UNSUPPORTED_MODE", fmt.Sprintf("unsupported database mode %q", mode), "set [database] mode to sqlite-backup, pg-template, mysql-pool, or none")
+		return nil, aperr.New("DB_UNSUPPORTED_MODE", fmt.Sprintf("unsupported database mode %q", mode), "set [database] mode to sqlite-backup, pg-template, mysql, or none")
 	}
 }
 
@@ -182,14 +182,24 @@ func Drop(ctx context.Context, opts Options, dbName, dbPath string) error {
 		if dbPath == "" {
 			dbPath = sqliteDestPath(opts.WorktreeRoot, opts.Slug)
 		}
-		// Never delete a path outside the worktree's .arboveil/db directory.
-		expectedDir := gitwt.NormalizePath(filepath.Join(opts.WorktreeRoot, ".arboveil", "db"))
-		normPath := gitwt.NormalizePath(dbPath)
-		if !strings.HasPrefix(strings.ToLower(normPath), strings.ToLower(expectedDir)) {
-			return nil
+		// Only the generated clone may be removed; resolving an intermediate junction must not widen that scope.
+		expected := sqliteDestPath(gitwt.NormalizePath(opts.WorktreeRoot), opts.Slug)
+		if !filepath.IsLocal(opts.Slug) || filepath.Base(opts.Slug) != opts.Slug || filepath.Clean(dbPath) != expected {
+			return fmt.Errorf("unexpected SQLite clone path")
+		}
+		for _, p := range []string{filepath.Dir(filepath.Dir(expected)), filepath.Dir(expected), expected} {
+			if fi, e := os.Lstat(p); os.IsNotExist(e) {
+				continue
+			} else if e != nil {
+				return e
+			} else if fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || gitwt.NormalizePath(p) != p {
+				return fmt.Errorf("refusing redirected SQLite clone path")
+			}
 		}
 		for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
-			_ = os.Remove(normPath + suffix)
+			if e := os.Remove(expected + suffix); e != nil && !os.IsNotExist(e) {
+				return e
+			}
 		}
 		return nil
 	case "pg-template":
@@ -197,7 +207,7 @@ func Drop(ctx context.Context, opts Options, dbName, dbPath string) error {
 			return nil
 		}
 		return dropPostgres(ctx, opts, dbName)
-	case "mysql-pool", "mysql-schema":
+	case "mysql", "mysql-pool", "mysql-schema":
 		if dbName == "" || !strings.Contains(dbName, "_av_") {
 			return nil
 		}
@@ -829,4 +839,66 @@ func envOr(m map[string]string, key, fallback string) string {
 		}
 	}
 	return fallback
+}
+
+// Endpoint identifies the database server without persisting credentials. Cleanup must not silently switch servers.
+func Endpoint(o Options) (string, error) {
+	switch o.Config.Mode {
+	case "pg-template":
+		raw, _, e := postgresAdminDSN(o)
+		if e != nil {
+			return "", e
+		}
+		u, e := url.Parse(raw)
+		if e != nil {
+			return "", e
+		}
+		return u.Host, nil
+	case "mysql", "mysql-schema", "mysql-pool":
+		raw, _, e := mysqlAdminDSN(o)
+		if e != nil {
+			return "", e
+		}
+		c, e := mysql.ParseDSN(raw)
+		if e != nil {
+			return "", e
+		}
+		return c.Net + ":" + c.Addr, nil
+	}
+	return "", nil
+}
+
+func Ping(ctx context.Context, o Options) error {
+	var driver, dsn string
+	var err error
+	switch o.Config.Mode {
+	case "sqlite-backup":
+		p := resolveSQLiteGoldenPath(o)
+		if _, e := os.Stat(p); e != nil {
+			return e
+		}
+		if p == "" {
+			return os.ErrNotExist
+		}
+		driver = "sqlite"
+		dsn = "file:" + filepath.ToSlash(p) + "?mode=ro"
+	case "pg-template":
+		driver = "pgx"
+		dsn, _, err = postgresAdminDSN(o)
+	case "mysql", "mysql-schema", "mysql-pool":
+		driver = "mysql"
+		dsn, _, err = mysqlAdminDSN(o)
+	default:
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	conn, err := sql.Open(driver, dsn)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	var one int
+	return conn.QueryRowContext(ctx, "SELECT 1").Scan(&one)
 }

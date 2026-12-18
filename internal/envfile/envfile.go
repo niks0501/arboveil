@@ -333,7 +333,7 @@ func urlMatchesDBMode(raw, mode string) bool {
 	switch mode {
 	case "pg-template":
 		return scheme == "postgres" || scheme == "postgresql"
-	case "mysql-pool", "mysql-schema":
+	case "mysql", "mysql-pool", "mysql-schema":
 		return scheme == "mysql" || scheme == "mysql2" || scheme == "mariadb"
 	default:
 		return false
@@ -345,7 +345,6 @@ type RewriteContext struct {
 	WorktreeSlug   string
 	Origin         string
 	ServiceOrigins map[string]string
-	Ports          map[string]int
 	DBDatabase     string
 	MailHost       string
 	MailPort       int
@@ -536,11 +535,6 @@ func IsolateFile(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Config,
 		vars["SERVICE_ORIGIN_"+strings.ToUpper(strings.ReplaceAll(name, "-", "_"))] = origin
 		vars["SERVICE_ORIGIN."+name] = origin
 	}
-	for k, p := range rctx.Ports {
-		vars[k] = fmt.Sprintf("%d", p)
-		doc.Set(k, fmt.Sprintf("%d", p))
-	}
-
 	slugSuffix := "_" + strings.ReplaceAll(rctx.WorktreeSlug, "-", "_")
 	for _, k := range cfg.Env.Suffix {
 		baseVal, ok := doc.Get(k)

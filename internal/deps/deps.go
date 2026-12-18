@@ -1,6 +1,8 @@
 package deps
 
 import (
+	"bytes"
+	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,7 +13,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/config"
@@ -32,7 +36,7 @@ var DefaultMutableCaches = []string{
 // PathResult records how a single dependency path was provisioned for a worktree.
 type PathResult struct {
 	Path         string `json:"path"`
-	Tier         string `json:"tier"` // "store" | "cow" | "hash-pool" | "install" | "skipped" | "existing"
+	Tier         string `json:"tier"`             // "store" | "cow" | "hash-pool" | "install" | "skipped" | "existing"
 	Layout       string `json:"layout,omitempty"` // "entry-links" (per-worktree dir with linked entries) | "junction"
 	Lockfile     string `json:"lockfile,omitempty"`
 	LockfileHash string `json:"lockfile_hash,omitempty"`
@@ -93,7 +97,9 @@ func Provision(homeDir, mainRepoRoot, worktreeRoot string, cfg *config.Config, f
 		manifest.Entries[depRel] = pr
 	}
 
-	_ = saveManifest(worktreeRoot, manifest)
+	if err := saveManifest(worktreeRoot, manifest); err != nil {
+		return nil, err
+	}
 	return res, nil
 }
 
@@ -103,6 +109,9 @@ func provisionOne(
 	freshDeps bool,
 	manifest *depsManifest,
 ) (PathResult, error) {
+	if !filepath.IsLocal(depRel) || filepath.Clean(depRel) == "." {
+		return PathResult{}, fmt.Errorf("unsafe dependency path %q", depRel)
+	}
 	wtDepPath := filepath.Join(worktreeRoot, filepath.FromSlash(depRel))
 	mainDepPath := filepath.Join(mainRepoRoot, filepath.FromSlash(depRel))
 
@@ -110,8 +119,15 @@ func provisionOne(
 	_, mainHash := matchLockfile(mainRepoRoot, depRel, cfg.Deps.Lockfiles)
 	drifted := wtHash != "" && mainHash != "" && wtHash != mainHash
 
-	// Fast-path idempotency: if already linked to the matching hash pool and not requesting fresh deps, return immediately (<1ms).
-	if !freshDeps && wtHash != "" {
+	prev := manifest.Entries[depRel]
+	if !freshDeps && wtHash != "" && prev.LockfileHash == wtHash && prev.Lockfile == lockRel && (prev.Tier == "store" || prev.Tier == "cow" && !drifted) && (cfg.Deps.Strategy == "auto" || cfg.Deps.Strategy == prev.Tier) {
+		if fi, e := os.Lstat(wtDepPath); e == nil && fi.IsDir() {
+			if linked, e := IsJunction(wtDepPath); e == nil && !linked {
+				return prev, nil
+			}
+		}
+	}
+	if !freshDeps && !drifted && wtHash != "" && (cfg.Deps.Strategy == "auto" || cfg.Deps.Strategy == "hash-pool") {
 		if prev, ok := manifest.Entries[depRel]; ok && prev.LockfileHash == wtHash && prev.Tier == "hash-pool" {
 			if _, serr := os.Stat(prev.PoolPath); serr == nil {
 				if prev.Layout == "entry-links" {
@@ -131,7 +147,7 @@ func provisionOne(
 
 	// If an existing arboveil-managed link/layout is present and we need to re-provision (freshDeps or lockfile drift),
 	// safely unlink all junctions via RemoveDirectoryW first.
-	if freshDeps || drifted {
+	if freshDeps || drifted || prev.Tier == "hash-pool" {
 		prevLayout := manifest.Entries[depRel].Layout
 		if err := cleanManagedDepPath(wtDepPath, prevLayout); err != nil {
 			return PathResult{}, aperr.Wrap(err, "DEP_UNLINK_FAILED",
@@ -170,7 +186,7 @@ func provisionOne(
 	// Tier 3: Immutable lockfile-hashed pool in ~/.arboveil/deps/<dep>-<sha256>/<depBase>/ (NEVER pointing at main repo).
 	// Nesting under a directory literally named <depBase> (e.g. .../node_modules/<pkg>) guarantees Node's
 	// realpath module resolution still finds hoisted sibling dependencies inside the pool.
-	if !freshDeps && (strategy == "auto" || strategy == "hash-pool") && wtHash != "" {
+	if !freshDeps && !drifted && (strategy == "auto" || strategy == "hash-pool") && wtHash != "" {
 		depBase := filepath.Base(filepath.FromSlash(depRel))
 		poolContainer := filepath.Join(homeDir, "deps", sanitizeDepKey(depRel)+"-"+wtHash)
 		poolDir := filepath.Join(poolContainer, depBase)
@@ -362,18 +378,15 @@ func populateImmutablePool(homeDir, srcDir, poolContainer, depBase string) error
 	if err := copyDirSkippingCaches(srcDir, stageDepDir); err != nil {
 		return err
 	}
+	// Consumers may link the winner immediately after rename; never publish a writable tree.
+	if err := SetReadOnlyTree(stageContainer); err != nil {
+		return err
+	}
 	if err := os.Rename(stageContainer, poolContainer); err != nil {
 		// Another concurrent worktree may have won the atomic rename race; verify target exists.
 		if fi, serr := os.Stat(filepath.Join(poolContainer, depBase)); serr == nil && fi.IsDir() {
 			return nil
 		}
-		return err
-	}
-	// Apply read-only ACLs / permissions after atomic rename; if protection fails, remove the pool
-	// so an unprotected writable pool is never silently reused.
-	if err := SetReadOnlyTree(poolContainer); err != nil {
-		_ = ClearReadOnlyTree(poolContainer)
-		_ = os.RemoveAll(poolContainer)
 		return err
 	}
 	return nil
@@ -387,7 +400,7 @@ func linkVendorEntries(wtVendor, poolDir string) error {
 	if err != nil {
 		return err
 	}
-	for _, entry := range entries {
+	if err := parallelEntries(entries, true, func(entry os.DirEntry) error {
 		name := entry.Name()
 		lower := strings.ToLower(name)
 		srcEntry := filepath.Join(poolDir, name)
@@ -400,28 +413,32 @@ func linkVendorEntries(wtVendor, poolDir string) error {
 		if lower == "composer" || lower == "bin" {
 			if entry.IsDir() {
 				if err := copyDirRecursive(gitwt.NormalizePath(poolDir), srcEntry, dstEntry, map[string]bool{}); err != nil {
-					_ = cleanManagedDepPath(wtVendor, "entry-links")
+
 					return err
 				}
-				continue
+				return nil
 			}
 		}
 		if entry.IsDir() {
 			if err := CreateJunction(dstEntry, srcEntry); err != nil {
-				_ = cleanManagedDepPath(wtVendor, "entry-links")
+
 				return err
 			}
 		} else {
 			info, ierr := entry.Info()
 			if ierr != nil {
-				_ = cleanManagedDepPath(wtVendor, "entry-links")
+
 				return ierr
 			}
 			if err := copyFile(srcEntry, dstEntry, info.Mode()); err != nil {
-				_ = cleanManagedDepPath(wtVendor, "entry-links")
+
 				return err
 			}
 		}
+		return nil
+	}); err != nil {
+		_ = cleanManagedDepPath(wtVendor, "entry-links")
+		return err
 	}
 	return nil
 }
@@ -434,29 +451,33 @@ func linkNodeModulesEntries(wtNodeModules, poolDir string) error {
 	if err != nil {
 		return err
 	}
-	for _, entry := range entries {
+	if err := parallelEntries(entries, true, func(entry os.DirEntry) error {
 		name := entry.Name()
 		if name == ".vite" || name == ".cache" {
-			continue
+			return nil
 		}
 		srcEntry := filepath.Join(poolDir, name)
 		dstEntry := filepath.Join(wtNodeModules, name)
 		if entry.IsDir() {
 			if err := CreateJunction(dstEntry, srcEntry); err != nil {
-				_ = cleanManagedDepPath(wtNodeModules, "entry-links")
+
 				return err
 			}
 		} else {
 			info, ierr := entry.Info()
 			if ierr != nil {
-				_ = cleanManagedDepPath(wtNodeModules, "entry-links")
+
 				return ierr
 			}
 			if err := copyFile(srcEntry, dstEntry, info.Mode()); err != nil {
-				_ = cleanManagedDepPath(wtNodeModules, "entry-links")
+
 				return err
 			}
 		}
+		return nil
+	}); err != nil {
+		_ = cleanManagedDepPath(wtNodeModules, "entry-links")
+		return err
 	}
 	// Pre-create writable per-worktree mutable cache directories inside the real node_modules directory.
 	_ = os.MkdirAll(filepath.Join(wtNodeModules, ".vite"), 0o755)
@@ -566,14 +587,14 @@ func copyDirRecursive(srcRoot, src, dst string, ancestors map[string]bool) error
 	if err != nil {
 		return err
 	}
-	for _, d := range entries {
+	if err := parallelEntries(entries, len(ancestors) == 0, func(d os.DirEntry) error {
 		name := d.Name()
 		srcPath := filepath.Join(src, name)
 		dstPath := filepath.Join(dst, name)
 
 		// Never copy mutable framework caches (.vite, .cache) into the immutable pool.
 		if d.IsDir() && (name == ".vite" || name == ".cache") {
-			continue
+			return nil
 		}
 
 		// Detect both POSIX symlinks and Windows NTFS junctions (which ReadDir reports as ModeIrregular).
@@ -598,12 +619,12 @@ func copyDirRecursive(srcRoot, src, dst string, ancestors map[string]bool) error
 				}
 			}
 			if resolved == "" {
-				continue
+				return nil
 			}
 
 			fi, serr := os.Stat(resolved)
 			if serr != nil {
-				continue // skip dangling links cleanly before recreating or copying
+				return nil // skip dangling links cleanly before recreating or copying
 			}
 
 			// Preserve in-tree relative symlinks (e.g. .bin/vite -> ../vite/bin/vite.js) only when
@@ -613,7 +634,7 @@ func copyDirRecursive(srcRoot, src, dst string, ancestors map[string]bool) error
 			if isSymlink && rawTarget != "" && !filepath.IsAbs(rawTarget) &&
 				isWithinDir(src, srcRoot) && isWithinDir(resolved, srcRoot) && !pointsIntoSkippedCache(resolved, srcRoot) {
 				if lerr := os.Symlink(rawTarget, dstPath); lerr == nil {
-					continue
+					return nil
 				}
 				// Fall through to copy if OS forbids unprivileged file symlinks on Windows.
 			}
@@ -627,14 +648,14 @@ func copyDirRecursive(srcRoot, src, dst string, ancestors map[string]bool) error
 					return err
 				}
 			}
-			continue
+			return nil
 		}
 
 		if d.IsDir() {
 			if err := copyDirRecursive(srcRoot, srcPath, dstPath, nextAncestors); err != nil {
 				return err
 			}
-			continue
+			return nil
 		}
 
 		info, ierr := d.Info()
@@ -644,6 +665,9 @@ func copyDirRecursive(srcRoot, src, dst string, ancestors map[string]bool) error
 		if err := copyFile(srcPath, dstPath, info.Mode()); err != nil {
 			return err
 		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	return nil
 }
@@ -686,6 +710,9 @@ func CleanWorktree(worktreeRoot, mainRepoRoot string, cfg *config.Config) ([]str
 
 	var unlinked []string
 	for rel := range paths {
+		if !filepath.IsLocal(rel) || filepath.Clean(rel) == "." {
+			return nil, fmt.Errorf("unsafe managed dependency path %q", rel)
+		}
 		full := filepath.Join(worktreeRoot, filepath.FromSlash(rel))
 		prevLayout := manifest.Entries[rel].Layout
 		isJ, err := IsJunction(full)
@@ -865,5 +892,106 @@ func saveManifest(worktreeRoot string, m *depsManifest) error {
 	if err != nil {
 		return err
 	}
+	if prev, e := os.ReadFile(p); e == nil && bytes.Equal(prev, b) {
+		return nil
+	}
 	return os.WriteFile(p, b, 0o644)
+}
+
+// Fan out only the first level so deep trees cannot exhaust file handles or deadlock nested workers.
+func parallelEntries(entries []os.DirEntry, parallel bool, do func(os.DirEntry) error) error {
+	if !parallel || len(entries) < 2 {
+		for _, e := range entries {
+			if err := do(e); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	n := min(8, len(entries))
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			for j := i; j < len(entries); j += n {
+				if err := do(entries[j]); err != nil {
+					errs[i] = err
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Evict only recognized pools with no live manifest reference. Callers exclude concurrent provisioning.
+func Evict(home string, roots []string, keep int, access map[string]int64, pins map[string]bool) ([]string, error) {
+	used := pins
+	for _, root := range roots {
+		b, e := os.ReadFile(manifestPath(root))
+		if os.IsNotExist(e) {
+			continue
+		}
+		if e != nil {
+			return nil, e
+		}
+		var m depsManifest
+		if e = json.Unmarshal(b, &m); e != nil {
+			return nil, e
+		}
+		for _, entry := range m.Entries {
+			if entry.PoolPath != "" {
+				used[filepath.Base(filepath.Dir(entry.PoolPath))] = true
+			}
+		}
+	}
+	dir := filepath.Join(home, "deps")
+	ds, e := os.ReadDir(dir)
+	if os.IsNotExist(e) {
+		return []string{}, nil
+	}
+	if e != nil {
+		return nil, e
+	}
+	var idle []os.FileInfo
+	for _, d := range ds {
+		n := d.Name()
+		if j, e := IsJunction(filepath.Join(dir, n)); e != nil {
+			return nil, e
+		} else if j {
+			continue
+		}
+		if !d.IsDir() || len(n) < 66 || n[len(n)-65] != '-' || used[n] {
+			continue
+		}
+		if _, e := hex.DecodeString(n[len(n)-64:]); e != nil {
+			continue
+		}
+		fi, e := d.Info()
+		if e != nil {
+			return nil, e
+		}
+		idle = append(idle, fi)
+	}
+	slices.SortFunc(idle, func(a, b os.FileInfo) int {
+		return cmp.Compare(max(access[a.Name()], a.ModTime().UnixNano()), max(access[b.Name()], b.ModTime().UnixNano()))
+	})
+	removed := []string{}
+	for _, d := range idle[:max(0, len(idle)-keep)] {
+		p := filepath.Join(dir, d.Name())
+		if e := ClearReadOnlyTree(p); e != nil {
+			return removed, e
+		}
+		if e := os.RemoveAll(p); e != nil {
+			return removed, e
+		}
+		removed = append(removed, d.Name())
+	}
+	return removed, nil
 }

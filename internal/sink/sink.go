@@ -19,18 +19,18 @@ const maxMessagesPerWorktree = 200
 
 // Message represents a captured outbound email or HTTP webhook for a worktree.
 type Message struct {
-	ID         string            `json:"id"`
-	Kind       string            `json:"kind"` // "email" | "webhook"
-	Worktree   string            `json:"worktree"`
-	Timestamp  string            `json:"timestamp"`
-	From       string            `json:"from,omitempty"`
-	To         []string          `json:"to,omitempty"`
-	Subject    string            `json:"subject,omitempty"`
-	Method     string            `json:"method,omitempty"`
-	Path       string            `json:"path,omitempty"`
-	Headers    map[string]string `json:"headers,omitempty"`
-	Body       string            `json:"body"`
-	SizeBytes  int               `json:"size_bytes"`
+	ID        string            `json:"id"`
+	Kind      string            `json:"kind"` // "email" | "webhook"
+	Worktree  string            `json:"worktree"`
+	Timestamp string            `json:"timestamp"`
+	From      string            `json:"from,omitempty"`
+	To        []string          `json:"to,omitempty"`
+	Subject   string            `json:"subject,omitempty"`
+	Method    string            `json:"method,omitempty"`
+	Path      string            `json:"path,omitempty"`
+	Headers   map[string]string `json:"headers,omitempty"`
+	Body      string            `json:"body"`
+	SizeBytes int               `json:"size_bytes"`
 }
 
 type worktreeInbox struct {
@@ -60,7 +60,8 @@ func NewManager(masker *redact.Masker) *Manager {
 }
 
 // EnsureSMTP ensures a worktree has a dedicated loopback SMTP listener and returns its port.
-func (m *Manager) EnsureSMTP(worktreeKey string) (int, error) {
+func (m *Manager) EnsureSMTP(worktreeKey string) (int, error) { return m.BindSMTP(worktreeKey, 0) }
+func (m *Manager) BindSMTP(worktreeKey string, preferred int) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -68,7 +69,7 @@ func (m *Manager) EnsureSMTP(worktreeKey string) (int, error) {
 		return ib.port, nil
 	}
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", preferred))
 	if err != nil {
 		return 0, fmt.Errorf("failed to bind local SMTP sink: %w", err)
 	}
