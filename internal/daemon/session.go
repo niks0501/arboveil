@@ -109,9 +109,10 @@ type HydrateOptions struct {
 	TimeoutSec           int
 }
 type hydrateRequest struct {
-	Worktree *gitwt.Info
-	Config   *config.Config
-	Path     string
+	Worktree  *gitwt.Info
+	Config    *config.Config
+	Path      string
+	CallerEnv []string
 	HydrateOptions
 }
 
@@ -121,8 +122,7 @@ func (d *Daemon) handleHydrate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid hydration", 400)
 		return
 	}
-	d.pools.RLock()
-	defer d.pools.RUnlock()
+
 	s := d.session(req.Worktree.WorktreePath)
 	s.Lock()
 	defer s.Unlock()
@@ -131,7 +131,9 @@ func (d *Daemon) handleHydrate(w http.ResponseWriter, r *http.Request) {
 	if !s.valid(req) {
 		s.cached = nil
 		var e error
-		h, e = d.provision(r.Context(), req.Worktree, req.Config, req.Path, req.Fresh)
+
+		h, e = d.provision(r.Context(), req.Worktree, req.Config, req.Path, req.Fresh, req.CallerEnv)
+
 		if e != nil {
 			d.failure(w, e)
 			return
@@ -142,7 +144,7 @@ func (d *Daemon) handleHydrate(w http.ResponseWriter, r *http.Request) {
 	out.DurationMS = time.Since(start).Milliseconds()
 	if req.TimeoutSec > 0 {
 		var e error
-		out.Services, e = d.start(r.Context(), s, h, req.HydrateOptions)
+		out.Services, out.Reused, e = d.start(r.Context(), s, h, req.HydrateOptions)
 		if e != nil {
 			d.failure(w, e)
 			return
@@ -188,7 +190,11 @@ func Hydrate(ctx context.Context, home string, wt *gitwt.Info, cfg *config.Confi
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute+time.Duration(2*len(cfg.Services)*opts.TimeoutSec)*time.Second)
 	defer cancel()
 	var out Hydration
-	e := request(ctx, home, cfg.Proxy.Port, "/hydrate", hydrateRequest{wt, cfg, path, opts}, &out)
+	req := hydrateRequest{Worktree: wt, Config: cfg, Path: path, HydrateOptions: opts}
+	if len(cfg.Hooks.PostHydrate) > 0 || cfg.Database.MigrateCmd != "" || len(cfg.Deps.Paths) > 0 && cfg.Deps.Strategy != "none" {
+		req.CallerEnv = os.Environ()
+	}
+	e := request(ctx, home, cfg.Proxy.Port, "/hydrate", req, &out)
 	if e == nil && out.Worktree == nil {
 		return nil, fmt.Errorf("invalid hydrate response")
 	}

@@ -39,6 +39,10 @@ func TestPoolRetention(t *testing.T) {
 	if e != nil || len(removed) != 1 || removed[0] != names[1] {
 		t.Fatalf("pool order %v, removed %v: %v", names, removed, e)
 	}
+	aged, e := evict(home, []string{active}, 0, nil, map[string]bool{}, time.Now().AddDate(0, 0, 31))
+	if e != nil || len(aged) != 1 || aged[0] != names[0] {
+		t.Fatalf("expected age pruning to leave only the pinned pool: %v %v", aged, e)
+	}
 	if e = os.Remove(filepath.Join(active, "node_modules", "sample", "index.js")); e == nil {
 		t.Fatal("a package link allowed deletion from a shared pool")
 	}

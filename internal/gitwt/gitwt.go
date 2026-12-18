@@ -10,7 +10,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
-	"sync"
+
 	"sync/atomic"
 
 	"github.com/niks0501/arboveil/internal/aperr"
@@ -122,18 +122,13 @@ type fileStamp struct {
 var recent atomic.Pointer[checkout]
 
 func (c *checkout) current() bool {
-	var wg sync.WaitGroup
-	var changed atomic.Bool
 	for _, f := range c.files {
-		wg.Go(func() {
-			fi, e := os.Stat(f.path)
-			if e != nil || fi.Size() != f.size || fi.ModTime().UnixNano() != f.modified {
-				changed.Store(true)
-			}
-		})
+		fi, e := os.Stat(f.path)
+		if e != nil || fi.Size() != f.size || fi.ModTime().UnixNano() != f.modified {
+			return false
+		}
 	}
-	wg.Wait()
-	return !changed.Load()
+	return true
 }
 
 func remember(top, dir string, info Info) {
@@ -159,6 +154,9 @@ func Detect(cwd string) (*Info, error) {
 		if err != nil {
 			return nil, aperr.Wrap(err, "CWD_ERROR", "failed to resolve current working directory", "cd <repo-path>")
 		}
+	}
+	if os.Getenv("GIT_DIR") != "" || os.Getenv("GIT_WORK_TREE") != "" {
+		return detectWithGit(cwd)
 	}
 	top, err := filepath.Abs(cwd)
 	if err != nil {
@@ -211,7 +209,7 @@ func Detect(cwd string) (*Info, error) {
 			if common != dir {
 				main = NormalizePath(filepath.Dir(common))
 				if !strings.EqualFold(filepath.Base(common), ".git") {
-					return nil, aperr.New("UNSUPPORTED_GIT_LAYOUT", "cannot safely identify the primary checkout", "use a standard linked worktree")
+					return detectWithGit(cwd)
 				}
 				common = filepath.Join(main, ".git")
 			} else if fi.IsDir() {
@@ -231,6 +229,52 @@ func Detect(cwd string) (*Info, error) {
 		top = parent
 	}
 	return nil, aperr.New("NOT_A_GIT_REPO", "current directory is not inside a git repository or worktree", "git init")
+}
+
+func detectWithGit(cwd string) (*Info, error) {
+	// In a freshly initialized repository with no commits yet, --abbrev-ref HEAD fails; fall back cleanly to HEAD.
+	out, err := runGit(cwd, "rev-parse", "--show-toplevel", "--git-common-dir", "--abbrev-ref", "HEAD")
+	if err != nil {
+		out, err = runGit(cwd, "rev-parse", "--show-toplevel", "--git-common-dir")
+		if err != nil {
+			return nil, aperr.Wrap(err, "NOT_A_GIT_REPO", "current directory is not inside a git repository or worktree", "git init")
+		}
+	}
+	parts := strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n")
+	if len(parts) < 2 {
+		return nil, aperr.New("GIT_REVPARSE_FAILED", "unexpected git rev-parse output", "git status")
+	}
+	top := strings.TrimSpace(parts[0])
+	commonDir := strings.TrimSpace(parts[1])
+	branch := "HEAD"
+	if len(parts) >= 3 && strings.TrimSpace(parts[2]) != "" {
+		branch = strings.TrimSpace(parts[2])
+	}
+	if !filepath.IsAbs(commonDir) {
+		commonDir = filepath.Join(cwd, commonDir)
+	}
+	commonDir = NormalizePath(commonDir)
+	top = NormalizePath(top)
+
+	// Main repository root is the parent of .git (when commonDir ends in .git); otherwise fall back to first worktree entry.
+	mainRepo := filepath.Dir(commonDir)
+	if !strings.EqualFold(filepath.Base(commonDir), ".git") {
+		if wts, lerr := listWithGit(cwd); lerr == nil && len(wts) > 0 {
+			mainRepo = NormalizePath(wts[0].Path)
+		} else {
+			mainRepo = top
+		}
+	}
+
+	return &Info{
+		WorktreePath: top,
+		MainRepoPath: NormalizePath(mainRepo),
+		GitCommonDir: commonDir,
+		Branch:       branch,
+		Slug:         WorktreeSlug(top, branch),
+		IsMain:       PathEqual(top, mainRepo),
+		Dirty:        false,
+	}, nil
 }
 
 func pointer(path, prefix string) (string, error) {
@@ -279,6 +323,9 @@ func ListWorktrees(repoPath string) ([]WorktreeEntry, error) {
 		}
 		return entries, nil
 	}
+	return listWithGit(repoPath)
+}
+func listWithGit(repoPath string) ([]WorktreeEntry, error) {
 	out, err := runGit(repoPath, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, aperr.Wrap(err, "GIT_WORKTREE_LIST_FAILED", "failed to list git worktrees", "git worktree list")

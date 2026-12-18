@@ -43,9 +43,10 @@ type worktreeInbox struct {
 
 // Manager hosts embedded local SMTP servers and HTTP webhook catchers scoped per worktree.
 type Manager struct {
-	mu      sync.Mutex
-	inboxes map[string]*worktreeInbox // worktreeKey -> inbox
-	masker  *redact.Masker
+	BeginCapture func() func()
+	mu           sync.Mutex
+	inboxes      map[string]*worktreeInbox // worktreeKey -> inbox
+	masker       *redact.Masker
 }
 
 // NewManager creates a new side-effect sink manager.
@@ -70,6 +71,9 @@ func (m *Manager) BindSMTP(worktreeKey string, preferred int) (int, error) {
 	}
 
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", preferred))
+	if err != nil && preferred != 0 {
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
+	}
 	if err != nil {
 		return 0, fmt.Errorf("failed to bind local SMTP sink: %w", err)
 	}
@@ -154,7 +158,28 @@ func (m *Manager) Clear(worktreeKey string) {
 	ib.mu.Unlock()
 }
 
-func (m *Manager) appendMessage(worktreeKey string, msg Message) {
+func (m *Manager) HasUnread() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, ib := range m.inboxes {
+		ib.mu.Lock()
+		unread := len(ib.messages) > 0
+		ib.mu.Unlock()
+		if unread {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Manager) appendMessage(worktreeKey string, msg Message) bool {
+	if m.BeginCapture != nil {
+		done := m.BeginCapture()
+		if done == nil {
+			return false
+		}
+		defer done()
+	}
 	m.mu.Lock()
 	ib, ok := m.inboxes[worktreeKey]
 	if !ok {
@@ -178,6 +203,7 @@ func (m *Manager) appendMessage(worktreeKey string, msg Message) {
 	} else {
 		ib.messages = append(ib.messages, msg)
 	}
+	return true
 }
 
 func (m *Manager) acceptSMTP(worktreeKey string, ln net.Listener) {
@@ -219,7 +245,7 @@ func (m *Manager) handleSMTPConn(worktreeKey string, conn net.Conn) {
 				rawBody := strings.Join(dataLines, "\n")
 				headers, body := splitMailHeaders(rawBody)
 				subject := headers["Subject"]
-				m.appendMessage(worktreeKey, Message{
+				accepted := m.appendMessage(worktreeKey, Message{
 					Kind:      "email",
 					From:      from,
 					To:        append([]string(nil), to...),
@@ -232,6 +258,10 @@ func (m *Manager) handleSMTPConn(worktreeKey string, conn net.Conn) {
 				to = nil
 				dataLines = nil
 				inData = false
+				if !accepted {
+					writeLine("451 4.3.2 sink shutting down")
+					return
+				}
 				writeLine("250 2.0.0 OK captured by arboveil sink")
 				continue
 			}
@@ -343,7 +373,7 @@ func (m *Manager) ServeHTTP(worktreeKey, displaySlug, project string, w http.Res
 		for k, vals := range r.Header {
 			hdrs[k] = strings.Join(vals, ", ")
 		}
-		m.appendMessage(worktreeKey, Message{
+		accepted := m.appendMessage(worktreeKey, Message{
 			Kind:      "webhook",
 			Method:    r.Method,
 			Path:      r.URL.RequestURI(),
@@ -352,6 +382,10 @@ func (m *Manager) ServeHTTP(worktreeKey, displaySlug, project string, w http.Res
 			SizeBytes: len(bodyBytes),
 		})
 		w.Header().Set("Content-Type", "application/json")
+		if !accepted {
+			http.Error(w, "sink shutting down", http.StatusServiceUnavailable)
+			return
+		}
 		w.WriteHeader(http.StatusAccepted)
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":       true,

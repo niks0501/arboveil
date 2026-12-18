@@ -161,11 +161,14 @@ func (c *Client) Health() (*HealthInfo, error) {
 const defaultRPCTimeout = 15 * time.Second
 
 func (c *Client) doJSON(ctx context.Context, method, path string, payload any, out any) error {
-	// Ensure non-Up daemon RPCs (register, down, logs, trace, inbox, clean, ls) never hang forever against a stuck daemon.
+	// Cleanup can include a database drop or removal of a large dependency tree.
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		t := c.rpcTimeout
 		if t <= 0 {
 			t = defaultRPCTimeout
+			if cleanupRPC(path) {
+				t = cleanupTimeout
+			}
 		}
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, t)
@@ -329,4 +332,27 @@ func (c *Client) Shutdown(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	return waitShutdown(ctx, c.meta, c.homeDir, func() error { return c.doJSON(ctx, http.MethodPost, "/shutdown", nil, nil) })
+}
+
+// HoldExec keeps an authenticated request active until the child exits or its caller disconnects.
+func HoldExec(ctx context.Context, home string) (io.Closer, error) {
+	meta, e := ReadMeta(home)
+	if e != nil {
+		return nil, e
+	}
+	req, e := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+meta.ControlAddr+"/exec/hold", nil)
+	if e != nil {
+		return nil, e
+	}
+	req.Header.Set("Authorization", "Bearer "+meta.Token)
+	client := http.Client{Transport: &http.Transport{ResponseHeaderTimeout: defaultRPCTimeout, DisableKeepAlives: true}}
+	resp, e := client.Do(req)
+	if e != nil {
+		return nil, e
+	}
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		return nil, fmt.Errorf("daemon exec lease: %s", resp.Status)
+	}
+	return resp.Body, nil
 }

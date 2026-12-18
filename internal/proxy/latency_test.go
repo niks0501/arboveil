@@ -68,7 +68,11 @@ func TestLoopbackOverhead(t *testing.T) {
 	slices.Sort(forward)
 	delta := forward[989] - direct[989]
 	t.Logf("p99 direct %v, routed %v, delta %v", direct[989], forward[989], delta)
-	if os.Getenv("ARBOVEIL_LATENCY") == "1" && delta >= 500*time.Microsecond {
+	limit := time.Millisecond
+	if os.Getenv("ARBOVEIL_LATENCY") == "1" {
+		limit = 500 * time.Microsecond
+	}
+	if delta >= limit {
 		t.Errorf("p99 proxy cost %v exceeded budget", delta)
 	}
 }

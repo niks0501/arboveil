@@ -23,13 +23,13 @@ func TestDoctorBrokenHook(t *testing.T) {
 	code := r.Run([]string{"doctor", "--json"})
 	var result struct {
 		OK     bool
-		Checks []struct{ Name, Status string }
+		Checks []struct{ Name, Status, Message string }
 	}
 	if e := json.Unmarshal(buf.Bytes(), &result); e != nil || result.OK || code != 1 {
 		t.Fatalf("exit %d: %s", code, buf.String())
 	}
 	for _, check := range result.Checks {
-		if check.Name == "hook_json" && check.Status == "fail" {
+		if check.Name == "hook_json" && check.Status == "fail" && check.Message == "unexpected end of JSON input" {
 			return
 		}
 	}

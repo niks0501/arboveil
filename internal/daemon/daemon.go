@@ -156,7 +156,17 @@ func Start(opts Options) (*Daemon, error) {
 		},
 	}
 
+	sinkMgr.BeginCapture = d.beginActivity
 	mux := http.NewServeMux()
+	mux.HandleFunc("/exec/hold", d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if http.NewResponseController(w).Flush() != nil {
+			return
+		}
+		select {
+		case <-r.Context().Done():
+		case <-d.stopCh:
+		}
+	}))
 	mux.HandleFunc("/health", d.handleHealth)
 	mux.HandleFunc("/hydrate", d.requireAuth(d.handleHydrate))
 	mux.HandleFunc("/worktree/down", d.requireAuth(d.handleDown))
@@ -301,17 +311,40 @@ func (d *Daemon) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "code": "UNAUTHORIZED", "reason": "invalid daemon token"})
 			return
 		}
-		d.mu.Lock()
-		if d.closing {
-			d.mu.Unlock()
+		done := d.beginActivity()
+		if done == nil {
 			http.Error(w, "daemon shutting down", 503)
 			return
 		}
-		d.active++
-		d.mu.Unlock()
-		defer func() { d.mu.Lock(); d.active--; d.lastActivity = time.Now(); d.mu.Unlock() }()
+		defer done()
+		if cleanupRPC(r.URL.Path) {
+			// Finish destructive work even if the caller disconnects before the reply.
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), cleanupTimeout)
+			defer cancel()
+			r = r.WithContext(ctx)
+		}
 		next(w, r)
 	}
+}
+
+func (d *Daemon) beginActivity() func() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closing {
+		return nil
+	}
+	d.active++
+	return func() { d.mu.Lock(); d.active--; d.lastActivity = time.Now(); d.mu.Unlock() }
+}
+
+const cleanupTimeout = 10 * time.Minute
+
+func cleanupRPC(path string) bool {
+	switch path {
+	case "/gc", "/worktree/clean", "/worktrees", "/deps/gc":
+		return true
+	}
+	return false
 }
 
 func (d *Daemon) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -327,7 +360,7 @@ func (d *Daemon) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 // The worktree session stays locked from hydration through readiness and route publication.
-func (d *Daemon) start(ctx context.Context, session *session, h *Hydration, opts HydrateOptions) ([]supervisor.ServiceStatus, error) {
+func (d *Daemon) start(ctx context.Context, session *session, h *Hydration, opts HydrateOptions) ([]supervisor.ServiceStatus, bool, error) {
 	wtKey := h.Worktree.WorktreePath
 	signature, _ := json.Marshal([]any{h.Config, h.MergedEnv, h.Worktree.Slug})
 	key := sha256.Sum256(signature)
@@ -338,13 +371,13 @@ func (d *Daemon) start(ctx context.Context, session *session, h *Hydration, opts
 			ready = ready && st.Status == "running"
 		}
 		if ready {
-			return statuses, nil
+			return statuses, true, nil
 		}
 	}
 	session.running = [32]byte{}
 	d.proxySrv.ClearServices(wtKey)
 	if e := d.store.DeleteServices(wtKey); e != nil {
-		return nil, e
+		return nil, false, e
 	}
 	for k, v := range h.MergedEnv {
 		d.masker.AddEnv(k, v)
@@ -365,7 +398,7 @@ func (d *Daemon) start(ctx context.Context, session *session, h *Hydration, opts
 		Timeout:      timeout,
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	session.running = key
 	for _, st := range statuses {
@@ -386,10 +419,10 @@ func (d *Daemon) start(ctx context.Context, session *session, h *Hydration, opts
 			_ = d.supMgr.StopWorktree(wtKey)
 			d.proxySrv.ClearServices(wtKey)
 			_ = d.store.DeleteServices(wtKey)
-			return nil, e
+			return nil, false, e
 		}
 	}
-	return statuses, nil
+	return statuses, false, nil
 }
 
 type worktreeOnlyReq struct {
@@ -564,6 +597,7 @@ func (d *Daemon) RunGC(ctx context.Context) []ReapedWorktree {
 }
 
 func (d *Daemon) gcLoop() {
+	var nextPrune time.Time
 	ticker := time.NewTicker(d.opts.GCInterval)
 	defer ticker.Stop()
 	for {
@@ -572,6 +606,12 @@ func (d *Daemon) gcLoop() {
 			return
 		case <-ticker.C:
 			d.RunGC(context.Background())
+			if time.Now().After(nextPrune) {
+				if _, e := d.collectPools(0, true); e != nil {
+					fmt.Fprintln(os.Stderr, "dependency pruning:", d.masker.Scrub(e.Error()))
+				}
+				nextPrune = time.Now().Add(time.Hour)
+			}
 		}
 	}
 }
@@ -588,7 +628,7 @@ func (d *Daemon) idleLoop() {
 				continue
 			}
 			d.mu.Lock()
-			idle := d.active == 0 && time.Since(d.lastActivity) >= d.opts.IdleTimeout && d.supMgr.RunningWorktreeCount() == 0
+			idle := d.active == 0 && time.Since(d.lastActivity) >= d.opts.IdleTimeout && d.supMgr.RunningWorktreeCount() == 0 && !d.sinkMgr.HasUnread()
 			if idle {
 				d.closing = true
 			}

@@ -299,9 +299,9 @@ block_live_keys = true
 		InboxURL   string `json:"inbox_url"`
 		WebhookURL string `json:"webhook_url"`
 		SMTPPort   int    `json:"smtp_port"`
-		RedisDB   int    `json:"redis_db"`
-		HydrateMS int64  `json:"hydrate_ms"`
-		Database  struct {
+		RedisDB    int    `json:"redis_db"`
+		HydrateMS  int64  `json:"hydrate_ms"`
+		Database   struct {
 			DBPath string `json:"db_path"`
 		} `json:"database"`
 		Services []struct {
@@ -446,7 +446,47 @@ block_live_keys = true
 		t.Fatalf("expected both SMTP email and webhook in inbox JSON, got:\n%s", out)
 	}
 
-	// Clean worktrees 1..4 cleanly, then simulate an abrupt external `git worktree remove --force` on wt-5 and verify orphan GC reaps its PID!
+	// The one-shot status contract includes captured side effects and correlated 5xx logs.
+	code, out, errOut = runCLI(t, bin, wtDirs[0], homeDir, "status", "--json")
+	var status struct {
+		Unread int `json:"inbox_unread"`
+		Recent []struct {
+			Status int
+			Stderr []string `json:"stderr_lines"`
+		} `json:"recent_5xx"`
+	}
+	if e := json.Unmarshal([]byte(out), &status); code != 0 || e != nil || status.Unread != 2 || len(status.Recent) != 1 || status.Recent[0].Status != 500 || !strings.Contains(strings.Join(status.Recent[0].Stderr, " "), "checkoutToken is not defined") {
+		t.Fatalf("incomplete status: %s / %s (%v)", out, errOut, e)
+	}
+
+	// Replace the old branch clone, as selected in review, without affecting the golden seed.
+	runGitClean(t, wtDirs[0], "switch", "--detach")
+	code, out, errOut = runCLI(t, bin, wtDirs[0], homeDir, "hydrate", "--json")
+	var replacement struct {
+		Database struct {
+			DBPath string `json:"db_path"`
+		}
+	}
+	if e := json.Unmarshal([]byte(out), &replacement); code != 0 || e != nil || replacement.Database.DBPath == "" || replacement.Database.DBPath == results[0].Database.DBPath {
+		t.Fatalf("no replacement clone: %s / %s (%v)", out, errOut, e)
+	}
+	if _, e := os.Stat(results[0].Database.DBPath); !os.IsNotExist(e) {
+		t.Fatalf("old clone was not retired: %v", e)
+	}
+	replacementDB, e := sql.Open("sqlite", replacement.Database.DBPath)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer replacementDB.Close()
+	var seed string
+	e = replacementDB.QueryRow("SELECT body FROM notes WHERE id=1").Scan(&seed)
+	replacementDB.Close()
+	if e != nil || seed != "golden-seed" {
+		t.Fatalf("replacement seed %q: %v", seed, e)
+	}
+
+	// Clean worktrees 1..4 and verify orphan GC stops the remaining process.
+
 	for i := 0; i < 4; i++ {
 		c, o, eo := runCLI(t, bin, wtDirs[i], homeDir, "clean", "--json")
 		if c != 0 {

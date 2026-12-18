@@ -7,11 +7,12 @@ import (
 )
 
 func RunHook(dir, cmdStr string, env map[string]string) error {
+	return RunWithEnv(dir, cmdStr, env, os.Environ())
+}
+func RunWithEnv(dir, cmdStr string, env map[string]string, caller []string) error {
 	cmd := Command(cmdStr)
 	cmd.Dir = dir
-	for _, kv := range os.Environ() {
-		cmd.Env = append(cmd.Env, kv)
-	}
+	cmd.Env = append([]string{}, caller...)
 	for k, v := range env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}

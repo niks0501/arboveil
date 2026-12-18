@@ -11,11 +11,11 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/config"
@@ -59,6 +59,9 @@ type depsManifest struct {
 // Provision executes the three-tier safe dependency engine for a worktree.
 // It NEVER links directly into mainRepoRoot's dependency directories.
 func Provision(homeDir, mainRepoRoot, worktreeRoot string, cfg *config.Config, freshDeps bool) (*ProvisionResult, error) {
+	return ProvisionWithEnv(homeDir, mainRepoRoot, worktreeRoot, cfg, freshDeps, os.Environ())
+}
+func ProvisionWithEnv(homeDir, mainRepoRoot, worktreeRoot string, cfg *config.Config, freshDeps bool, caller []string) (*ProvisionResult, error) {
 	res := &ProvisionResult{
 		Filesystem: DetectFilesystem(worktreeRoot),
 	}
@@ -89,7 +92,7 @@ func Provision(homeDir, mainRepoRoot, worktreeRoot string, cfg *config.Config, f
 	}
 
 	for _, depRel := range cfg.Deps.Paths {
-		pr, err := provisionOne(homeDir, mainRepoRoot, worktreeRoot, depRel, cfg, freshDeps, manifest)
+		pr, err := provisionOne(homeDir, mainRepoRoot, worktreeRoot, depRel, cfg, freshDeps, manifest, caller)
 		if err != nil {
 			return res, err
 		}
@@ -107,7 +110,7 @@ func provisionOne(
 	homeDir, mainRepoRoot, worktreeRoot, depRel string,
 	cfg *config.Config,
 	freshDeps bool,
-	manifest *depsManifest,
+	manifest *depsManifest, caller []string,
 ) (PathResult, error) {
 	if !filepath.IsLocal(depRel) || filepath.Clean(depRel) == "." {
 		return PathResult{}, fmt.Errorf("unsafe dependency path %q", depRel)
@@ -160,7 +163,7 @@ func provisionOne(
 
 	// Tier 1: Native content-addressed stores (pnpm / bun / uv) when lockfile matches.
 	if !freshDeps && (strategy == "auto" || strategy == "store") {
-		if ok, pr, err := tryTier1Store(worktreeRoot, depRel, lockRel, wtHash); ok {
+		if ok, pr, err := tryTier1Store(worktreeRoot, depRel, lockRel, wtHash, caller); ok {
 			return pr, err
 		}
 	}
@@ -292,7 +295,7 @@ func provisionOne(
 					return PathResult{}, err
 				}
 			}
-			if err := runShellCommand(worktreeRoot, cmdStr); err != nil {
+			if err := shell.RunWithEnv(worktreeRoot, cmdStr, nil, caller); err != nil {
 				return PathResult{}, aperr.Wrap(err, "DEP_INSTALL_FAILED",
 					fmt.Sprintf("isolated dependency install failed for %s (%s): %v", depRel, cmdStr, err),
 					cmdStr)
@@ -322,7 +325,7 @@ func provisionOne(
 	}, nil
 }
 
-func tryTier1Store(worktreeRoot, depRel, lockRel, wtHash string) (bool, PathResult, error) {
+func tryTier1Store(worktreeRoot, depRel, lockRel, wtHash string, caller []string) (bool, PathResult, error) {
 	base := strings.ToLower(filepath.Base(lockRel))
 	var tool string
 	var args []string
@@ -340,14 +343,8 @@ func tryTier1Store(worktreeRoot, depRel, lockRel, wtHash string) (bool, PathResu
 		return false, PathResult{}, nil
 	}
 
-	if _, err := exec.LookPath(tool); err != nil {
-		return false, PathResult{}, nil
-	}
-	cmd := exec.Command(tool, args...)
-	cmd.Dir = worktreeRoot
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if err := shell.RunWithEnv(worktreeRoot, tool+" "+strings.Join(args, " "), nil, caller); err != nil {
 		// Fall through to Tier 2/3 if offline store is cold.
-		_ = out
 		return false, PathResult{}, nil
 	}
 	return true, PathResult{
@@ -859,16 +856,6 @@ func resolveInstallCmd(depRel, lockRel string, overrides map[string]string) stri
 	return ""
 }
 
-func runShellCommand(dir, cmdStr string) error {
-	cmd := shell.Command(cmdStr)
-	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
-	}
-	return nil
-}
-
 func manifestPath(worktreeRoot string) string {
 	return filepath.Join(worktreeRoot, ".arboveil", "deps-manifest.json")
 }
@@ -932,6 +919,15 @@ func parallelEntries(entries []os.DirEntry, parallel bool, do func(os.DirEntry) 
 
 // Evict only recognized pools with no live manifest reference. Callers exclude concurrent provisioning.
 func Evict(home string, roots []string, keep int, access map[string]int64, pins map[string]bool) ([]string, error) {
+	return evict(home, roots, keep, access, pins, time.Time{})
+}
+
+func Prune(home string, roots []string, access map[string]int64, pins map[string]bool) ([]string, error) {
+	return evict(home, roots, 0, access, pins, time.Now())
+}
+
+func evict(home string, roots []string, keep int, access map[string]int64, pins map[string]bool, now time.Time) ([]string, error) {
+	automatic := !now.IsZero()
 	used := pins
 	for _, root := range roots {
 		b, e := os.ReadFile(manifestPath(root))
@@ -960,6 +956,8 @@ func Evict(home string, roots []string, keep int, access map[string]int64, pins 
 		return nil, e
 	}
 	var idle []os.FileInfo
+	sizes := map[string]int64{}
+	var total int64
 	for _, d := range ds {
 		n := d.Name()
 		if j, e := IsJunction(filepath.Join(dir, n)); e != nil {
@@ -967,7 +965,7 @@ func Evict(home string, roots []string, keep int, access map[string]int64, pins 
 		} else if j {
 			continue
 		}
-		if !d.IsDir() || len(n) < 66 || n[len(n)-65] != '-' || used[n] {
+		if !d.IsDir() || len(n) < 66 || n[len(n)-65] != '-' {
 			continue
 		}
 		if _, e := hex.DecodeString(n[len(n)-64:]); e != nil {
@@ -977,13 +975,39 @@ func Evict(home string, roots []string, keep int, access map[string]int64, pins 
 		if e != nil {
 			return nil, e
 		}
-		idle = append(idle, fi)
+		if automatic {
+			if err := filepath.WalkDir(filepath.Join(dir, n), func(path string, entry fs.DirEntry, err error) error {
+				if err != nil {
+					return err
+				}
+				if !entry.Type().IsRegular() {
+					return nil
+				}
+				info, err := entry.Info()
+				if err != nil {
+					return err
+				}
+				sizes[n] += info.Size()
+				total += info.Size()
+				return nil
+			}); err != nil {
+				return nil, err
+			}
+		}
+		if !used[n] {
+			idle = append(idle, fi)
+		}
 	}
 	slices.SortFunc(idle, func(a, b os.FileInfo) int {
 		return cmp.Compare(max(access[a.Name()], a.ModTime().UnixNano()), max(access[b.Name()], b.ModTime().UnixNano()))
 	})
+	cutoff := now.Add(-30 * 24 * time.Hour).UnixNano()
 	removed := []string{}
 	for _, d := range idle[:max(0, len(idle)-keep)] {
+		if automatic && total <= 5_000_000_000 && max(access[d.Name()], d.ModTime().UnixNano()) >= cutoff {
+			break
+		}
+		total -= sizes[d.Name()]
 		p := filepath.Join(dir, d.Name())
 		if e := ClearReadOnlyTree(p); e != nil {
 			return removed, e

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 )
 
 type manifest struct {
+	Reused   bool                       `json:"reused"`
 	Services []supervisor.ServiceStatus `json:"services"`
 	Profile  string                     `json:"browser_profile_dir"`
 	Count    int                        `json:"count"`
@@ -141,7 +143,7 @@ func TestWarmCommands(t *testing.T) {
 				}
 			} else {
 				m := s.run(t, tc.name)
-				if tc.name == "up" && (len(m.Services) != 1 || m.Services[0].PID != pid) {
+				if tc.name == "up" && (len(m.Services) != 1 || m.Services[0].PID != pid || !m.Reused) {
 					t.Fatalf("did not reuse %d: %+v", pid, m)
 				}
 			}
@@ -150,11 +152,14 @@ func TestWarmCommands(t *testing.T) {
 		slices.Sort(samples)
 		median := samples[len(samples)/2]
 		t.Logf("%s median %v", tc.name, median)
-		if os.Getenv("ARBOVEIL_LATENCY") == "1" && median >= tc.limit {
+		if os.Getenv("ARBOVEIL_LATENCY") != "1" {
+			tc.limit = map[string]time.Duration{"detect": 2, "hydrate": 25, "up": 25, "ls": 50}[tc.name] * time.Millisecond
+		}
+		if median >= tc.limit {
 			t.Errorf("%s exceeded %v", tc.name, tc.limit)
 		}
 	}
-	if m := s.run(t, "up", "--restart"); len(m.Services) != 1 || m.Services[0].PID == pid {
+	if m := s.run(t, "up", "--restart"); len(m.Services) != 1 || m.Services[0].PID == pid || m.Reused {
 		t.Fatalf("restart did not replace %d", pid)
 	}
 	mustWriteFile(t, filepath.Join(s.root, ".env"), "APP_NAME=edited-latency\n")
@@ -172,6 +177,16 @@ func TestWarmCommands(t *testing.T) {
 	s.start(t)
 	if m := s.run(t, "status"); m.SMTP != first.SMTP || m.SMTP <= 0 {
 		t.Fatalf("SMTP changed: %d to %d", first.SMTP, m.SMTP)
+	}
+	s.server.Shutdown()
+	occupied, e := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", first.SMTP))
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer occupied.Close()
+	s.start(t)
+	if m := s.run(t, "status"); m.SMTP <= 0 || m.SMTP == first.SMTP {
+		t.Fatalf("expected replacement SMTP port, got %d", m.SMTP)
 	}
 }
 

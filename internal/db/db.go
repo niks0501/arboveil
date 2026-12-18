@@ -28,6 +28,7 @@ import (
 
 // Options configures database provisioning, reset, or teardown for one worktree.
 type Options struct {
+	CallerEnv    []string
 	MainRepoRoot string
 	WorktreeRoot string
 	Project      string
@@ -469,7 +470,7 @@ func provisionPostgres(ctx context.Context, opts Options, forceReset bool) (*Res
 			return nil, aperr.Wrap(err, "PG_TEMPLATE_CREATE_FAILED", fmt.Sprintf("failed to create staging template DB %s: %v", stageDB, err), "check PostgreSQL CREATEDB privilege")
 		}
 		if strings.TrimSpace(opts.Config.MigrateCmd) != "" {
-			if merr := runMigrateCmd(opts.MainRepoRoot, opts.Config.MigrateCmd, opts.Config.EnvKey, stageDB, opts.MainEnv); merr != nil {
+			if merr := runMigrateCmd(opts.MainRepoRoot, opts.Config.MigrateCmd, opts.Config.EnvKey, stageDB, opts.MainEnv, opts.CallerEnv); merr != nil {
 				_, _ = lockConn.ExecContext(context.Background(), `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, stageDB)
 				_, _ = lockConn.ExecContext(context.Background(), fmt.Sprintf(`DROP DATABASE IF EXISTS "%s"`, stageDB))
 				return nil, aperr.Wrap(merr, "PG_TEMPLATE_MIGRATE_FAILED", fmt.Sprintf("failed to migrate template DB %s: %v", tplDB, merr), opts.Config.MigrateCmd)
@@ -672,7 +673,7 @@ func provisionMySQL(ctx context.Context, opts Options, forceReset bool) (*Result
 	}
 
 	if strings.TrimSpace(opts.Config.MigrateCmd) != "" {
-		if merr := runMigrateCmd(opts.WorktreeRoot, opts.Config.MigrateCmd, opts.Config.EnvKey, wtDB, opts.WorktreeEnv); merr != nil {
+		if merr := runMigrateCmd(opts.WorktreeRoot, opts.Config.MigrateCmd, opts.Config.EnvKey, wtDB, opts.WorktreeEnv, opts.CallerEnv); merr != nil {
 			dropOnFail()
 			return nil, aperr.Wrap(merr, "MYSQL_MIGRATE_FAILED", fmt.Sprintf("migrate_cmd failed for %s: %v", wtDB, merr), opts.Config.MigrateCmd)
 		}
@@ -784,8 +785,11 @@ func computeMigrationHash(repoRoot string) string {
 }
 
 func buildMigrateEnv(envKey, dbName string, baseEnv map[string]string) map[string]string {
+	return migrateEnv(envKey, dbName, baseEnv, os.Environ())
+}
+func migrateEnv(envKey, dbName string, baseEnv map[string]string, caller []string) map[string]string {
 	envMap := make(map[string]string)
-	for _, kv := range os.Environ() {
+	for _, kv := range caller {
 		if idx := strings.IndexByte(kv, '='); idx > 0 {
 			envMap[kv[:idx]] = kv[idx+1:]
 		}
@@ -819,10 +823,13 @@ func buildMigrateEnv(envKey, dbName string, baseEnv map[string]string) map[strin
 	return envMap
 }
 
-func runMigrateCmd(dir, cmdStr, envKey, dbName string, baseEnv map[string]string) error {
+func runMigrateCmd(dir, cmdStr, envKey, dbName string, baseEnv map[string]string, caller []string) error {
+	if caller == nil {
+		caller = os.Environ()
+	}
 	cmd := shell.Command(cmdStr)
 	cmd.Dir = dir
-	for k, v := range buildMigrateEnv(envKey, dbName, baseEnv) {
+	for k, v := range migrateEnv(envKey, dbName, baseEnv, caller) {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
 	out, err := cmd.CombinedOutput()

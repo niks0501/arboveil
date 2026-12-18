@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/config"
@@ -20,6 +21,7 @@ import (
 )
 
 type Hydration struct {
+	Reused            bool                       `json:"reused"`
 	Services          []supervisor.ServiceStatus `json:"services"`
 	Worktree          *gitwt.Info                `json:"worktree"`
 	Config            *config.Config             `json:"-"`
@@ -39,8 +41,13 @@ type Hydration struct {
 	BrowserProfileDir string                     `json:"browser_profile_dir"`
 }
 
-func (d *Daemon) provision(ctx context.Context, wt *gitwt.Info, cfg *config.Config, cfgPath string, freshDeps bool) (*Hydration, error) {
+func (d *Daemon) provision(ctx context.Context, wt *gitwt.Info, cfg *config.Config, cfgPath string, freshDeps bool, callerEnv []string) (*Hydration, error) {
 
+	for _, pair := range callerEnv {
+		if k, v, ok := strings.Cut(pair, "="); ok {
+			d.masker.AddEnv(k, v)
+		}
+	}
 	// Read main .env early for DB credentials and register any secrets in the masker.
 	mainEnv := envfile.Load(wt.MainRepoPath, cfg.Env.Files, d.masker)
 	proxyPort := d.meta.ProxyPort
@@ -56,19 +63,9 @@ func (d *Daemon) provision(ctx context.Context, wt *gitwt.Info, cfg *config.Conf
 	for name := range cfg.Services {
 		serviceOrigins[name] = fmt.Sprintf("http://%s.%s.%s.localhost:%d", name, wt.Slug, cfg.Project, proxyPort)
 	}
-	depRes, err := deps.Provision(d.opts.HomeDir, wt.MainRepoPath, wt.WorktreePath, cfg, freshDeps)
+	depRes, err := d.dependencies(wt, cfg, freshDeps, callerEnv)
 	if err != nil {
 		return nil, err
-	}
-
-	var pools []string
-	for _, p := range depRes.Paths {
-		if p.PoolPath != "" {
-			pools = append(pools, filepath.Base(filepath.Dir(p.PoolPath)))
-		}
-	}
-	if e := d.store.TrackPools(wt.WorktreePath, pools); e != nil {
-		return nil, e
 	}
 	storagePath := ""
 	if cfg.Guard.StorageIsolate {
@@ -120,7 +117,7 @@ func (d *Daemon) provision(ctx context.Context, wt *gitwt.Info, cfg *config.Conf
 		Slug:         wt.Slug,
 		Config:       cfg.Database,
 		MainEnv:      mainEnv,
-		WorktreeEnv:  wtEnv,
+		WorktreeEnv:  wtEnv, CallerEnv: callerEnv,
 	}, false)
 	if err != nil {
 		return nil, err
@@ -159,7 +156,7 @@ func (d *Daemon) provision(ctx context.Context, wt *gitwt.Info, cfg *config.Conf
 	}
 
 	for _, hook := range cfg.Hooks.PostHydrate {
-		if err := shell.RunHook(wt.WorktreePath, hook, wtEnv); err != nil {
+		if err := shell.RunWithEnv(wt.WorktreePath, hook, wtEnv, callerEnv); err != nil {
 			return nil, aperr.Wrap(err, "POST_HYDRATE_HOOK_FAILED", fmt.Sprintf("post_hydrate hook failed (%s): %v", hook, err), hook)
 		}
 	}
@@ -194,8 +191,22 @@ func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Confi
 	if err != nil {
 		return nil, err
 	}
-	if old != nil && old.DBName != "" && (old.Slug != wt.Slug || old.Project != cfg.Project || config.DatabaseMode(old.DBMode) != cfg.Database.Mode) {
-		return nil, aperr.New("LEASE_CHANGED", "clean the previous database lease before changing branch, project or database mode", "arboveil clean --json")
+	if old != nil && old.DBName != "" {
+		if old.Project != cfg.Project || config.DatabaseMode(old.DBMode) != cfg.Database.Mode || !gitwt.PathEqual(old.MainRepoPath, wt.MainRepoPath) {
+			return nil, aperr.New("LEASE_CHANGED", "clean the previous database lease before changing repository, project or database mode", "arboveil clean --json")
+		}
+		if old.Slug != wt.Slug {
+			if err := d.supMgr.StopWorktree(wtKey); err != nil {
+				return nil, err
+			}
+			d.proxySrv.ClearServices(wtKey)
+			if err := d.store.DeleteServices(wtKey); err != nil {
+				return nil, err
+			}
+			if err := d.drop(ctx, *old); err != nil {
+				return nil, aperr.Wrap(err, "LEASE_REPLACE_FAILED", "could not safely retire the old branch database: "+err.Error(), "restore the original database settings and retry hydrate")
+			}
+		}
 	}
 	smtpPort, err := d.sinkMgr.EnsureSMTP(wtKey)
 	if err != nil {
@@ -225,4 +236,25 @@ func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Confi
 	}
 
 	return &rec, nil
+}
+
+// Keep publication and pinning atomic with respect to eviction, not migrations or readiness.
+func (d *Daemon) dependencies(wt *gitwt.Info, cfg *config.Config, freshDeps bool, callerEnv []string) (*deps.ProvisionResult, error) {
+	d.pools.RLock()
+	defer d.pools.RUnlock()
+	depRes, err := deps.ProvisionWithEnv(d.opts.HomeDir, wt.MainRepoPath, wt.WorktreePath, cfg, freshDeps, callerEnv)
+	if err != nil {
+		return nil, err
+	}
+
+	var pools []string
+	for _, p := range depRes.Paths {
+		if p.PoolPath != "" {
+			pools = append(pools, filepath.Base(filepath.Dir(p.PoolPath)))
+		}
+	}
+	if e := d.store.TrackPools(wt.WorktreePath, pools); e != nil {
+		return nil, e
+	}
+	return depRes, nil
 }

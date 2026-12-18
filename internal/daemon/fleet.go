@@ -15,6 +15,7 @@ import (
 	"github.com/niks0501/arboveil/internal/deps"
 	"github.com/niks0501/arboveil/internal/envfile"
 	"github.com/niks0501/arboveil/internal/gitwt"
+	"github.com/niks0501/arboveil/internal/proxy"
 	"github.com/niks0501/arboveil/internal/state"
 	"github.com/niks0501/arboveil/internal/supervisor"
 )
@@ -28,10 +29,12 @@ type Item struct {
 	BrowserProfileDir string                     `json:"browser_profile_dir"`
 }
 type Fleet struct {
-	Worktrees []Item           `json:"worktrees"`
-	Reaped    []ReapedWorktree `json:"reaped"`
-	ProxyPort int              `json:"proxy_port"`
-	PID       int              `json:"pid"`
+	Recent5xx   []proxy.TraceEntry `json:"recent_5xx"`
+	InboxUnread int                `json:"inbox_unread"`
+	Worktrees   []Item             `json:"worktrees"`
+	Reaped      []ReapedWorktree   `json:"reaped"`
+	ProxyPort   int                `json:"proxy_port"`
+	PID         int                `json:"pid"`
 }
 type Query struct {
 	Project, Path string
@@ -62,6 +65,18 @@ func (d *Daemon) handleWorktrees(w http.ResponseWriter, r *http.Request) {
 	for _, rec := range records {
 		if q.Path != "" && q.Path != rec.WorktreePath {
 			continue
+		}
+		if q.Path != "" {
+			out.InboxUnread = len(d.sinkMgr.Messages(q.Path))
+			out.Recent5xx = []proxy.TraceEntry{}
+			for _, tr := range d.proxySrv.Traces(q.Path, true, 200) {
+				if tr.Status >= 500 && tr.Status < 600 {
+					out.Recent5xx = append(out.Recent5xx, tr)
+					if len(out.Recent5xx) == 5 {
+						break
+					}
+				}
+			}
 		}
 		services := d.supMgr.ServiceStatuses(rec.WorktreePath)
 		for i := range services {
@@ -120,12 +135,20 @@ func (d *Daemon) handleDepsGC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.RunGC(r.Context())
+	removed, e := d.collectPools(keep, false)
+	if e != nil {
+		d.failure(w, e)
+		return
+	}
+	writeJSON(w, 200, removed)
+}
+
+func (d *Daemon) collectPools(keep int, automatic bool) ([]string, error) {
 	d.pools.Lock()
 	defer d.pools.Unlock()
 	wts, e := d.store.ListWorktrees("")
 	if e != nil {
-		d.failure(w, e)
-		return
+		return nil, e
 	}
 	var roots []string
 	for _, wt := range wts {
@@ -133,20 +156,23 @@ func (d *Daemon) handleDepsGC(w http.ResponseWriter, r *http.Request) {
 	}
 	access, pins, e := d.store.Pools()
 	if e != nil {
-		d.failure(w, e)
-		return
+		return nil, e
 	}
-	removed, e := deps.Evict(d.opts.HomeDir, roots, keep, access, pins)
+	var removed []string
+	if automatic {
+		removed, e = deps.Prune(d.opts.HomeDir, roots, access, pins)
+	} else {
+		removed, e = deps.Evict(d.opts.HomeDir, roots, keep, access, pins)
+	}
 	for _, name := range removed {
 		if err := d.store.ForgetPool(name); err != nil && e == nil {
 			e = err
 		}
 	}
 	if e != nil {
-		d.failure(w, e)
-		return
+		return nil, e
 	}
-	writeJSON(w, 200, removed)
+	return removed, nil
 }
 
 func (d *Daemon) drop(ctx context.Context, wt state.WorktreeRecord) error {

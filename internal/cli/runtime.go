@@ -125,9 +125,9 @@ func (r *Runner) cmdUp(ctx context.Context, args []string) error {
 			"browser_profile_dir": out.BrowserProfileDir,
 			"database":            out.Database,
 			"deps":                out.Deps,
-			"services":            services,
-			"hydrate_ms":          out.DurationMS,
-			"duration_ms":         float64(time.Since(started)) / float64(time.Millisecond),
+			"services":            services, "reused": out.Reused,
+			"hydrate_ms":  out.DurationMS,
+			"duration_ms": float64(time.Since(started)) / float64(time.Millisecond),
 		})
 		return nil
 	}
@@ -180,6 +180,11 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 		return err
 	}
 
+	hold, err := daemon.HoldExec(ctx, r.HomeDir)
+	if err != nil {
+		return err
+	}
+	defer hold.Close()
 	cmd := exec.CommandContext(ctx, cmdArgs[0], cmdArgs[1:]...)
 	cmd.Dir = out.Worktree.WorktreePath
 	envMap := map[string]string{}

@@ -96,7 +96,7 @@ func (r *Runner) cmdDoctor(ctx context.Context, args []string) error {
 				hasFail = true
 				item.Status = "fail"
 			}
-			item.Message = "check failed"
+			item.Message = r.Masker.Scrub(err.Error())
 			item.Fix = fix
 		}
 		checks = append(checks, item)
