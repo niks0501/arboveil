@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/hook.schema.json",
   "title": "arboveil hook <event> --json",
-  "description": "JSON output of `arboveil hook <event> --json` covering skipped hooks, session-start/post-checkout hydration, and worktree-remove cleanup.",
+  "description": "JSON output of `arboveil hook <event> --json` covering skipped hooks, session-start/post-checkout hydration, and worktree-remove cleanup. Removal requires an explicit registered linked root. Named native SessionStart adapters use host stdout instead (empty for Claude and Codex; empty JSON object for Gemini and Antigravity).",
   "oneOf": [
     {
       "type": "object",

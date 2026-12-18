@@ -127,6 +127,16 @@ func (r *Runner) cmdDoctor(ctx context.Context, args []string) error {
 	// Check live-key warnings (all values strictly masked!)
 	var liveWarnings []redact.LiveKeyFinding
 	if wt != nil {
+		for _, h := range onboarding.StartupStatus(wt, r.HomeDir) {
+			status := "ok"
+			if h.State == "invalid" || h.State == "unsafe" {
+				status = "fail"
+				hasFail = true
+			} else if !h.Approved && h.State != "missing" {
+				status = "warn"
+			}
+			checks = append(checks, checkItem{Name: "startup_" + h.Host, Status: status, Message: fmt.Sprintf("Current checkout %s: %s, local approval=%t; host loading unknown. %s", h.Path, h.State, h.Approved, h.Trust)})
+		}
 		if rep, err := onboarding.Inspect(wt.MainRepoPath, r.Masker); err == nil {
 			liveWarnings = rep.LiveKeyWarnings
 			if len(liveWarnings) > 0 {

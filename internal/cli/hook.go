@@ -2,7 +2,7 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"os"
@@ -14,11 +14,13 @@ import (
 	"github.com/niks0501/arboveil/internal/config"
 	"github.com/niks0501/arboveil/internal/daemon"
 	"github.com/niks0501/arboveil/internal/gitwt"
+	"github.com/niks0501/arboveil/internal/onboarding"
 )
 
 type hookPayload struct {
-	Cwd          string `json:"cwd"`
-	WorktreePath string `json:"worktree_path"`
+	Cwd, WorktreePath, Event, Source, ID string
+	Data                                 map[string]any
+	Invalid                              bool
 }
 
 func (r *Runner) cmdHook(ctx context.Context, args []string) error {
@@ -28,9 +30,25 @@ func (r *Runner) cmdHook(ctx context.Context, args []string) error {
 	event := strings.ToLower(strings.TrimSpace(args[0]))
 	rest := args[1:]
 	payload := readHookPayload(r.Stdin, r.IsTTY)
+	if event == "session-start" && len(rest) > 0 {
+		if len(rest) != 1 {
+			return aperr.New("INVALID_FLAG", "expected one startup host", "arboveil help")
+		}
+		return r.nativeStartup(ctx, rest[0], payload)
+	}
+	if payload.Invalid {
+		r.emitHookSkipped(event, "invalid input")
+		return nil
+	}
 
 	switch event {
 	case "session-start":
+		if payload.Data != nil {
+			if !payload.trusted() || payload.Cwd == "" || payload.Event != "" && payload.Event != "SessionStart" || payload.Source != "" && payload.Source != "startup" || !sameCheckout(r.Cwd, payload.Cwd) || payload.WorktreePath != "" && !sameCheckout(payload.Cwd, payload.WorktreePath) {
+				r.emitHookSkipped(event, "ambiguous startup")
+				return nil
+			}
+		}
 		return r.hookHydrate(ctx, event, payload)
 	case "post-checkout":
 		// Git invokes: post-checkout <prev-head> <new-head> <flag> where flag=0 is a file checkout.
@@ -86,42 +104,21 @@ func (r *Runner) hookHydrate(ctx context.Context, event string, payload hookPayl
 }
 
 func (r *Runner) hookWorktreeRemove(ctx context.Context, args []string, payload hookPayload) error {
-	targetPath := ""
-	for _, a := range args {
-		if !strings.HasPrefix(a, "-") && targetPath == "" {
-			targetPath = a
-		}
+	targetPath := payload.WorktreePath
+	if len(args) == 1 && targetPath == "" && payload.Data == nil {
+		targetPath = args[0]
+	} else if len(args) > 0 {
+		targetPath = ""
 	}
-	if targetPath == "" {
-		if payload.WorktreePath != "" {
-			targetPath = payload.WorktreePath
-		} else if !r.cwdExplicit && payload.Cwd != "" {
-			targetPath = payload.Cwd
-		} else {
-			targetPath = r.Cwd
-		}
+	if !validRemoval(r.Cwd, targetPath, payload) {
+		r.emitHookSkipped("worktree-remove", "expected an explicit registered linked worktree")
+		return nil
 	}
-
-	wt, wtErr := gitwt.Detect(targetPath)
-	var worktreePath, mainRepoPath string
-	if wtErr == nil {
-		worktreePath = wt.WorktreePath
-		mainRepoPath = wt.MainRepoPath
-	} else {
-		// Claude Code may invoke WorktreeRemove after removing the worktree directory or from main repo cwd.
-		fallbackDir := r.Cwd
-		if !r.cwdExplicit && payload.Cwd != "" {
-			fallbackDir = payload.Cwd
-		}
-		mainWt, merr := gitwt.Detect(fallbackDir)
-		if merr != nil {
-			r.emitHookSkipped("worktree-remove", "not inside a git repository")
-			return nil
-		}
-		worktreePath = gitwt.NormalizePath(targetPath)
-		mainRepoPath = mainWt.MainRepoPath
+	wt, err := gitwt.Detect(targetPath)
+	if err != nil {
+		return err
 	}
-
+	worktreePath, mainRepoPath := wt.WorktreePath, wt.MainRepoPath
 	cfg, _, cfgErr := config.Load(worktreePath, mainRepoPath, r.CfgPath)
 	if cfgErr != nil {
 		if aperr.From(cfgErr).Code == "CONFIG_NOT_FOUND" {
@@ -180,29 +177,177 @@ func hasDaemonOrState(homeDir string) bool {
 	return false
 }
 
-// readHookPayload reads an optional JSON object from stdin with a short deadline so empty or open pipes never hang.
+func sameCheckout(base, path string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	a, e := gitwt.Detect(base)
+	if e != nil {
+		return false
+	}
+	b, e := gitwt.Detect(path)
+	return e == nil && gitwt.PathEqual(a.WorktreePath, b.WorktreePath)
+}
+
+func registered(wt *gitwt.Info) bool {
+	entries, err := gitwt.ListWorktrees(wt.MainRepoPath)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if !e.Prunable && !e.Bare && gitwt.PathEqual(e.Path, wt.WorktreePath) {
+			return true
+		}
+	}
+	return false
+}
+
+func validRemoval(cwd, target string, p hookPayload) bool {
+	if !filepath.IsAbs(target) || p.Event != "" && p.Event != "WorktreeRemove" || os.Getenv("GIT_DIR") != "" || os.Getenv("GIT_WORK_TREE") != "" {
+		return false
+	}
+	if p.Data != nil && (!sameCheckout(cwd, p.Cwd) || p.Data["workspacePaths"] != nil || p.Data["hookEventName"] != nil || p.Data["worktreePath"] != nil || p.Source != "" || !p.trusted()) {
+		return false
+	}
+	base, err := gitwt.Detect(cwd)
+	if err != nil {
+		return false
+	}
+	wt, err := gitwt.Detect(target)
+	return err == nil && (base.IsMain || gitwt.PathEqual(base.WorktreePath, wt.WorktreePath)) && !wt.IsMain && gitwt.PathEqual(target, wt.WorktreePath) && gitwt.PathEqual(base.GitCommonDir, wt.GitCommonDir) && registered(wt)
+}
+
+// A timed-out or truncated pipe is not the same as an intentional empty stdin.
 func readHookPayload(stdin io.Reader, isTTY bool) hookPayload {
 	if stdin == nil || isTTY {
 		return hookPayload{}
 	}
+	const limit = 1 << 20
 	ch := make(chan []byte, 1)
 	go func() {
-		b, _ := io.ReadAll(io.LimitReader(stdin, 64*1024))
+		b, err := io.ReadAll(io.LimitReader(stdin, limit+1))
+		if err != nil {
+			b = nil
+		}
 		ch <- b
 	}()
+	bad := hookPayload{Invalid: true}
 	var raw []byte
 	select {
 	case raw = <-ch:
-	case <-time.After(50 * time.Millisecond):
+	case <-time.After(2 * time.Second):
+		return bad
+	}
+	if raw == nil || len(raw) > limit {
+		return bad
+	}
+	if len(raw) == 0 {
 		return hookPayload{}
 	}
-	trimmed := strings.TrimSpace(string(raw))
-	if !strings.HasPrefix(trimmed, "{") {
-		return hookPayload{}
+	m, ok := onboarding.DecodeObject(raw)
+	if !ok {
+		return bad
 	}
-	var p hookPayload
-	if err := json.Unmarshal([]byte(trimmed), &p); err != nil {
-		return hookPayload{}
+	p := hookPayload{Data: m}
+	fields := map[string]*string{"cwd": &p.Cwd, "worktree_path": &p.WorktreePath, "hook_event_name": &p.Event, "session_id": &p.ID, "source": &p.Source}
+	for name, dest := range fields {
+		for key := range m {
+			if key != name && strings.EqualFold(key, name) {
+				return bad
+			}
+		}
+		if val, set := m[name]; set {
+			s, ok := val.(string)
+			if !ok || strings.TrimSpace(s) == "" {
+				return bad
+			}
+			*dest = s
+		}
 	}
 	return p
+}
+
+func (p hookPayload) trusted() bool {
+	for _, key := range []string{"trusted", "isTrusted", "workspaceTrusted", "workspace_trusted", "isWorkspaceTrusted"} {
+		if v, set := p.Data[key]; set && v != true {
+			return false
+		}
+	}
+	return true
+}
+
+func (r *Runner) nativeStartup(ctx context.Context, host string, p hookPayload) error {
+	switch host {
+	case "gemini", "codex", "claude", "antigravity":
+	default:
+		return aperr.New("UNKNOWN_HARNESS", "unknown startup host", "arboveil help")
+	}
+	// No agent context, permission decisions or diagnostic JSON on the hook channel.
+	r.JSONOut = false
+	if host == "gemini" || host == "antigravity" {
+		defer fmt.Fprintln(r.Stdout, "{}")
+	}
+	if p.Invalid || !filepath.IsAbs(p.Cwd) || r.CfgPath != "" || os.Getenv("GIT_DIR") != "" || os.Getenv("GIT_WORK_TREE") != "" {
+		return nil
+	}
+	if !p.trusted() {
+		return nil
+	}
+	if host == "antigravity" {
+		paths, _ := p.Data["workspacePaths"].([]any)
+		if len(paths) != 1 || p.Data["hookEventName"] != "SessionStart" || p.Event != "" || p.ID != "" || p.Source != "" {
+			return nil
+		}
+		root, _ := paths[0].(string)
+		p.ID, _ = p.Data["conversationId"].(string)
+		if !sameCheckout(p.Cwd, root) || (r.cwdExplicit && !sameCheckout(r.Cwd, p.Cwd)) {
+			return nil
+		}
+		if id, set := p.Data["rootConversationId"]; set && id != p.ID {
+			return nil
+		}
+	} else if p.Event != "SessionStart" || p.Source != "startup" || !sameCheckout(r.Cwd, p.Cwd) || p.Data["workspacePaths"] != nil || p.Data["hookEventName"] != nil {
+		return nil
+	}
+	if strings.TrimSpace(p.ID) == "" || p.WorktreePath != "" && !sameCheckout(p.Cwd, p.WorktreePath) {
+		return nil
+	}
+	wt, err := gitwt.Detect(p.Cwd)
+	if err != nil || !registered(wt) {
+		return nil
+	}
+	cfg, path := onboarding.ApprovedStartup(wt, r.HomeDir, host)
+	if cfg == nil {
+		return nil
+	}
+	// Atomic claim covers parallel delivery as well as a later replay. A failed
+	// hydrate can already have run project commands, so retries must be explicit.
+	name := fmt.Sprintf("startup/session-%x", sha256.Sum256([]byte(wt.WorktreePath+"\x00"+host+"\x00"+p.ID)))
+	user, err := os.OpenRoot(r.HomeDir)
+	if err != nil {
+		return err
+	}
+	defer user.Close()
+	f, err := user.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if os.IsExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	cfg.Proxy.Port, err = config.MachinePort(r.HomeDir, cfg.Proxy.Port)
+	if err == nil {
+		_, err = daemon.Hydrate(ctx, r.HomeDir, wt, cfg, path, daemon.HydrateOptions{})
+	}
+	if err != nil {
+		return aperr.New("STARTUP_FAILED", "startup hydration failed; check the worktree explicitly", "arboveil doctor")
+	}
+	return nil
 }

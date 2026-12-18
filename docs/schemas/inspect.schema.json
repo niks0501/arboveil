@@ -17,12 +17,30 @@
     "env_files",
     "live_key_warnings",
     "detected_harnesses",
+    "startup_hooks",
+    "startup_worktree",
     "skill_states",
     "suggested_database",
     "suggested_services",
     "questions"
   ],
   "properties": {
+    "startup_worktree": { "type": "string" },
+    "startup_hooks": {
+      "description": "Current checkout only. Local approval covers the current config, not host trust, discovery or execution.",
+      "type": "array", "minItems": 4, "maxItems": 4,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["host", "state", "path", "host_requirement", "local_approval"],
+        "properties": {
+          "host": { "enum": ["claude", "codex", "gemini", "antigravity"] },
+          "path": { "type": "string" },
+          "state": { "enum": ["missing", "configured", "legacy", "disabled", "duplicate", "conflict", "invalid", "unsafe"] },
+          "local_approval": { "type": "boolean" },
+          "host_requirement": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
     "ok": {
       "type": "boolean",
       "const": true

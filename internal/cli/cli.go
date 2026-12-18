@@ -296,6 +296,14 @@ Commands:
   skill install --global Enable the bundled user skill (preview with --dry-run; see skill --help)
   integrate              Main checkout: --harnesses universal,codex,gemini,antigravity,claude-skill
                          Existing execution targets: claude,pi,git or all
+  integrate --startup codex,gemini,antigravity,claude
+                         Current checkout only: approve reviewed config for startup hydration.
+                         Repeat after config changes. Inspect with inspect or doctor.
+  integrate --remove-startup <same list>  Remove managed startup handlers and approval.
+                         Host loading unknown: Codex /hooks review, Gemini trusted folder,
+                         Antigravity single trusted workspace, Claude trusted project (-p may bypass).
+                         Claude WorktreeRemove only covers custom-created worktrees;
+                         use explicit clean for Git worktrees. No checkout deletion by hooks.
   hydrate                Isolate .env, safe dependencies, DB clone, and mail/webhook sink
   up [--restart]         Start services or reuse the running stack
   status                 Read this worktree’s lease and services in one call
