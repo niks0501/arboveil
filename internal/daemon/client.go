@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -47,7 +48,8 @@ func Connect(homeDir string) (*Client, *HealthInfo, error) {
 	c := &Client{
 		meta:    *meta,
 		homeDir: homeDir,
-		http:    &http.Client{Timeout: 60 * time.Second},
+		// Per-call contexts enforce timeouts so multi-service `up` is never cut off at a fixed 60s ceiling.
+		http: &http.Client{Timeout: 0},
 	}
 	h, err := c.Health()
 	if err != nil {
@@ -56,8 +58,46 @@ func Connect(homeDir string) (*Client, *HealthInfo, error) {
 	return c, h, nil
 }
 
-// EnsureRunning returns a connected Client, lazily spawning the local daemon if it is not running yet.
+// EnsureRunning returns a connected Client, lazily spawning a single local daemon serialized across
+// concurrent CLI invocations via an atomic lockfile.
 func EnsureRunning(homeDir string, proxyPort int) (*Client, error) {
+	if c, _, err := Connect(homeDir); err == nil {
+		return c, nil
+	}
+	if err := os.MkdirAll(homeDir, 0o755); err != nil {
+		return nil, aperr.Wrap(err, "DAEMON_DIR_FAILED", fmt.Sprintf("failed to create %s: %v", homeDir, err), "check permissions")
+	}
+
+	lockPath := filepath.Join(homeDir, "daemon.lock")
+	lockDeadline := time.Now().Add(10 * time.Second)
+	var lockFile *os.File
+	for {
+		if c, _, err := Connect(homeDir); err == nil {
+			return c, nil
+		}
+		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			_, _ = fmt.Fprintf(f, "%d\n", os.Getpid())
+			lockFile = f
+			break
+		}
+		if fi, serr := os.Stat(lockPath); serr == nil && time.Since(fi.ModTime()) > 15*time.Second {
+			_ = os.Remove(lockPath)
+			continue
+		}
+		if time.Now().After(lockDeadline) {
+			return nil, aperr.New("DAEMON_LOCK_TIMEOUT", "timed out waiting for concurrent daemon startup lock", "arboveil daemon status --json")
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	defer func() {
+		if lockFile != nil {
+			_ = lockFile.Close()
+		}
+		_ = os.Remove(lockPath)
+	}()
+
+	// Re-check after acquiring lock in case the prior holder just finished booting the daemon.
 	if c, _, err := Connect(homeDir); err == nil {
 		return c, nil
 	}
@@ -184,17 +224,30 @@ type RegisterParams = registerWorktreeReq
 
 // Up starts all declared services for a worktree inside the daemon.
 func (c *Client) Up(ctx context.Context, worktreePath, project, slug string, cfg config.Config, baseEnv map[string]string, timeoutSec int) ([]supervisor.ServiceStatus, error) {
+	perSvc := timeoutSec
+	if perSvc <= 0 {
+		perSvc = 30
+	}
+	svcCount := len(cfg.Services)
+	if svcCount < 1 {
+		svcCount = 1
+	}
+	// Budget time for every sequential service probe plus retry slack so multi-service stacks never time out prematurely.
+	rpcTimeout := time.Duration(svcCount*perSvc*2+30) * time.Second
+	upCtx, cancel := context.WithTimeout(ctx, rpcTimeout)
+	defer cancel()
+
 	var resp struct {
 		OK       bool                       `json:"ok"`
 		Services []supervisor.ServiceStatus `json:"services"`
 	}
-	err := c.doJSON(ctx, http.MethodPost, "/worktree/up", upReq{
+	err := c.doJSON(upCtx, http.MethodPost, "/worktree/up", upReq{
 		WorktreePath: worktreePath,
 		Project:      project,
 		Slug:         slug,
 		Config:       cfg,
 		BaseEnv:      baseEnv,
-		TimeoutSec:   timeoutSec,
+		TimeoutSec:   perSvc,
 	}, &resp)
 	if err != nil {
 		return nil, err

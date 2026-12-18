@@ -138,3 +138,50 @@ func mustWrite(t *testing.T, p, content string) {
 		t.Fatal(err)
 	}
 }
+
+// Source: ARBO-4 F4 (nested Windows junctions/symlinks inside node_modules such as npm workspaces are materialized cleanly inside the pool without pointing back to main repo).
+func TestHashPoolMaterializesNestedWorkspaceJunction(t *testing.T) {
+	homeDir := t.TempDir()
+	defer func() { _ = ClearReadOnlyTree(filepath.Join(homeDir, "deps")) }()
+
+	mainDir := t.TempDir()
+	wt1 := t.TempDir()
+
+	lock := `{"name":"ws-demo","lockfileVersion":3}`
+	mustWrite(t, filepath.Join(mainDir, "package-lock.json"), lock)
+	mustWrite(t, filepath.Join(wt1, "package-lock.json"), lock)
+	mustWrite(t, filepath.Join(mainDir, "packages", "ui", "index.js"), "module.exports = 'ui';\n")
+	if err := os.MkdirAll(filepath.Join(mainDir, "node_modules", "@ws"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Create a nested workspace junction/symlink inside mainDir/node_modules/@ws/ui -> mainDir/packages/ui.
+	wsLink := filepath.Join(mainDir, "node_modules", "@ws", "ui")
+	if err := CreateJunction(wsLink, filepath.Join(mainDir, "packages", "ui")); err != nil {
+		t.Fatalf("failed to create nested workspace junction: %v", err)
+	}
+	defer func() { _ = UnlinkJunctionSafe(wsLink) }()
+
+	cfg := &config.Config{
+		Version: 2,
+		Project: "ws-demo",
+		Deps: config.DepsConfig{
+			Strategy:  "hash-pool",
+			Paths:     []string{"node_modules"},
+			Lockfiles: []string{"package-lock.json"},
+		},
+	}
+
+	res, err := Provision(homeDir, mainDir, wt1, cfg, false)
+	if err != nil {
+		t.Fatalf("Provision with nested workspace junction failed: %v", err)
+	}
+	poolUI := filepath.Join(res.Paths[0].PoolPath, "@ws", "ui")
+	if isJ, _ := IsJunction(poolUI); isJ {
+		t.Fatalf("nested workspace link in pool must be materialized, not left pointing back at main repo")
+	}
+	b, err := os.ReadFile(filepath.Join(poolUI, "index.js"))
+	if err != nil || string(b) != "module.exports = 'ui';\n" {
+		t.Fatalf("expected materialized workspace file in pool, err=%v content=%q", err, string(b))
+	}
+	_, _ = CleanWorktree(wt1, mainDir, cfg)
+}

@@ -3,7 +3,7 @@ package cli
 import (
 	"bufio"
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -64,6 +64,16 @@ func detectTTY() bool {
 		return false
 	}
 	return (fi.Mode() & os.ModeCharDevice) != 0
+}
+
+// silentExitError signals Runner.Run to exit with code without emitting a duplicate error document
+// when the subcommand has already written its complete JSON response to stdout.
+type silentExitError struct {
+	code int
+}
+
+func (e silentExitError) Error() string {
+	return fmt.Sprintf("exit status %d", e.code)
 }
 
 // Run parses global flags and dispatches the subcommand, returning the process exit code.
@@ -134,6 +144,10 @@ func (r *Runner) Run(args []string) int {
 	}
 
 	if cmdErr != nil {
+		var se silentExitError
+		if errors.As(cmdErr, &se) {
+			return se.code
+		}
 		return r.emitError(cmdErr)
 	}
 	return 0
@@ -198,13 +212,12 @@ func (r *Runner) extractGlobalFlags(args []string) (string, []string, error) {
 }
 
 func (r *Runner) emitJSON(v any) {
-	b, err := json.MarshalIndent(v, "", "  ")
+	b, err := r.Masker.MarshalIndentedJSON(v)
 	if err != nil {
 		fmt.Fprintf(r.Stdout, "{\"ok\":false,\"code\":\"JSON_ENCODE_ERROR\",\"reason\":%q}\n", err.Error())
 		return
 	}
-	scrubbed := r.Masker.Scrub(string(b))
-	fmt.Fprintln(r.Stdout, scrubbed)
+	fmt.Fprintln(r.Stdout, string(b))
 }
 
 func (r *Runner) emitError(err error) int {
@@ -519,7 +532,7 @@ func (r *Runner) performHydrate(ctx context.Context, freshDeps bool) (*hydrateOu
 		MainEnv:      mainEnv,
 	})
 
-	// 4. Losslessly rewrite configured .env files.
+	// 4. Losslessly rewrite configured .env files (skip main checkout so developer .env and live keys are never modified).
 	rctx := envfile.RewriteContext{
 		WorktreeSlug:   wt.Slug,
 		Origin:         origin,
@@ -535,6 +548,14 @@ func (r *Runner) performHydrate(ctx context.Context, freshDeps bool) (*hydrateOu
 	}
 	var envResults []*envfile.RewriteResult
 	for _, rel := range cfg.Env.Files {
+		if wt.IsMain {
+			envResults = append(envResults, &envfile.RewriteResult{
+				File:    rel,
+				Source:  "skipped (main checkout preserved untouched)",
+				Skipped: true,
+			})
+			continue
+		}
 		er, err := envfile.IsolateFile(wt.MainRepoPath, wt.WorktreePath, rel, cfg, rctx, r.Masker)
 		if err != nil {
 			return nil, aperr.Wrap(err, "ENV_ISOLATE_FAILED", fmt.Sprintf("failed to isolate %s: %v", rel, err), "check [env] settings in arboveil.toml")
@@ -778,16 +799,22 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 				return aperr.Wrap(runErr, "EXEC_FAILED", runErr.Error(), strings.Join(cmdArgs, " "))
 			}
 		}
-		r.emitJSON(map[string]any{
+		payload := map[string]any{
 			"ok":        exitCode == 0,
 			"exit_code": exitCode,
 			"worktree":  out.Worktree.Slug,
 			"origin":    out.Origin,
 			"stdout":    r.Masker.Scrub(stdoutBuf.String()),
 			"stderr":    r.Masker.Scrub(stderrBuf.String()),
-		})
+		}
 		if exitCode != 0 {
-			return aperr.New("EXEC_NONZERO_EXIT", fmt.Sprintf("command exited with code %d", exitCode), "inspect stderr output above")
+			payload["code"] = "EXEC_NONZERO_EXIT"
+			payload["reason"] = fmt.Sprintf("command exited with code %d", exitCode)
+			payload["fix_command"] = "inspect stderr in this JSON output"
+		}
+		r.emitJSON(payload)
+		if exitCode != 0 {
+			return silentExitError{code: exitCode}
 		}
 		return nil
 	}
@@ -1038,7 +1065,7 @@ func (r *Runner) cmdLS(ctx context.Context, args []string) error {
 		dirty := false
 		merged := false
 		if info, derr := gitwt.Detect(rec.WorktreePath); derr == nil {
-			dirty = info.Dirty
+			dirty = gitwt.IsDirty(rec.WorktreePath)
 			merged = gitwt.IsBranchMerged(rec.MainRepoPath, info.Branch)
 		}
 		var svcs []supervisor.ServiceStatus

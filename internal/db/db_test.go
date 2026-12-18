@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -119,24 +120,33 @@ func TestSQLiteOnlineBackupUnderActiveWALWritesAndReset(t *testing.T) {
 		t.Fatalf("expected reset DB to drop wt1 mutation and keep >=20 golden rows, got cnt=%d total=%d", cnt, total)
 	}
 
-	// Verify Drop removes wt1 DB without affecting goldenPath.
+	// Verify Drop removes wt1 DB file without affecting goldenPath.
 	if err := Drop(ctx, Options{MainRepoRoot: mainDir, WorktreeRoot: wt1, Project: "demo", Slug: "wt-alpha", Config: cfg}, res1.DBName, res1.DBPath); err != nil {
 		t.Fatalf("Drop failed: %v", err)
+	}
+	if _, err := os.Stat(res1.DBPath); !os.IsNotExist(err) {
+		t.Fatalf("expected Drop to remove worktree DB file %s", res1.DBPath)
 	}
 	assertSQLiteIntegrityOK(t, "golden-after-drop", goldenPath)
 }
 
-// Source: SCR-626 (SQL identifier safety for Postgres/MySQL DB cloning).
+// Source: SCR-626 & ARBO-4 (SQL identifier safety and _av_ marker preservation under long base + slug names).
 func TestSanitizeDBNameSafety(t *testing.T) {
-	got := SanitizeDBName("My-App; DROP TABLE users;--", "feat/Auth-2026-Long-Branch-Name-Exceeding-Sixty-Three-Characters")
-	if len(got) > 63 {
-		t.Fatalf("DB identifier exceeds 63 chars: len=%d val=%q", len(got), got)
+	cases := [][2]string{
+		{"My-App; DROP TABLE users;--", "feat/Auth-2026-Long-Branch-Name-Exceeding-Sixty-Three-Characters"},
+		{"very_long_enterprise_application_database_name_exceeding_fifty_chars", "feat-a"},
 	}
-	if err := assertValidIdent(got); err != nil {
-		t.Fatalf("SanitizeDBName produced invalid SQL identifier %q: %v", got, err)
-	}
-	if !strings.Contains(got, "_av_") {
-		t.Fatalf("expected _av_ ownership marker in %q", got)
+	for _, tc := range cases {
+		got := SanitizeDBName(tc[0], tc[1])
+		if len(got) > 63 {
+			t.Fatalf("DB identifier exceeds 63 chars: len=%d val=%q", len(got), got)
+		}
+		if err := assertValidIdent(got); err != nil {
+			t.Fatalf("SanitizeDBName produced invalid SQL identifier %q: %v", got, err)
+		}
+		if !strings.Contains(got, "_av_") {
+			t.Fatalf("expected _av_ ownership marker preserved in %q", got)
+		}
 	}
 }
 

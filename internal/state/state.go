@@ -233,7 +233,9 @@ func pickFreeRedisDB(ctx context.Context, conn *sql.Conn, project string) (int, 
 			return i, nil
 		}
 	}
-	return 15, nil
+	return 0, aperr.New("REDIS_SLOTS_EXHAUSTED",
+		fmt.Sprintf("all 15 isolated Redis DB slots (1..15) for project %q are in use", project),
+		"arboveil ls --json && arboveil clean --json")
 }
 
 // GetWorktree returns the record for a worktree path if registered.

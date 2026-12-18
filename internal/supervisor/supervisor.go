@@ -509,20 +509,22 @@ func (m *Manager) StopAll() {
 func (m *Manager) ServiceStatuses(worktreeKey string) []ServiceStatus {
 	m.mu.Lock()
 	grp, ok := m.groups[worktreeKey]
-	m.mu.Unlock()
 	if !ok || grp == nil {
+		m.mu.Unlock()
 		return []ServiceStatus{}
 	}
-
-	names := make([]string, 0, len(grp.services))
-	for n := range grp.services {
-		names = append(names, n)
+	snapshot := make([]*runningService, 0, len(grp.services))
+	for _, rs := range grp.services {
+		snapshot = append(snapshot, rs)
 	}
-	sort.Strings(names)
+	m.mu.Unlock()
 
-	out := make([]ServiceStatus, 0, len(names))
-	for _, n := range names {
-		rs := grp.services[n]
+	sort.Slice(snapshot, func(i, j int) bool {
+		return snapshot[i].name < snapshot[j].name
+	})
+
+	out := make([]ServiceStatus, 0, len(snapshot))
+	for _, rs := range snapshot {
 		st := "running"
 		exitCode := 0
 		select {
@@ -551,19 +553,26 @@ func (m *Manager) ServiceStatuses(worktreeKey string) []ServiceStatus {
 func (m *Manager) Logs(worktreeKey, service string, tail int, stderrOnly bool) []LogLine {
 	m.mu.Lock()
 	grp, ok := m.groups[worktreeKey]
-	m.mu.Unlock()
 	if !ok || grp == nil {
+		m.mu.Unlock()
 		return []LogLine{}
 	}
 	if service != "" {
-		rs, ok := grp.services[service]
-		if !ok {
+		rs, exists := grp.services[service]
+		m.mu.Unlock()
+		if !exists {
 			return []LogLine{}
 		}
 		return rs.logs.tail(tail, stderrOnly)
 	}
-	var all []LogLine
+	snapshot := make([]*runningService, 0, len(grp.services))
 	for _, rs := range grp.services {
+		snapshot = append(snapshot, rs)
+	}
+	m.mu.Unlock()
+
+	var all []LogLine
+	for _, rs := range snapshot {
 		all = append(all, rs.logs.tail(tail, stderrOnly)...)
 	}
 	sort.Slice(all, func(i, j int) bool {
@@ -579,14 +588,15 @@ func (m *Manager) Logs(worktreeKey, service string, tail int, stderrOnly bool) [
 func (m *Manager) StderrWindow(worktreeKey, service string, from, to time.Time) []string {
 	m.mu.Lock()
 	grp, ok := m.groups[worktreeKey]
+	var rs *runningService
+	if ok && grp != nil {
+		rs = grp.services[service]
+	}
 	m.mu.Unlock()
-	if !ok || grp == nil {
+	if rs == nil {
 		return nil
 	}
-	if rs, ok := grp.services[service]; ok {
-		return rs.logs.stderrWindow(from, to)
-	}
-	return nil
+	return rs.logs.stderrWindow(from, to)
 }
 
 // RunningWorktreeCount returns how many worktrees currently have supervised process groups.

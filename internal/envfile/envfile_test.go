@@ -146,3 +146,79 @@ func mustRead(t *testing.T, p string) string {
 	}
 	return string(b)
 }
+
+// Source: ARBO-4 F8 (lossless multi-line quoted values such as PEM private keys, and exact trailing-newline preservation).
+func TestMultiLineQuotedValuesAndNoTrailingNewline(t *testing.T) {
+	input := "APP_URL=http://localhost:8000\nPRIVATE_KEY=\"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEF\n-----END PRIVATE KEY-----\" # pem\nOTHER=1"
+	doc := Parse(input)
+	doc.Set("APP_URL", "http://wt.app.localhost:1355")
+
+	got := doc.Render()
+	want := "APP_URL=http://wt.app.localhost:1355\nPRIVATE_KEY=\"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEF\n-----END PRIVATE KEY-----\" # pem\nOTHER=1"
+	if got != want {
+		t.Fatalf("multi-line lossless round-trip failed:\ngot:\n%q\nwant:\n%q", got, want)
+	}
+}
+
+// Source: ARBO-4 F1 (main checkout .env must never be overwritten or stripped of live keys).
+func TestIsolateFileSkipsMainCheckout(t *testing.T) {
+	mainDir := t.TempDir()
+	orig := "APP_URL=http://localhost:8000\nSTRIPE_SECRET=sk_live_keep_in_main_123456\n"
+	envPath := filepath.Join(mainDir, ".env")
+	if err := os.WriteFile(envPath, []byte(orig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{
+		Version: 2,
+		Project: "demo",
+		Env:     config.EnvConfig{Files: []string{".env"}, DefaultPolicy: "strict", Rewrite: map[string]string{"APP_URL": "${ORIGIN}"}},
+		Guard:   config.GuardConfig{BlockLiveKeys: true, MailSink: true, RedisIsolate: true},
+	}
+	res, err := IsolateFile(mainDir, mainDir, ".env", cfg, RewriteContext{WorktreeSlug: "main", Origin: "http://main.demo.localhost:1355", MailPort: 40001, RedisDB: 1}, redact.NewMasker())
+	if err != nil {
+		t.Fatalf("IsolateFile in main returned error: %v", err)
+	}
+	if !res.Skipped {
+		t.Fatalf("expected Skipped=true for main checkout")
+	}
+	if got := mustRead(t, envPath); got != orig {
+		t.Fatalf("main checkout .env was modified!\ngot:\n%s\nwant:\n%s", got, orig)
+	}
+}
+
+// Source: ARBO-4 F7 (URL-shaped DATABASE_URL isolation for pg-template and mysql-pool).
+func TestIsolateFileRewritesDatabaseURL(t *testing.T) {
+	mainDir := t.TempDir()
+	wtDir := t.TempDir()
+	src := "DB_DATABASE=maindb\nDATABASE_URL=postgres://user:pass@127.0.0.1:5432/maindb?sslmode=disable\n"
+	if err := os.WriteFile(filepath.Join(mainDir, ".env"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &config.Config{
+		Version:  2,
+		Project:  "demo",
+		Env:      config.EnvConfig{Files: []string{".env"}, DefaultPolicy: "copy-safe"},
+		Database: config.DatabaseConfig{Mode: "pg-template", EnvKey: "DB_DATABASE"},
+	}
+	if _, err := IsolateFile(mainDir, wtDir, ".env", cfg, RewriteContext{WorktreeSlug: "wt-1", DBDatabase: "maindb_av_wt_1"}, redact.NewMasker()); err != nil {
+		t.Fatal(err)
+	}
+	outDoc := Parse(mustRead(t, filepath.Join(wtDir, ".env")))
+	if v, _ := outDoc.Get("DB_DATABASE"); v != "maindb_av_wt_1" {
+		t.Fatalf("expected DB_DATABASE=maindb_av_wt_1, got %q", v)
+	}
+	if v, _ := outDoc.Get("DATABASE_URL"); v != "postgres://user:pass@127.0.0.1:5432/maindb_av_wt_1?sslmode=disable" {
+		t.Fatalf("expected DATABASE_URL path rewritten, got %q", v)
+	}
+
+	// Also verify when env_key is explicitly DATABASE_URL.
+	cfg.Database.EnvKey = "DATABASE_URL"
+	if _, err := IsolateFile(mainDir, wtDir, ".env", cfg, RewriteContext{WorktreeSlug: "wt-2", DBDatabase: "maindb_av_wt_2"}, redact.NewMasker()); err != nil {
+		t.Fatal(err)
+	}
+	outDoc2 := Parse(mustRead(t, filepath.Join(wtDir, ".env")))
+	if v, _ := outDoc2.Get("DATABASE_URL"); v != "postgres://user:pass@127.0.0.1:5432/maindb_av_wt_2?sslmode=disable" {
+		t.Fatalf("expected env_key=DATABASE_URL rewritten as URL, got %q", v)
+	}
+}

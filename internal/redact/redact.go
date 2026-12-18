@@ -1,6 +1,8 @@
 package redact
 
 import (
+	"bytes"
+	"encoding/json"
 	"regexp"
 	"sort"
 	"strings"
@@ -158,4 +160,50 @@ func (m *Masker) Scrub(text string) string {
 		out = p.re.ReplaceAllString(out, "[REDACTED]")
 	}
 	return out
+}
+
+// MarshalIndentedJSON scrubs all string values and map keys BEFORE JSON escaping so secrets
+// containing <, >, &, ", or \ cannot bypass masking via JSON escape sequences.
+func (m *Masker) MarshalIndentedJSON(v any) ([]byte, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var generic any
+	if err := dec.Decode(&generic); err != nil {
+		return nil, err
+	}
+	scrubbed := m.scrubAny(generic)
+
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(scrubbed); err != nil {
+		return nil, err
+	}
+	return bytes.TrimRight(buf.Bytes(), "\n"), nil
+}
+
+func (m *Masker) scrubAny(v any) any {
+	switch x := v.(type) {
+	case string:
+		return m.Scrub(x)
+	case []any:
+		out := make([]any, len(x))
+		for i, item := range x {
+			out[i] = m.scrubAny(item)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			out[m.Scrub(k)] = m.scrubAny(val)
+		}
+		return out
+	default:
+		return v
+	}
 }

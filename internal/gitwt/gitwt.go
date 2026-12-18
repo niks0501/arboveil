@@ -110,13 +110,20 @@ func Detect(cwd string) (*Info, error) {
 			return nil, aperr.Wrap(err, "CWD_ERROR", "failed to resolve current working directory", "cd <repo-path>")
 		}
 	}
-	top, err := runGit(cwd, "rev-parse", "--show-toplevel")
+	// Combine rev-parse lookups into one git invocation to keep warm hydration under 200ms on Windows.
+	out, err := runGit(cwd, "rev-parse", "--show-toplevel", "--git-common-dir", "--abbrev-ref", "HEAD")
 	if err != nil {
 		return nil, aperr.Wrap(err, "NOT_A_GIT_REPO", "current directory is not inside a git repository or worktree", "git init")
 	}
-	commonDir, err := runGit(cwd, "rev-parse", "--git-common-dir")
-	if err != nil {
-		return nil, aperr.Wrap(err, "GIT_COMMON_DIR_FAILED", "failed to resolve git common directory", "git status")
+	parts := strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n")
+	if len(parts) < 2 {
+		return nil, aperr.New("GIT_REVPARSE_FAILED", "unexpected git rev-parse output", "git status")
+	}
+	top := strings.TrimSpace(parts[0])
+	commonDir := strings.TrimSpace(parts[1])
+	branch := "HEAD"
+	if len(parts) >= 3 && strings.TrimSpace(parts[2]) != "" {
+		branch = strings.TrimSpace(parts[2])
 	}
 	if !filepath.IsAbs(commonDir) {
 		commonDir = filepath.Join(cwd, commonDir)
@@ -134,13 +141,6 @@ func Detect(cwd string) (*Info, error) {
 		}
 	}
 
-	branch, err := runGit(top, "rev-parse", "--abbrev-ref", "HEAD")
-	if err != nil {
-		branch = "HEAD"
-	}
-	statusOut, _ := runGit(top, "status", "--porcelain")
-	dirty := strings.TrimSpace(statusOut) != ""
-
 	return &Info{
 		WorktreePath: top,
 		MainRepoPath: NormalizePath(mainRepo),
@@ -148,8 +148,17 @@ func Detect(cwd string) (*Info, error) {
 		Branch:       branch,
 		Slug:         WorktreeSlug(top, branch),
 		IsMain:       PathEqual(top, mainRepo),
-		Dirty:        dirty,
+		Dirty:        false,
 	}, nil
+}
+
+// IsDirty reports whether the git worktree at dir has uncommitted changes.
+func IsDirty(dir string) bool {
+	statusOut, err := runGit(dir, "status", "--porcelain")
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(statusOut) != ""
 }
 
 // ListWorktrees parses `git worktree list --porcelain` for a repository.

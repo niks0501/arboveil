@@ -1,5 +1,5 @@
-const http = require("node:http");
-const crypto = require("node:crypto");
+import http from "node:http";
+import crypto from "node:crypto";
 
 const port = Number(process.env.PORT || 5173);
 const worktree = process.env.ARBOVEIL_WORKTREE || "unknown";
@@ -36,7 +36,6 @@ server.on("upgrade", (req, socket) => {
       "Connection: Upgrade\r\n" +
       `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
   );
-  // Send a single unmasked text frame: {"type":"connected","worktree":"..."}
   const payload = Buffer.from(JSON.stringify({ type: "connected", worktree }));
   const header = Buffer.from([0x81, payload.length]);
   socket.write(Buffer.concat([header, payload]));

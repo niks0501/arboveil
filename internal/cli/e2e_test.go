@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"bufio"
 	"bytes"
 	"database/sql"
 	"encoding/json"
@@ -376,7 +377,7 @@ block_live_keys = true
 		}
 	}
 
-	// Verify warm hydration is <200ms on wt-1.
+	// Verify warm hydration meets the <200ms plan target on wt-1.
 	code, out, errOut = runCLI(t, bin, wtDirs[0], homeDir, "hydrate", "--json")
 	if code != 0 {
 		t.Fatalf("warm hydrate failed: %s / %s", out, errOut)
@@ -384,9 +385,11 @@ block_live_keys = true
 	var warmRes struct {
 		DurationMS int64 `json:"duration_ms"`
 	}
-	_ = json.Unmarshal([]byte(out), &warmRes)
-	if warmRes.DurationMS > 500 {
-		t.Fatalf("warm hydrate unexpectedly slow: %dms", warmRes.DurationMS)
+	if err := json.Unmarshal([]byte(out), &warmRes); err != nil {
+		t.Fatalf("invalid warm hydrate JSON: %v", err)
+	}
+	if warmRes.DurationMS >= 200 {
+		t.Fatalf("warm hydrate exceeded 200ms target: %dms", warmRes.DurationMS)
 	}
 
 	// Trigger HTTP 500 on wt-1 and verify `arboveil trace --errors --json` correlates body + stderr stack trace.
@@ -479,4 +482,191 @@ func mustWriteFile(t *testing.T, p, content string) {
 	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Source: ARBO-4 F1 & F9 (main checkout non-destructive protection + exec --json single JSON document contract).
+func TestE2E_MainCheckoutNonDestructiveAndExecSingleJSON(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not available in PATH")
+	}
+	bin := buildTestBinary(t)
+	homeDir := t.TempDir()
+	defer func() { _, _, _ = runCLI(t, bin, t.TempDir(), homeDir, "daemon", "stop", "--json") }()
+
+	repoDir := t.TempDir()
+	proxyPort := pickFreePort(t)
+	runGitClean(t, repoDir, "init", "-b", "main")
+
+	origEnv := "APP_URL=http://localhost:8000\nSTRIPE_SECRET=sk_live_main_preserve_999999\nDB_DATABASE=database/golden.sqlite\n"
+	mustWriteFile(t, filepath.Join(repoDir, ".env"), origEnv)
+	mustWriteFile(t, filepath.Join(repoDir, "node_modules", "pkg", "index.js"), "module.exports = 1;\n")
+	mustWriteFile(t, filepath.Join(repoDir, "package-lock.json"), `{"lockfileVersion":3}`)
+	goldenPath := filepath.Join(repoDir, "database", "golden.sqlite")
+	_ = os.MkdirAll(filepath.Dir(goldenPath), 0o755)
+	gdb, err := sql.Open("sqlite", fmt.Sprintf("file:%s", filepath.ToSlash(goldenPath)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = gdb.Exec(`CREATE TABLE t (id INTEGER PRIMARY KEY); INSERT INTO t VALUES (1);`)
+	_ = gdb.Close()
+	origDBBytes, err := os.ReadFile(goldenPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mustWriteFile(t, filepath.Join(repoDir, "arboveil.toml"), fmt.Sprintf(`version = 2
+project = "maincheck"
+
+[proxy]
+port = %d
+
+[env]
+files = [".env"]
+default_policy = "strict"
+rewrite = { APP_URL = "${ORIGIN}" }
+
+[deps]
+strategy = "hash-pool"
+paths = ["node_modules"]
+lockfiles = ["package-lock.json"]
+
+[database]
+mode = "sqlite-backup"
+env_key = "DB_DATABASE"
+golden_path = "database/golden.sqlite"
+
+[guard]
+mail_sink = true
+redis_isolate = true
+block_live_keys = true
+`, proxyPort))
+	runGitClean(t, repoDir, "add", "arboveil.toml", "package-lock.json")
+	runGitClean(t, repoDir, "commit", "-m", "init")
+
+	// Run hydrate in the main checkout and verify .env, node_modules, and golden DB remain untouched.
+	code, out, errOut := runCLI(t, bin, repoDir, homeDir, "hydrate", "--json")
+	if code != 0 {
+		t.Fatalf("main hydrate failed: %s / %s", out, errOut)
+	}
+	if strings.Contains(out, "sk_live_main_preserve_999999") {
+		t.Fatalf("live key leaked in hydrate output")
+	}
+	if gotEnv, _ := os.ReadFile(filepath.Join(repoDir, ".env")); string(gotEnv) != origEnv {
+		t.Fatalf("main checkout .env was modified!\ngot:\n%s\nwant:\n%s", string(gotEnv), origEnv)
+	}
+	if isJ, _ := deps.IsJunction(filepath.Join(repoDir, "node_modules")); isJ {
+		t.Fatalf("main checkout node_modules must not be replaced by a junction")
+	}
+	if gotDB, _ := os.ReadFile(goldenPath); !bytes.Equal(gotDB, origDBBytes) {
+		t.Fatalf("main checkout golden DB was modified")
+	}
+
+	// Verify exec --json with a non-zero exit emits strictly ONE valid JSON document on stdout.
+	code, out, _ = runCLI(t, bin, repoDir, homeDir, "exec", "--json", "--", "node", "-e", "console.error('boom'); process.exit(3)")
+	if code != 3 {
+		t.Fatalf("expected exit code 3, got %d (out=%s)", code, out)
+	}
+	dec := json.NewDecoder(strings.NewReader(out))
+	var doc map[string]any
+	if err := dec.Decode(&doc); err != nil {
+		t.Fatalf("exec --json did not emit valid JSON: %v\n%s", err, out)
+	}
+	if doc["ok"] != false || doc["code"] != "EXEC_NONZERO_EXIT" {
+		t.Fatalf("unexpected exec JSON payload: %+v", doc)
+	}
+	var second any
+	if err := dec.Decode(&second); err != io.EOF {
+		t.Fatalf("exec --json emitted a second JSON document on stdout:\n%s", out)
+	}
+}
+
+// Source: ARBO-4 F14 (Laravel + Vite fixture ES module vite-hmr-server.mjs boots cleanly, proxies WebSocket HMR upgrade, and isolates public/hot).
+func TestE2E_LaravelViteFixtureHMRAndPublicHot(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not available in PATH")
+	}
+	bin := buildTestBinary(t)
+	homeDir := t.TempDir()
+	defer func() { _, _, _ = runCLI(t, bin, t.TempDir(), homeDir, "daemon", "stop", "--json") }()
+
+	repoDir := t.TempDir()
+	proxyPort := pickFreePort(t)
+	runGitClean(t, repoDir, "init", "-b", "main")
+
+	viteSrc, err := os.ReadFile(filepath.Join("..", "..", "testdata", "fixtures", "laravel-vite-mysql", "vite-hmr-server.mjs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWriteFile(t, filepath.Join(repoDir, "vite-hmr-server.mjs"), string(viteSrc))
+	mustWriteFile(t, filepath.Join(repoDir, "public", "index.php"), "<?php echo 'ok';\n")
+	mustWriteFile(t, filepath.Join(repoDir, ".env"), "APP_URL=http://localhost:8000\n")
+	mustWriteFile(t, filepath.Join(repoDir, "arboveil.toml"), fmt.Sprintf(`version = 2
+project = "laravite"
+
+[proxy]
+port = %d
+
+[env]
+files = [".env"]
+rewrite = { APP_URL = "${ORIGIN}" }
+
+[services.vite]
+cmd = "node vite-hmr-server.mjs"
+ready = "tcp://127.0.0.1:${PORT}"
+hmr = true
+route = "/"
+`, proxyPort))
+	runGitClean(t, repoDir, "add", ".")
+	runGitClean(t, repoDir, "commit", "-m", "init")
+
+	wtDir := filepath.Join(t.TempDir(), "wt-vite")
+	runGitClean(t, repoDir, "worktree", "add", "-b", "feat/hmr", wtDir)
+
+	code, out, errOut := runCLI(t, bin, wtDir, homeDir, "up", "--json")
+	if code != 0 {
+		t.Fatalf("up failed on laravel-vite fixture: %s / %s", out, errOut)
+	}
+	var upResp struct {
+		Origin   string `json:"origin"`
+		Services []struct {
+			Name   string `json:"name"`
+			Origin string `json:"origin"`
+		} `json:"services"`
+	}
+	if err := json.Unmarshal([]byte(out), &upResp); err != nil || len(upResp.Services) != 1 {
+		t.Fatalf("invalid up JSON: %v\n%s", err, out)
+	}
+
+	// Verify public/hot contains this worktree's isolated Vite *.localhost origin.
+	hotBytes, err := os.ReadFile(filepath.Join(wtDir, "public", "hot"))
+	if err != nil || strings.TrimSpace(string(hotBytes)) != upResp.Services[0].Origin {
+		t.Fatalf("expected public/hot=%q, got %q (err=%v)", upResp.Services[0].Origin, string(hotBytes), err)
+	}
+
+	// Verify HTTP /__vite_ping through *.localhost proxy.
+	resp, err := http.Get(upResp.Origin + "/__vite_ping")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pingBody, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.Contains(string(pingBody), "pong:feat-hmr") {
+		t.Fatalf("unexpected /__vite_ping response: %d %q", resp.StatusCode, string(pingBody))
+	}
+
+	// Verify real WebSocket HMR upgrade through *.localhost proxy.
+	host := strings.TrimPrefix(upResp.Origin, "http://")
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", proxyPort), 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_, _ = fmt.Fprintf(conn, "GET / HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", host)
+	br := bufio.NewReader(conn)
+	statusLine, err := br.ReadString('\n')
+	if err != nil || !strings.Contains(statusLine, "101") {
+		t.Fatalf("expected 101 WebSocket upgrade from vite-hmr-server.mjs, got %q (err=%v)", statusLine, err)
+	}
+
+	_, _, _ = runCLI(t, bin, wtDir, homeDir, "clean", "--json")
 }

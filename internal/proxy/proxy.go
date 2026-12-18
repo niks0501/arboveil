@@ -301,9 +301,22 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.RLock()
 	wr, ok := s.byHostKey[hostKey]
-	var ring *traceRing
-	if ok {
-		ring = s.traces[wr.WorktreeKey]
+	var (
+		wtKey    string
+		wtSlug   string
+		wtProj   string
+		ring     *traceRing
+		target   ServiceTarget
+		foundSvc bool
+	)
+	if ok && wr != nil {
+		wtKey = wr.WorktreeKey
+		wtSlug = wr.Slug
+		wtProj = wr.Project
+		ring = s.traces[wtKey]
+		if sub != "inbox" {
+			target, foundSvc = selectTarget(wr, sub, r)
+		}
 	}
 	s.mu.RUnlock()
 
@@ -314,15 +327,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if sub == "inbox" {
 		if s.sinkMgr != nil {
-			s.sinkMgr.ServeHTTP(wr.WorktreeKey, wr.Slug, wr.Project, w, r)
+			s.sinkMgr.ServeHTTP(wtKey, wtSlug, wtProj, w, r)
 			return
 		}
 		writeProxyError(w, r, http.StatusServiceUnavailable, "INBOX_DISABLED", "side-effect inbox sink is not enabled")
 		return
 	}
 
-	target, found := selectTarget(wr, sub, r)
-	if !found {
+	if !foundSvc {
 		writeProxyError(w, r, http.StatusBadGateway, "SERVICE_NOT_RUNNING",
 			fmt.Sprintf("no running service matched %s%s (run `arboveil up --json`)", host, r.URL.Path))
 		return
@@ -341,7 +353,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			pr.Out.Host = r.Host
 			pr.Out.Header.Set("X-Forwarded-Host", r.Host)
 			pr.Out.Header.Set("X-Forwarded-Proto", "http")
-			pr.Out.Header.Set("X-Arboveil-Worktree", wr.Slug)
+			pr.Out.Header.Set("X-Arboveil-Worktree", wtSlug)
 		},
 		FlushInterval: -1,
 		ErrorHandler: func(rw http.ResponseWriter, req *http.Request, err error) {
@@ -364,11 +376,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			snippet = s.masker.Scrub(transportErr.Error())
 		}
 		if s.stderrProv != nil {
-			// Give the supervised service's stderr reader goroutine a brief moment to flush lines emitted right at error time.
-			stderrLines = s.stderrProv.StderrWindow(wr.WorktreeKey, target.Name, start.Add(-250*time.Millisecond), end.Add(300*time.Millisecond))
+			stderrLines = s.stderrProv.StderrWindow(wtKey, target.Name, start.Add(-250*time.Millisecond), end.Add(300*time.Millisecond))
 			if len(stderrLines) == 0 {
 				time.Sleep(35 * time.Millisecond)
-				stderrLines = s.stderrProv.StderrWindow(wr.WorktreeKey, target.Name, start.Add(-250*time.Millisecond), time.Now().Add(50*time.Millisecond))
+				stderrLines = s.stderrProv.StderrWindow(wtKey, target.Name, start.Add(-250*time.Millisecond), time.Now().Add(50*time.Millisecond))
 			}
 			for i, line := range stderrLines {
 				stderrLines[i] = s.masker.Scrub(line)
@@ -379,7 +390,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if ring != nil {
 		ring.add(TraceEntry{
 			Timestamp:       start.UTC().Format(time.RFC3339Nano),
-			Worktree:        wr.Slug,
+			Worktree:        wtSlug,
 			Service:         target.Name,
 			Method:          r.Method,
 			Host:            r.Host,

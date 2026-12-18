@@ -322,39 +322,93 @@ func populateImmutablePool(homeDir, srcDir, poolDir string) error {
 }
 
 func copyDirSkippingCaches(src, dst string) error {
-	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(src, path)
-		if err != nil {
-			return err
-		}
-		if rel == "." {
-			return os.MkdirAll(dst, 0o755)
-		}
+	return copyDirRecursive(src, dst, map[string]bool{})
+}
+
+// copyDirRecursive copies src into dst while materializing nested Windows junctions and symlinks
+// (such as npm workspace links) inside the pool instead of creating links that escape back into mainRepo.
+func copyDirRecursive(src, dst string, ancestors map[string]bool) error {
+	realSrc := gitwt.NormalizePath(src)
+	if ancestors[realSrc] {
+		return nil // guard against symlink/junction cycles
+	}
+	nextAncestors := make(map[string]bool, len(ancestors)+1)
+	for k, v := range ancestors {
+		nextAncestors[k] = v
+	}
+	nextAncestors[realSrc] = true
+
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, d := range entries {
+		name := d.Name()
+		srcPath := filepath.Join(src, name)
+		dstPath := filepath.Join(dst, name)
+
 		// Never copy mutable framework caches (.vite, .cache) into the immutable pool.
-		base := d.Name()
-		if d.IsDir() && (base == ".vite" || base == ".cache") {
-			return filepath.SkipDir
+		if d.IsDir() && (name == ".vite" || name == ".cache") {
+			continue
 		}
-		target := filepath.Join(dst, rel)
-		if d.Type()&os.ModeSymlink != 0 {
-			linkDest, lerr := os.Readlink(path)
-			if lerr != nil {
-				return lerr
+
+		// Detect both POSIX symlinks and Windows NTFS junctions (which ReadDir reports as ModeIrregular).
+		isSymlink := d.Type()&os.ModeSymlink != 0
+		isJunc, _ := IsJunction(srcPath)
+		if isSymlink || isJunc {
+			var resolved string
+			if isJunc {
+				if jt, jerr := ReadJunctionTarget(srcPath); jerr == nil {
+					resolved = jt
+				}
 			}
-			return os.Symlink(linkDest, target)
+			if resolved == "" {
+				if lt, lerr := os.Readlink(srcPath); lerr == nil {
+					if filepath.IsAbs(lt) {
+						resolved = lt
+					} else {
+						resolved = filepath.Join(filepath.Dir(srcPath), lt)
+					}
+				}
+			}
+			if resolved == "" {
+				continue
+			}
+			fi, serr := os.Stat(resolved)
+			if serr != nil {
+				continue // skip dangling links cleanly
+			}
+			if fi.IsDir() {
+				if err := copyDirRecursive(resolved, dstPath, nextAncestors); err != nil {
+					return err
+				}
+			} else {
+				if err := copyFile(resolved, dstPath, fi.Mode()); err != nil {
+					return err
+				}
+			}
+			continue
 		}
+
 		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
+			if err := copyDirRecursive(srcPath, dstPath, nextAncestors); err != nil {
+				return err
+			}
+			continue
 		}
+
 		info, ierr := d.Info()
 		if ierr != nil {
 			return ierr
 		}
-		return copyFile(path, target, info.Mode())
-	})
+		if err := copyFile(srcPath, dstPath, info.Mode()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func copyFile(src, dst string, mode fs.FileMode) error {

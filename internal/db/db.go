@@ -51,7 +51,8 @@ type Result struct {
 var validIdentRe = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]{0,62}$`)
 var nonIdentCharRe = regexp.MustCompile(`[^a-z0-9_]+`)
 
-// SanitizeDBName produces a safe SQL database identifier (<=63 chars) derived from base + worktree slug.
+// SanitizeDBName produces a safe SQL database identifier (<=63 chars) derived from base + worktree slug,
+// always preserving the "_av_" ownership marker so Drop() never refuses to clean it up.
 func SanitizeDBName(base, slug string) string {
 	b := nonIdentCharRe.ReplaceAllString(strings.ToLower(strings.TrimSpace(base)), "_")
 	b = strings.Trim(b, "_")
@@ -63,14 +64,26 @@ func SanitizeDBName(base, slug string) string {
 	if s == "" {
 		s = "wt"
 	}
-	// Reserve "_av_" marker so Drop() can enforce that only arboveil-owned databases are dropped.
-	combined := b + "_av_" + s
-	if combined[0] >= '0' && combined[0] <= '9' {
-		combined = "db_" + combined
+	if b[0] >= '0' && b[0] <= '9' {
+		b = "db_" + b
 	}
+	const marker = "_av_"
+	combined := b + marker + s
 	if len(combined) > 63 {
 		h := sha256.Sum256([]byte(combined))
-		combined = strings.TrimRight(combined[:54], "_") + "_" + hex.EncodeToString(h[:4])
+		hashSuffix := hex.EncodeToString(h[:4]) // 8 chars
+		if len(b) > 20 {
+			b = strings.TrimRight(b[:20], "_")
+		}
+		// Reserve len(b) + len(marker) + 1 ("_") + len(hashSuffix)
+		maxSlug := 63 - len(b) - len(marker) - 1 - len(hashSuffix)
+		if maxSlug < 4 {
+			maxSlug = 4
+		}
+		if len(s) > maxSlug {
+			s = strings.TrimRight(s[:maxSlug], "_")
+		}
+		combined = b + marker + s + "_" + hashSuffix
 	}
 	return combined
 }
@@ -409,27 +422,53 @@ func provisionPostgres(ctx context.Context, opts Options, forceReset bool) (*Res
 		return nil, aperr.Wrap(err, "PG_UNREACHABLE", fmt.Sprintf("cannot reach PostgreSQL server: %v", err), "start PostgreSQL or check [database].dsn")
 	}
 
-	// Ensure golden template database exists (create + migrate once per migration hash).
+	// Serialize template creation and cloning via a Postgres advisory lock on a single connection
+	// so concurrent hydrates never terminate or clone a half-migrated template database.
+	lockConn, err := adminDB.Conn(ctx)
+	if err != nil {
+		return nil, aperr.Wrap(err, "PG_CONNECT_FAILED", fmt.Sprintf("failed to acquire PostgreSQL connection: %v", err), "verify PostgreSQL is running")
+	}
+	defer lockConn.Close()
+
+	lockID := advisoryLockID(tplDB)
+	if _, err := lockConn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, lockID); err != nil {
+		return nil, aperr.Wrap(err, "PG_LOCK_FAILED", fmt.Sprintf("failed to acquire PostgreSQL template lock: %v", err), "retry command")
+	}
+	defer func() {
+		_, _ = lockConn.ExecContext(context.Background(), `SELECT pg_advisory_unlock($1)`, lockID)
+	}()
+
+	// Ensure golden template database exists: build under a temporary staging name and atomically
+	// RENAME once migration completes so a crashed migration never leaves an empty reusable template.
 	var tplExists int
-	_ = adminDB.QueryRowContext(ctx, `SELECT 1 FROM pg_database WHERE datname = $1`, tplDB).Scan(&tplExists)
+	_ = lockConn.QueryRowContext(ctx, `SELECT 1 FROM pg_database WHERE datname = $1`, tplDB).Scan(&tplExists)
 	if tplExists != 1 {
-		if _, err := adminDB.ExecContext(ctx, fmt.Sprintf(`CREATE DATABASE "%s"`, tplDB)); err != nil {
-			// Handle concurrent creation race cleanly.
-			var recheck int
-			if adminDB.QueryRowContext(ctx, `SELECT 1 FROM pg_database WHERE datname = $1`, tplDB).Scan(&recheck) != nil {
-				return nil, aperr.Wrap(err, "PG_TEMPLATE_CREATE_FAILED", fmt.Sprintf("failed to create golden template DB %s: %v", tplDB, err), "check PostgreSQL CREATEDB privilege")
-			}
-		} else if strings.TrimSpace(opts.Config.MigrateCmd) != "" {
-			if merr := runMigrateCmd(opts.MainRepoRoot, opts.Config.MigrateCmd, opts.Config.EnvKey, tplDB, opts.MainEnv); merr != nil {
-				_, _ = adminDB.ExecContext(ctx, fmt.Sprintf(`DROP DATABASE IF EXISTS "%s"`, tplDB))
+		var rb [4]byte
+		_, _ = rand.Read(rb[:])
+		stageDB := SanitizeDBName(baseDB, "stg_"+hex.EncodeToString(rb[:]))
+		if err := assertValidIdent(stageDB); err != nil {
+			return nil, err
+		}
+		if _, err := lockConn.ExecContext(ctx, fmt.Sprintf(`CREATE DATABASE "%s"`, stageDB)); err != nil {
+			return nil, aperr.Wrap(err, "PG_TEMPLATE_CREATE_FAILED", fmt.Sprintf("failed to create staging template DB %s: %v", stageDB, err), "check PostgreSQL CREATEDB privilege")
+		}
+		if strings.TrimSpace(opts.Config.MigrateCmd) != "" {
+			if merr := runMigrateCmd(opts.MainRepoRoot, opts.Config.MigrateCmd, opts.Config.EnvKey, stageDB, opts.MainEnv); merr != nil {
+				_, _ = lockConn.ExecContext(context.Background(), `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, stageDB)
+				_, _ = lockConn.ExecContext(context.Background(), fmt.Sprintf(`DROP DATABASE IF EXISTS "%s"`, stageDB))
 				return nil, aperr.Wrap(merr, "PG_TEMPLATE_MIGRATE_FAILED", fmt.Sprintf("failed to migrate template DB %s: %v", tplDB, merr), opts.Config.MigrateCmd)
 			}
+		}
+		_, _ = lockConn.ExecContext(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, stageDB)
+		if _, err := lockConn.ExecContext(ctx, fmt.Sprintf(`ALTER DATABASE "%s" RENAME TO "%s"`, stageDB, tplDB)); err != nil {
+			_, _ = lockConn.ExecContext(context.Background(), fmt.Sprintf(`DROP DATABASE IF EXISTS "%s"`, stageDB))
+			return nil, aperr.Wrap(err, "PG_TEMPLATE_RENAME_FAILED", fmt.Sprintf("failed to finalize template DB %s: %v", tplDB, err), "retry command")
 		}
 	}
 
 	// Check if worktree DB already exists.
 	var wtExists int
-	_ = adminDB.QueryRowContext(ctx, `SELECT 1 FROM pg_database WHERE datname = $1`, wtDB).Scan(&wtExists)
+	_ = lockConn.QueryRowContext(ctx, `SELECT 1 FROM pg_database WHERE datname = $1`, wtDB).Scan(&wtExists)
 	if wtExists == 1 && !forceReset {
 		return &Result{
 			Mode:       "pg-template",
@@ -440,15 +479,15 @@ func provisionPostgres(ctx context.Context, opts Options, forceReset bool) (*Res
 	}
 
 	if wtExists == 1 && forceReset {
-		if err := terminateAndDropPG(ctx, adminDB, wtDB); err != nil {
+		if err := terminateAndDropPGConn(ctx, lockConn, wtDB); err != nil {
 			return nil, err
 		}
 	}
 
 	// Terminate idle connections on template DB so CREATE DATABASE ... WITH TEMPLATE succeeds cleanly.
-	_, _ = adminDB.ExecContext(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, tplDB)
+	_, _ = lockConn.ExecContext(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, tplDB)
 
-	if _, err := adminDB.ExecContext(ctx, fmt.Sprintf(`CREATE DATABASE "%s" WITH TEMPLATE "%s"`, wtDB, tplDB)); err != nil {
+	if _, err := lockConn.ExecContext(ctx, fmt.Sprintf(`CREATE DATABASE "%s" WITH TEMPLATE "%s"`, wtDB, tplDB)); err != nil {
 		return nil, aperr.Wrap(err, "PG_CLONE_FAILED", fmt.Sprintf("CREATE DATABASE %s WITH TEMPLATE %s failed: %v", wtDB, tplDB, err), "arboveil db reset --json")
 	}
 
@@ -459,6 +498,21 @@ func provisionPostgres(ctx context.Context, opts Options, forceReset bool) (*Res
 		EnvValue:   wtDB,
 		Reset:      forceReset,
 	}, nil
+}
+
+func advisoryLockID(name string) int64 {
+	h := sha256.Sum256([]byte("arboveil-pg-tpl:" + name))
+	var id uint64
+	for i := 0; i < 8; i++ {
+		id = (id << 8) | uint64(h[i])
+	}
+	return int64(id)
+}
+
+func terminateAndDropPGConn(ctx context.Context, conn *sql.Conn, dbName string) error {
+	_, _ = conn.ExecContext(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, dbName)
+	_, err := conn.ExecContext(ctx, fmt.Sprintf(`DROP DATABASE IF EXISTS "%s"`, dbName))
+	return err
 }
 
 func dropPostgres(ctx context.Context, opts Options, dbName string) error {
@@ -553,14 +607,18 @@ func provisionMySQL(ctx context.Context, opts Options, forceReset bool) (*Result
 	if _, err := conn.ExecContext(ctx, fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci", wtDB)); err != nil {
 		return nil, aperr.Wrap(err, "MYSQL_CREATE_FAILED", fmt.Sprintf("failed to create MySQL DB %s: %v", wtDB, err), "check MySQL CREATE privilege")
 	}
+	dropOnFail := func() {
+		_, _ = conn.ExecContext(context.Background(), fmt.Sprintf("DROP DATABASE IF EXISTS `%s`", wtDB))
+	}
 
 	if strings.TrimSpace(opts.Config.MigrateCmd) != "" {
 		if merr := runMigrateCmd(opts.WorktreeRoot, opts.Config.MigrateCmd, opts.Config.EnvKey, wtDB, opts.WorktreeEnv); merr != nil {
+			dropOnFail()
 			return nil, aperr.Wrap(merr, "MYSQL_MIGRATE_FAILED", fmt.Sprintf("migrate_cmd failed for %s: %v", wtDB, merr), opts.Config.MigrateCmd)
 		}
 	} else if baseDB != "" && baseDB != wtDB && validIdentRe.MatchString(baseDB) {
-		// Clone tables & seed rows from golden database when no migrate_cmd is configured.
 		if cerr := cloneMySQLSchemaAndData(ctx, conn, baseDB, wtDB); cerr != nil {
+			dropOnFail()
 			return nil, aperr.Wrap(cerr, "MYSQL_CLONE_FAILED", fmt.Sprintf("failed to clone golden MySQL DB %s -> %s: %v", baseDB, wtDB, cerr), "configure migrate_cmd in arboveil.toml")
 		}
 	}
@@ -573,12 +631,22 @@ func provisionMySQL(ctx context.Context, opts Options, forceReset bool) (*Result
 	}, nil
 }
 
-func cloneMySQLSchemaAndData(ctx context.Context, conn *sql.DB, srcDB, dstDB string) error {
+// cloneMySQLSchemaAndData copies base tables, indexes, and rows on a single pinned sql.Conn so
+// session-scoped SET FOREIGN_KEY_CHECKS = 0 applies to every statement.
+// Limitation: CREATE TABLE LIKE omits foreign key constraints, views, and triggers; set migrate_cmd
+// in arboveil.toml for full schema fidelity.
+func cloneMySQLSchemaAndData(ctx context.Context, pool *sql.DB, srcDB, dstDB string) error {
+	c, err := pool.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+
 	var srcExists string
-	if err := conn.QueryRowContext(ctx, `SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = ?`, srcDB).Scan(&srcExists); err != nil || srcExists == "" {
+	if err := c.QueryRowContext(ctx, `SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = ?`, srcDB).Scan(&srcExists); err != nil || srcExists == "" {
 		return nil
 	}
-	rows, err := conn.QueryContext(ctx, `SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME`, srcDB)
+	rows, err := c.QueryContext(ctx, `SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME`, srcDB)
 	if err != nil {
 		return err
 	}
@@ -591,14 +659,16 @@ func cloneMySQLSchemaAndData(ctx context.Context, conn *sql.DB, srcDB, dstDB str
 	}
 	_ = rows.Close()
 
-	_, _ = conn.ExecContext(ctx, `SET FOREIGN_KEY_CHECKS = 0`)
-	defer func() { _, _ = conn.ExecContext(ctx, `SET FOREIGN_KEY_CHECKS = 1`) }()
+	if _, err := c.ExecContext(ctx, `SET FOREIGN_KEY_CHECKS = 0`); err != nil {
+		return err
+	}
+	defer func() { _, _ = c.ExecContext(context.Background(), `SET FOREIGN_KEY_CHECKS = 1`) }()
 
 	for _, t := range tables {
-		if _, err := conn.ExecContext(ctx, fmt.Sprintf("CREATE TABLE `%s`.`%s` LIKE `%s`.`%s`", dstDB, t, srcDB, t)); err != nil {
+		if _, err := c.ExecContext(ctx, fmt.Sprintf("CREATE TABLE `%s`.`%s` LIKE `%s`.`%s`", dstDB, t, srcDB, t)); err != nil {
 			return err
 		}
-		if _, err := conn.ExecContext(ctx, fmt.Sprintf("INSERT INTO `%s`.`%s` SELECT * FROM `%s`.`%s`", dstDB, t, srcDB, t)); err != nil {
+		if _, err := c.ExecContext(ctx, fmt.Sprintf("INSERT INTO `%s`.`%s` SELECT * FROM `%s`.`%s`", dstDB, t, srcDB, t)); err != nil {
 			return err
 		}
 	}

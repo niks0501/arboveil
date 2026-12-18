@@ -1,0 +1,6 @@
+{
+  "name": "arboveil/laravel-vite-mysql-fixture",
+  "require": {
+    "php": "^8.2"
+  }
+}

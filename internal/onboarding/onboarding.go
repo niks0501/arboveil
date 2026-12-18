@@ -428,21 +428,7 @@ func Integrate(repoRoot string, harnesses []string) (*IntegrateResult, error) {
 			res.FilesWritten = append(res.FilesWritten, "AGENTS.md")
 		case "claude":
 			claudePath := filepath.Join(repoRoot, ".claude", "settings.json")
-			if err := os.MkdirAll(filepath.Dir(claudePath), 0o755); err != nil {
-				return nil, err
-			}
-			payload := map[string]any{
-				"hooks": map[string]any{
-					"WorktreeCreate": []map[string]any{
-						{"command": "arboveil hydrate --json >&2"},
-					},
-					"WorktreeRemove": []map[string]any{
-						{"command": "arboveil clean --json >&2"},
-					},
-				},
-			}
-			b, _ := json.MarshalIndent(payload, "", "  ")
-			if err := os.WriteFile(claudePath, append(b, '\n'), 0o644); err != nil {
+			if err := mergeClaudeSettings(claudePath); err != nil {
 				return nil, err
 			}
 			res.FilesWritten = append(res.FilesWritten, ".claude/settings.json")
@@ -466,6 +452,81 @@ export const cleanCommand = ["arboveil", "clean", "--json"];
 		}
 	}
 	return res, nil
+}
+
+// mergeClaudeSettings preserves existing .claude/settings.json keys and hooks, adding arboveil
+// hooks in Claude Code's nested matcher/hooks/type:"command" shape on SessionStart (post-create)
+// and WorktreeRemove without hijacking WorktreeCreate's stdout path contract.
+func mergeClaudeSettings(claudePath string) error {
+	if err := os.MkdirAll(filepath.Dir(claudePath), 0o755); err != nil {
+		return err
+	}
+	root := map[string]any{}
+	if existingBytes, err := os.ReadFile(claudePath); err == nil && len(strings.TrimSpace(string(existingBytes))) > 0 {
+		if err := json.Unmarshal(existingBytes, &root); err != nil {
+			return aperr.Wrap(err, "CLAUDE_SETTINGS_INVALID",
+				fmt.Sprintf("existing %s is not valid JSON: %v", claudePath, err),
+				"fix JSON syntax in .claude/settings.json before running arboveil integrate")
+		}
+	}
+
+	hooksMap, ok := root["hooks"].(map[string]any)
+	if !ok || hooksMap == nil {
+		hooksMap = map[string]any{}
+		root["hooks"] = hooksMap
+	}
+
+	upsertClaudeHookEvent(hooksMap, "SessionStart", "arboveil hydrate --json >&2")
+	upsertClaudeHookEvent(hooksMap, "WorktreeRemove", "arboveil clean --json >&2")
+
+	b, err := json.MarshalIndent(root, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(claudePath, append(b, '\n'), 0o644)
+}
+
+func upsertClaudeHookEvent(hooksMap map[string]any, eventName, command string) {
+	entry := map[string]any{
+		"matcher": "",
+		"hooks": []any{
+			map[string]any{
+				"type":    "command",
+				"command": command,
+			},
+		},
+	}
+
+	var existing []any
+	if raw, ok := hooksMap[eventName].([]any); ok {
+		for _, item := range raw {
+			if containsArboveilCommand(item) {
+				continue
+			}
+			existing = append(existing, item)
+		}
+	}
+	hooksMap[eventName] = append(existing, entry)
+}
+
+func containsArboveilCommand(item any) bool {
+	m, ok := item.(map[string]any)
+	if !ok {
+		return false
+	}
+	if cmd, ok := m["command"].(string); ok && strings.Contains(cmd, "arboveil ") {
+		return true
+	}
+	if nested, ok := m["hooks"].([]any); ok {
+		for _, h := range nested {
+			if hm, ok := h.(map[string]any); ok {
+				if cmd, ok := hm["command"].(string); ok && strings.Contains(cmd, "arboveil ") {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func upsertMarkedBlock(path, startMarker, endMarker, body string) error {

@@ -2,6 +2,7 @@ package envfile
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/niks0501/arboveil/internal/config"
+	"github.com/niks0501/arboveil/internal/gitwt"
 	"github.com/niks0501/arboveil/internal/redact"
 )
 
@@ -31,7 +33,7 @@ type envLine struct {
 	inlineComment string
 }
 
-// Document represents a parsed .env file preserving comments, blank lines, quotes, and line endings.
+// Document represents a parsed .env file preserving comments, blank lines, quotes, multi-line quoted values, and line endings.
 type Document struct {
 	lines  []envLine
 	crlf   bool
@@ -39,7 +41,7 @@ type Document struct {
 	hasEOF bool           // whether original content ended with a newline
 }
 
-// Parse parses a .env file losslessly.
+// Parse parses a .env file losslessly, including multi-line quoted values such as PEM private keys.
 func Parse(content string) *Document {
 	doc := &Document{
 		crlf:   strings.Contains(content, "\r\n"),
@@ -49,14 +51,19 @@ func Parse(content string) *Document {
 	if content == "" {
 		return doc
 	}
+	eol := "\n"
+	if doc.crlf {
+		eol = "\r\n"
+	}
 	normalized := strings.ReplaceAll(content, "\r\n", "\n")
 	rawLines := strings.Split(normalized, "\n")
-	// Avoid duplicating a trailing empty line caused by trailing newline.
 	if doc.hasEOF && len(rawLines) > 0 && rawLines[len(rawLines)-1] == "" {
 		rawLines = rawLines[:len(rawLines)-1]
 	}
-	for _, raw := range rawLines {
-		el := parseLine(raw)
+
+	for i := 0; i < len(rawLines); i++ {
+		el, nextIdx := parseLineBlock(rawLines, i, eol)
+		i = nextIdx
 		if el.kind == lineKV {
 			doc.index[el.key] = len(doc.lines)
 		}
@@ -65,10 +72,11 @@ func Parse(content string) *Document {
 	return doc
 }
 
-func parseLine(raw string) envLine {
+func parseLineBlock(rawLines []string, start int, eol string) (envLine, int) {
+	raw := rawLines[start]
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-		return envLine{kind: lineRaw, raw: raw}
+		return envLine{kind: lineRaw, raw: raw}, start
 	}
 
 	leadLen := len(raw) - len(strings.TrimLeft(raw, " \t"))
@@ -87,13 +95,13 @@ func parseLine(raw string) envLine {
 
 	eqIdx := strings.IndexByte(rest, '=')
 	if eqIdx <= 0 {
-		return envLine{kind: lineRaw, raw: raw}
+		return envLine{kind: lineRaw, raw: raw}, start
 	}
 
 	keyPart := rest[:eqIdx]
 	key := strings.TrimSpace(keyPart)
 	if key == "" || strings.ContainsAny(key, " \t#") {
-		return envLine{kind: lineRaw, raw: raw}
+		return envLine{kind: lineRaw, raw: raw}, start
 	}
 
 	afterEq := rest[eqIdx+1:]
@@ -101,7 +109,36 @@ func parseLine(raw string) envLine {
 	sep := keyPart[len(key):] + "=" + afterEq[:valLeadLen]
 	valPart := afterEq[valLeadLen:]
 
-	val, quote, comment := parseValueAndComment(valPart)
+	val, quote, comment, closed := parseValueAndComment(valPart)
+	endIdx := start
+
+	// Accumulate continuation lines for multi-line quoted values until the matching unescaped closing quote.
+	if quote != 0 && !closed {
+		var buf strings.Builder
+		buf.WriteString(val)
+		foundClose := false
+		for j := start + 1; j < len(rawLines); j++ {
+			buf.WriteString(eol)
+			line := rawLines[j]
+			if closePos := findClosingQuote(line, quote); closePos >= 0 {
+				buf.WriteString(line[:closePos])
+				comment = line[closePos+1:]
+				endIdx = j
+				foundClose = true
+				break
+			}
+			buf.WriteString(line)
+			endIdx = j
+		}
+		if foundClose {
+			val = buf.String()
+		} else {
+			// Unterminated quote reaching EOF: preserve raw block verbatim so Render never fabricates a quote.
+			rawBlock := strings.Join(rawLines[start:endIdx+1], eol)
+			return envLine{kind: lineRaw, raw: rawBlock}, endIdx
+		}
+	}
+
 	return envLine{
 		kind:          lineKV,
 		raw:           raw,
@@ -112,41 +149,45 @@ func parseLine(raw string) envLine {
 		quote:         quote,
 		value:         val,
 		inlineComment: comment,
-	}
+	}, endIdx
 }
 
-func parseValueAndComment(s string) (val string, quote byte, comment string) {
+func findClosingQuote(s string, q byte) int {
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		if q == '"' && s[i] == '\\' && !escaped {
+			escaped = true
+			continue
+		}
+		if s[i] == q && !escaped {
+			return i
+		}
+		escaped = false
+	}
+	return -1
+}
+
+func parseValueAndComment(s string) (val string, quote byte, comment string, closed bool) {
 	if s == "" {
-		return "", 0, ""
+		return "", 0, "", true
 	}
 	if s[0] == '"' || s[0] == '\'' {
 		q := s[0]
-		escaped := false
-		for i := 1; i < len(s); i++ {
-			if q == '"' && s[i] == '\\' && !escaped {
-				escaped = true
-				continue
-			}
-			if s[i] == q && !escaped {
-				return s[1:i], q, s[i+1:]
-			}
-			escaped = false
+		if closePos := findClosingQuote(s[1:], q); closePos >= 0 {
+			return s[1 : 1+closePos], q, s[2+closePos:], true
 		}
-		// Unterminated quote: keep raw unquoted fallback
-		return s[1:], q, ""
+		return s[1:], q, "", false
 	}
-	// Unquoted: inline comment starts at whitespace followed by '#'
 	for i := 0; i < len(s); i++ {
 		if s[i] == '#' && i > 0 && (s[i-1] == ' ' || s[i-1] == '\t') {
-			// Walk back to include leading spaces before '#'
 			j := i
 			for j > 0 && (s[j-1] == ' ' || s[j-1] == '\t') {
 				j--
 			}
-			return s[:j], 0, s[j:]
+			return s[:j], 0, s[j:], true
 		}
 	}
-	return strings.TrimRight(s, " \t"), 0, ""
+	return strings.TrimRight(s, " \t"), 0, "", true
 }
 
 // Get returns the value for key if present.
@@ -257,10 +298,46 @@ func (d *Document) Render() string {
 		}
 		b.WriteString(l.inlineComment)
 	}
-	if len(d.lines) > 0 && (d.hasEOF || true) {
+	if len(d.lines) > 0 && d.hasEOF {
 		b.WriteString(eol)
 	}
 	return b.String()
+}
+
+// RewriteDatabaseURL replaces only the database name segment in a URL-shaped DSN
+// (postgres://, postgresql://, mysql://, mysql2://, mariadb://) while preserving credentials, host, port, and query params.
+func RewriteDatabaseURL(raw, newDBName string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || newDBName == "" || !strings.Contains(trimmed, "://") {
+		return raw, false
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return raw, false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "postgres", "postgresql", "mysql", "mysql2", "mariadb":
+		u.Path = "/" + strings.TrimPrefix(newDBName, "/")
+		return u.String(), true
+	default:
+		return raw, false
+	}
+}
+
+func urlMatchesDBMode(raw, mode string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	switch mode {
+	case "pg-template":
+		return scheme == "postgres" || scheme == "postgresql"
+	case "mysql-pool", "mysql-schema":
+		return scheme == "mysql" || scheme == "mysql2" || scheme == "mariadb"
+	default:
+		return false
+	}
 }
 
 // RewriteContext provides all dynamic values interpolated during lossless .env isolation.
@@ -282,6 +359,7 @@ type RewriteContext struct {
 type RewriteResult struct {
 	File            string                  `json:"file"`
 	Source          string                  `json:"source"`
+	Skipped         bool                    `json:"skipped,omitempty"`
 	KeysWritten     int                     `json:"keys_written"`
 	RewrittenKeys   []string                `json:"rewritten_keys"`
 	SuffixedKeys    []string                `json:"suffixed_keys"`
@@ -309,8 +387,26 @@ func Interpolate(tmpl string, vars map[string]string, fallback map[string]string
 }
 
 // IsolateFile generates an isolated .env file in worktreeRoot from mainRepoRoot according to cfg.
+// It refuses to overwrite files in place when worktreeRoot equals mainRepoRoot.
 func IsolateFile(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Config, rctx RewriteContext, masker *redact.Masker) (*RewriteResult, error) {
 	mainEnvPath := filepath.Join(mainRepoRoot, filepath.FromSlash(relPath))
+
+	// Never rewrite the main repository's .env in place (protects live keys and developer config).
+	if gitwt.PathEqual(mainRepoRoot, worktreeRoot) {
+		if masker != nil {
+			if b, err := os.ReadFile(mainEnvPath); err == nil {
+				for k, v := range Parse(string(b)).Map() {
+					masker.AddEnv(k, v)
+				}
+			}
+		}
+		return &RewriteResult{
+			File:    relPath,
+			Source:  "skipped (main checkout preserved untouched)",
+			Skipped: true,
+		}, nil
+	}
+
 	exampleCandidates := []string{
 		mainEnvPath + ".example",
 		filepath.Join(worktreeRoot, filepath.FromSlash(relPath)+".example"),
@@ -331,7 +427,6 @@ func IsolateFile(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Config,
 		}
 	}
 
-	// Register all sensitive source values in masker immediately so they can never leak in logs or errors.
 	if masker != nil && mainDoc != nil {
 		for k, v := range mainDoc.Map() {
 			masker.AddEnv(k, v)
@@ -356,6 +451,7 @@ func IsolateFile(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Config,
 			sourceUsed = exampleSrc
 		} else {
 			doc = Parse("")
+			doc.hasEOF = true
 			sourceUsed = "empty"
 		}
 		if mainDoc != nil {
@@ -367,6 +463,7 @@ func IsolateFile(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Config,
 		}
 	case "strict":
 		doc = Parse("")
+		doc.hasEOF = true
 		sourceUsed = "strict"
 		if mainDoc != nil {
 			for _, k := range cfg.Env.Share {
@@ -389,6 +486,7 @@ func IsolateFile(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Config,
 			sourceUsed = exampleSrc
 		} else {
 			doc = Parse("")
+			doc.hasEOF = true
 			sourceUsed = "empty"
 		}
 	}
@@ -398,7 +496,6 @@ func IsolateFile(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Config,
 		Source: sourceUsed,
 	}
 
-	// Guard against accidental live-key proliferation into parallel worktrees.
 	if cfg.Guard.BlockLiveKeys {
 		for _, k := range doc.Keys() {
 			v, _ := doc.Get(k)
@@ -419,7 +516,6 @@ func IsolateFile(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Config,
 		}
 	}
 
-	// Build interpolation map.
 	vars := map[string]string{
 		"ORIGIN":        rctx.Origin,
 		"WORKTREE_SLUG": rctx.WorktreeSlug,
@@ -445,7 +541,6 @@ func IsolateFile(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Config,
 		doc.Set(k, fmt.Sprintf("%d", p))
 	}
 
-	// Apply explicit suffix keys (append clean worktree slug idempotently).
 	slugSuffix := "_" + strings.ReplaceAll(rctx.WorktreeSlug, "-", "_")
 	for _, k := range cfg.Env.Suffix {
 		baseVal, ok := doc.Get(k)
@@ -458,13 +553,31 @@ func IsolateFile(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Config,
 		res.SuffixedKeys = append(res.SuffixedKeys, k)
 	}
 
-	// Apply DB isolation env key if configured.
+	// Apply DB isolation env key, rewriting URL-shaped DSNs (e.g. DATABASE_URL) instead of replacing them with a bare DB name.
 	if cfg.Database.Mode != "none" && cfg.Database.EnvKey != "" && rctx.DBDatabase != "" {
-		doc.Set(cfg.Database.EnvKey, rctx.DBDatabase)
+		existingVal, hasExisting := doc.Get(cfg.Database.EnvKey)
+		if hasExisting {
+			if rewritten, ok := RewriteDatabaseURL(existingVal, rctx.DBDatabase); ok {
+				doc.Set(cfg.Database.EnvKey, rewritten)
+			} else {
+				doc.Set(cfg.Database.EnvKey, rctx.DBDatabase)
+			}
+		} else {
+			doc.Set(cfg.Database.EnvKey, rctx.DBDatabase)
+		}
 		res.RewrittenKeys = append(res.RewrittenKeys, cfg.Database.EnvKey)
+
+		// Also isolate DATABASE_URL when it co-exists alongside DB_DATABASE and matches the configured DB mode.
+		if cfg.Database.EnvKey != "DATABASE_URL" {
+			if dbURL, ok := doc.Get("DATABASE_URL"); ok && urlMatchesDBMode(dbURL, cfg.Database.Mode) {
+				if rewritten, rok := RewriteDatabaseURL(dbURL, rctx.DBDatabase); rok {
+					doc.Set("DATABASE_URL", rewritten)
+					res.RewrittenKeys = append(res.RewrittenKeys, "DATABASE_URL")
+				}
+			}
+		}
 	}
 
-	// Apply outbound side-effect guard overrides.
 	if cfg.Guard.MailSink && rctx.MailPort > 0 {
 		doc.Set("MAIL_MAILER", "smtp")
 		doc.Set("MAIL_HOST", rctx.MailHost)
@@ -489,7 +602,6 @@ func IsolateFile(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Config,
 		doc.Set("ARBOVEIL_STORAGE_PATH", rctx.StoragePath)
 	}
 
-	// Apply explicit [env.rewrite] templates in deterministic key order.
 	rewriteKeys := make([]string, 0, len(cfg.Env.Rewrite))
 	for k := range cfg.Env.Rewrite {
 		rewriteKeys = append(rewriteKeys, k)

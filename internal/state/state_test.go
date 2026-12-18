@@ -75,3 +75,42 @@ func TestStateStoreWALConcurrencyAndUniqueRedisSlots(t *testing.T) {
 		t.Fatalf("idempotent UpsertWorktree changed RedisDB from %d to %d", results[0].RedisDB, again.RedisDB)
 	}
 }
+
+// Source: ARBO-4 F11 (16th worktree must fail with REDIS_SLOTS_EXHAUSTED rather than silently sharing Redis DB 15).
+func TestRedisSlotsExhaustedReturnsStructuredError(t *testing.T) {
+	home := t.TempDir()
+	st, err := Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	for i := 1; i <= 15; i++ {
+		rec, err := st.UpsertWorktree(context.Background(), WorktreeRecord{
+			WorktreePath: fmt.Sprintf("%s/wt-%d", home, i),
+			MainRepoPath: home,
+			Project:      "fullproj",
+			Slug:         fmt.Sprintf("wt-%d", i),
+			Branch:       fmt.Sprintf("b-%d", i),
+			Origin:       fmt.Sprintf("http://wt-%d.fullproj.localhost:1355", i),
+		})
+		if err != nil {
+			t.Fatalf("slot %d failed unexpectedly: %v", i, err)
+		}
+		if rec.RedisDB != i {
+			t.Fatalf("expected slot %d, got %d", i, rec.RedisDB)
+		}
+	}
+
+	_, err = st.UpsertWorktree(context.Background(), WorktreeRecord{
+		WorktreePath: fmt.Sprintf("%s/wt-16", home),
+		MainRepoPath: home,
+		Project:      "fullproj",
+		Slug:         "wt-16",
+		Branch:       "b-16",
+		Origin:       "http://wt-16.fullproj.localhost:1355",
+	})
+	if err == nil || !strings.Contains(err.Error(), "REDIS_SLOTS_EXHAUSTED") {
+		t.Fatalf("expected REDIS_SLOTS_EXHAUSTED error for 16th worktree, got %v", err)
+	}
+}
