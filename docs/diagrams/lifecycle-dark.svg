@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="272" viewBox="0 0 800 272" font-family="Arial, sans-serif" fill="#f3f8ff">
+  <title>From repository setup to worktree cleanup</title>
+  <rect x="0" y="0" width="800" height="272" rx="14" fill="#111b26" stroke="none"/>
+  <rect x="16" y="16" width="171" height="168" rx="10" fill="#192839" stroke="#385064"/>
+  <text x="29" y="42" font-size="13" fill="#72cfff" font-weight="bold">01  /  ONCE</text>
+  <text x="29" y="69" font-size="18" font-weight="bold">Onboard</text>
+  <text x="29" y="97" font-size="15" font-family="Consolas, monospace">inspect --json</text>
+  <text x="29" y="120" font-size="15" font-family="Consolas, monospace">init --defaults</text>
+  <text x="29" y="143" font-size="15" font-family="Consolas, monospace">integrate</text>
+  <text x="29" y="166" font-size="15" font-family="Consolas, monospace">doctor</text>
+  <path d="M193 100h16m-5 -5l5 5 -5 5" fill="none" stroke="#59e1ba" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="215" y="16" width="171" height="168" rx="10" fill="#192839" stroke="#385064"/>
+  <text x="228" y="42" font-size="13" fill="#72cfff" font-weight="bold">02  /  PER WORKTREE</text>
+  <text x="228" y="69" font-size="18" font-weight="bold">Launch</text>
+  <text x="228" y="97" font-size="15" font-family="Consolas, monospace">up --json</text>
+  <text x="228" y="120" font-size="15" fill="#b7cadb">Prepare .env + DB</text>
+  <text x="228" y="143" font-size="15" fill="#b7cadb">Start services</text>
+  <text x="228" y="166" font-size="15" fill="#b7cadb">Wait for readiness</text>
+  <path d="M392 100h16m-5 -5l5 5 -5 5" fill="none" stroke="#59e1ba" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="414" y="16" width="171" height="168" rx="10" fill="#192839" stroke="#385064"/>
+  <text x="427" y="42" font-size="13" fill="#72cfff" font-weight="bold">03  /  ITERATE</text>
+  <text x="427" y="69" font-size="18" font-weight="bold">Verify &amp; debug</text>
+  <text x="427" y="97" font-size="15" font-family="Consolas, monospace">logs --json</text>
+  <text x="427" y="120" font-size="15" font-family="Consolas, monospace">trace --errors</text>
+  <text x="427" y="143" font-size="15" font-family="Consolas, monospace">inbox --json</text>
+  <text x="427" y="166" font-size="15" font-family="Consolas, monospace">db reset · exec</text>
+  <path d="M591 100h16m-5 -5l5 5 -5 5" fill="none" stroke="#59e1ba" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="613" y="16" width="171" height="168" rx="10" fill="#192839" stroke="#385064"/>
+  <text x="626" y="42" font-size="13" fill="#72cfff" font-weight="bold">04  /  CLEANUP</text>
+  <text x="626" y="69" font-size="18" font-weight="bold">Teardown</text>
+  <text x="626" y="97" font-size="15" font-family="Consolas, monospace">down --json</text>
+  <text x="626" y="120" font-size="15" fill="#b7cadb">Stop services</text>
+  <text x="626" y="143" font-size="15" font-family="Consolas, monospace">clean --json</text>
+  <text x="626" y="166" font-size="15" fill="#b7cadb">Remove artifacts</text>
+  <rect x="16" y="200" width="768" height="56" rx="10" fill="#103731" stroke="none"/>
+  <text x="32" y="233" font-size="15" fill="#59e1ba" font-family="Consolas, monospace">--json</text>
+  <text x="102" y="233" font-size="15" fill="#b7cadb">JSON on stdout  /  Logs on stderr</text>
+  <text x="365" y="233" font-size="15" font-family="Consolas, monospace">Errors: { code, reason, fix_command }</text>
+</svg>

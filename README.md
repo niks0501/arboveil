@@ -1,27 +1,65 @@
-# arboveil
+<p align="center">
+  <img src="docs/assets/arboveil-logo.png" width="160" alt="Three parallel branches, each inside its own glass prism">
+</p>
+<h1 align="center">arboveil</h1>
+<p align="center">Run and test parallel Git worktrees without sharing ports, cookies or databases.</p>
+<p align="center"><code>Go 1.27.5</code> &nbsp; <code>Windows · macOS · Linux</code> &nbsp; <code>Single static binary</code></p>
 
-**Isolated local runtime and verification plane for parallel git worktrees.**
+## Why arboveil
 
-`arboveil` is a single static Go binary with an on-demand local daemon (`arboveil daemon`) that turns every `git worktree` into an isolated local preview environment — eliminating port collisions, `localhost` cookie bleed, NTFS junction data-loss hazards, zombie dev servers, shared database corruption, and blind HTTP 500 debugging.
+Open `auth.shop.localhost:1355` and `billing.shop.localhost:1355` side by side, each with its own services.
 
-## Core capabilities (v0.1 Core Runtime Plane)
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/why-arboveil-dark.svg">
+  <img src="docs/diagrams/why-arboveil-light.svg" width="100%" alt="Instead of competing for port 3000, sharing cookies and data, leaving servers running, writing through NTFS links or sending live mail and webhooks, three worktrees use separate ports, database clones and local inboxes behind one proxy.">
+</picture>
+</p>
 
-- **Named `*.localhost` Reverse Proxy (`:1355`)**: Routes `http://<wt-slug>.<project>.localhost:1355` and `http://<service>.<wt-slug>.<project>.localhost:1355` to OS-assigned ephemeral `127.0.0.1:0` ports bound at service launch. Supports HTTP/1.1, HTTP/2, SSE, and WebSocket / Vite HMR upgrades with full RFC 6265 browser cookie isolation.
-- **Proxy Flight Recorder**: Retains the last 200 requests per worktree with response snippets on 4xx/5xx and correlated backend `stderr` lines exposed via `arboveil trace --errors --json`.
-- **OS-Enforced Process Supervisor & Orphan GC**: Launches worktree service trees inside Win32 Job Objects (`CreateJobObjectW` + `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, assigned while suspended to eliminate spawn races) on Windows and POSIX process groups (`setpgid`) on macOS/Linux. Waits for `http://`, `tcp://`, or `regex:` readiness probes and automatically reaps orphaned worktrees against `git worktree list --porcelain`.
-- **SQLite WAL State Store**: Persists leases, routes, DB clones, and isolated `REDIS_DB` slots (`1..15`) in `~/.arboveil/state.db` (or `$ARBOVEIL_HOME/state.db`) with `PRAGMA journal_mode=WAL` and `busy_timeout`.
-- **Three-Tier Safe Dependency Engine**:
-  1. Native offline store linking (`pnpm`, `bun`, `uv`)
-  2. OS Copy-on-Write reflinks (APFS, Btrfs/XFS; Windows volumes fall back to Tier 3)
-  3. Immutable lockfile-hashed read-only pool in `~/.arboveil/deps/<dep>-<sha256>/<dep>/` on NTFS (never linked to the main repository), protected by Windows deny-write ACLs on pool directories and files (and `0555`/`0444` modes on POSIX) so tools attempting to write into shared packages fail loudly instead of mutating sibling worktrees. Storing packages under a literal `node_modules/` directory lets Node resolve hoisted sibling dependencies through junction realpaths, while each worktree gets a real `node_modules/` directory with package entry links so `node_modules/.vite` and `node_modules/.cache` remain natively writable per worktree alongside `.next/cache`, `bootstrap/cache`, `public/hot`, and `storage/`. Composer `vendor/` uses the same entry-link layout with real per-worktree copies of `vendor/autoload.php`, `vendor/composer/`, and `vendor/bin/` so `App\` classes resolve to the active worktree. `arboveil clean` unlinks junctions via native Win32 `RemoveDirectoryW` without traversal.
-- **Golden-Template Database Cloning & Side-Effect Guard**:
-  - SQLite Online Backup API (`sqlite-backup`, WAL-safe)
-  - PostgreSQL schema-hash template cloning (`pg-template`, `CREATE DATABASE ... WITH TEMPLATE`)
-  - MySQL / MariaDB isolated databases (`mysql-pool` / `mysql-schema`)
-  - Instant reset via `arboveil db reset --json`
-  - Embedded local SMTP server (`MAIL_PORT`) and HTTP webhook catcher exposed at `http://inbox.<wt-slug>.<project>.localhost:1355` (browser UI and host route), at `http://127.0.0.1:1355/_arboveil/inbox/<project>/<wt-slug>/webhook` (injected as `ARBOVEIL_WEBHOOK_URL` so unmodified app HTTP clients reach the inbox without wildcard DNS), and via `arboveil inbox --json`
-  - Automatic live-key detection (`sk_live_*`, `rk_live_*`, `AKIA*`, etc.) and secret redaction across all outputs and error envelopes.
-- **Agent-First CLI Contract**: Strict stdout JSON / stderr log separation (`--json`), non-TTY auto-detection, self-healing `{ code, reason, fix_command }` error envelopes, Prompt-to-Setup (`inspect --json` -> `init --from-json`), and universal harness integration (`integrate`).
+## Architecture
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/architecture-dark.svg">
+  <img src="docs/diagrams/architecture-light.svg" width="100%" alt="The browser, inbox and CLI use the local daemon on port 1355. It routes requests, records traces, stores leases and catches side effects. Each worktree gets its own supervised services, environment, database and Redis slot.">
+</picture>
+</p>
+
+| Capability | What it does |
+| --- | --- |
+| Preview routing | Add a `<service>.` prefix to `<worktree>.<project>.localhost:1355` to reach a specific service. |
+| Request history | Keeps 200 requests per worktree. `arboveil trace --errors --json` pairs error responses with backend logs. |
+| Service supervision | Checks HTTP, TCP or regex readiness and reaps orphaned process trees when worktrees disappear. |
+| Runtime state | Tracks leases, routes, database clones and Redis slots 1–15 in `~/.arboveil/state.db` (or `$ARBOVEIL_HOME/state.db`). |
+| Test data | Uses SQLite backups, PostgreSQL templates or separate MySQL/MariaDB databases. |
+| Side effects | Routes `MAIL_PORT` and `ARBOVEIL_WEBHOOK_URL` to the local inbox and redacts secrets. |
+
+## Three-tier safe dependencies
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/dependency-engine-dark.svg">
+  <img src="docs/diagrams/dependency-engine-light.svg" width="100%" alt="Auto mode tries an offline pnpm, bun or uv store, then copy-on-write reflinks, then a read-only pool keyed by the lockfile hash. Package entries link to the pool while caches stay writable in each worktree.">
+</picture>
+</p>
+
+On NTFS, package junctions point to the read-only pool, never the main repository. `arboveil clean` uses `RemoveDirectoryW` to remove junctions without following them.
+
+## Workflow
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/lifecycle-dark.svg">
+  <img src="docs/diagrams/lifecycle-light.svg" width="100%" alt="Set up the repository once, launch each worktree, inspect requests and captured events, then stop or clean up. With --json, stdout carries JSON, stderr carries logs and errors include code, reason and fix_command.">
+</picture>
+</p>
+
+| Goal | `arboveil` commands |
+| --- | --- |
+| Configure a repository | `inspect`, `init`, `integrate`, `doctor` |
+| Start a preview | `up` |
+| Investigate or retest | `logs`, `trace --errors`, `inbox`, `db reset`, `exec` |
+| Stop services or remove runtime artifacts | `down`, `clean` |
 
 ## Quick Start
 
@@ -49,7 +87,7 @@ arboveil down --json
 arboveil clean --json
 ```
 
-## Example `arboveil.toml` (Schema v2)
+## Configuration: `arboveil.toml` (Schema v2)
 
 ```toml
 version = 2
