@@ -88,10 +88,12 @@ func (d *Daemon) handleWorktrees(w http.ResponseWriter, r *http.Request) {
 		}
 		out.Worktrees = append(out.Worktrees, Item{WorktreeRecord: rec, PreviewState: d.proxySrv.PreviewState(rec.WorktreePath), Services: services, BrowserProfileDir: filepath.Join(rec.WorktreePath, ".arboveil", "browser-profile")})
 	}
+	var background []func()
 	if q.Path == "" {
 		var wg sync.WaitGroup
+		background = make([]func(), len(out.Worktrees))
 		for i := range out.Worktrees {
-			wg.Go(func() { d.checkGit(r.Context(), &out.Worktrees[i], q.Refresh) })
+			wg.Go(func() { background[i] = d.checkGit(r.Context(), &out.Worktrees[i], q.Refresh) })
 		}
 		wg.Wait()
 	}
@@ -100,6 +102,23 @@ func (d *Daemon) handleWorktrees(w http.ResponseWriter, r *http.Request) {
 		// net/http cancels the request before flushing its final buffered bytes.
 		// Deliver the cached list before the refresh workers start spawning Git.
 		_ = http.NewResponseController(w).Flush()
+	}
+	var pending []func()
+	for _, check := range background {
+		if check != nil {
+			pending = append(pending, check)
+		}
+	}
+	if len(pending) > 0 {
+		// One worker runs the checks after the request ends: starting every
+		// worktree's Git processes together delays callers on Windows, where
+		// process start-up is expensive.
+		go func() {
+			<-r.Context().Done()
+			for _, check := range pending {
+				check()
+			}
+		}()
 	}
 }
 
@@ -112,7 +131,7 @@ type gitSnapshot struct {
 	cancelBackground context.CancelFunc
 }
 
-func (d *Daemon) checkGit(ctx context.Context, it *Item, refresh bool) {
+func (d *Daemon) checkGit(ctx context.Context, it *Item, refresh bool) func() {
 	snap := &d.session(it.WorktreePath).git
 	if info, e := gitwt.Detect(it.WorktreePath); e == nil {
 		it.Branch = info.Branch
@@ -126,25 +145,30 @@ func (d *Daemon) checkGit(ctx context.Context, it *Item, refresh bool) {
 			}
 			if checking == nil && (it.Checked.IsZero() || time.Since(it.Checked) > time.Second) {
 				snap.checking = make(chan struct{})
-				checkCtx, cancel := context.WithTimeout(d.gitContext, 15*time.Second)
+				claimCtx, cancel := context.WithCancel(d.gitContext)
 				snap.cancelBackground = cancel
-				go func(item Item) {
+				item := *it
+				snap.Unlock()
+				// The timeout starts when the check runs, not when it is
+				// queued, and the mutex keeps background Git to one process
+				// at a time across all requests.
+				return func() {
 					defer cancel()
-					select {
-					case <-ctx.Done():
-					case <-checkCtx.Done():
-					}
-					snap.update(checkCtx, item)
-				}(*it)
+					d.backgroundGit.Lock()
+					defer d.backgroundGit.Unlock()
+					checkCtx, stop := context.WithTimeout(claimCtx, 15*time.Second)
+					defer stop()
+					snap.update(checkCtx, item, false)
+				}
 			}
 			snap.Unlock()
-			return
+			return nil
 		}
 		if checking == nil {
 			snap.checking = make(chan struct{})
 			snap.Unlock()
-			it.Dirty, it.Merged, it.Checked = snap.update(ctx, *it)
-			return
+			it.Dirty, it.Merged, it.Checked = snap.update(ctx, *it, true)
+			return nil
 		}
 		if snap.cancelBackground != nil {
 			snap.cancelBackground()
@@ -153,17 +177,22 @@ func (d *Daemon) checkGit(ctx context.Context, it *Item, refresh bool) {
 		select {
 		case <-checking:
 		case <-ctx.Done():
-			return
+			return nil
 		}
 	}
 }
 
-func (snap *gitSnapshot) update(ctx context.Context, it Item) (bool, bool, time.Time) {
-	var dirty bool
-	var wg sync.WaitGroup
-	wg.Go(func() { dirty = gitwt.IsDirty(ctx, it.WorktreePath) })
-	merged := gitwt.IsBranchMerged(ctx, it.MainRepoPath, it.Branch)
-	wg.Wait()
+func (snap *gitSnapshot) update(ctx context.Context, it Item, parallel bool) (bool, bool, time.Time) {
+	var dirty, merged bool
+	if parallel {
+		var wg sync.WaitGroup
+		wg.Go(func() { dirty = gitwt.IsDirty(ctx, it.WorktreePath) })
+		merged = gitwt.IsBranchMerged(ctx, it.MainRepoPath, it.Branch)
+		wg.Wait()
+	} else {
+		dirty = gitwt.IsDirty(ctx, it.WorktreePath)
+		merged = gitwt.IsBranchMerged(ctx, it.MainRepoPath, it.Branch)
+	}
 	snap.Lock()
 	defer snap.Unlock()
 	close(snap.checking)
