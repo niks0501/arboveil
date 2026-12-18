@@ -20,6 +20,7 @@ import (
 
 type session struct {
 	sync.Mutex
+	preview *preview
 	git     gitSnapshot
 	running [32]byte
 	cached  *Hydration
@@ -144,7 +145,7 @@ func (d *Daemon) handleHydrate(w http.ResponseWriter, r *http.Request) {
 	out.DurationMS = time.Since(start).Milliseconds()
 	if req.TimeoutSec > 0 {
 		var e error
-		out.Services, out.Reused, e = d.start(r.Context(), s, h, req.HydrateOptions)
+		out.Services, out.Reused, e = d.start(r.Context(), s, h, req.HydrateOptions, false)
 		if e != nil {
 			d.failure(w, e)
 			return

@@ -28,18 +28,20 @@ import (
 
 // Options configures database provisioning, reset, or teardown for one worktree.
 type Options struct {
-	CallerEnv    []string
-	MainRepoRoot string
-	WorktreeRoot string
-	Project      string
-	Slug         string
-	Config       config.DatabaseConfig
-	MainEnv      map[string]string
-	WorktreeEnv  map[string]string
+	standby, claimed bool
+	CallerEnv        []string
+	MainRepoRoot     string
+	WorktreeRoot     string
+	Project          string
+	Slug             string
+	Config           config.DatabaseConfig
+	MainEnv          map[string]string
+	WorktreeEnv      map[string]string
 }
 
 // Result describes the isolated database provisioned for a worktree.
 type Result struct {
+	Warm       bool   `json:"warm,omitempty"`
 	Mode       string `json:"mode"`
 	DBName     string `json:"db_name"`
 	DBPath     string `json:"db_path,omitempty"`
@@ -652,9 +654,15 @@ func provisionMySQL(ctx context.Context, opts Options, forceReset bool) (*Result
 	}
 
 	var existing string
-	_ = conn.QueryRowContext(ctx, `SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = ?`, wtDB).Scan(&existing)
+	if err := conn.QueryRowContext(ctx, `SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = ?`, wtDB).Scan(&existing); err != nil && err != sql.ErrNoRows {
+		return nil, err
+	}
+	if existing != "" && opts.standby {
+		return nil, fmt.Errorf("standby name already in use")
+	}
 	if existing != "" && !forceReset {
 		return &Result{
+			Warm:     opts.claimed,
 			Mode:     opts.Config.Mode,
 			DBName:   wtDB,
 			EnvValue: wtDB,
@@ -667,7 +675,7 @@ func provisionMySQL(ctx context.Context, opts Options, forceReset bool) (*Result
 		}
 	}
 
-	if _, err := conn.ExecContext(ctx, fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci", wtDB)); err != nil {
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf("CREATE DATABASE `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci", wtDB)); err != nil {
 		return nil, aperr.Wrap(err, "MYSQL_CREATE_FAILED", fmt.Sprintf("failed to create MySQL DB %s: %v", wtDB, err), "check MySQL CREATE privilege")
 	}
 	dropOnFail := func() {
@@ -675,11 +683,11 @@ func provisionMySQL(ctx context.Context, opts Options, forceReset bool) (*Result
 	}
 
 	if strings.TrimSpace(opts.Config.MigrateCmd) != "" {
-		if merr := runMigrateCmd(opts.WorktreeRoot, opts.Config.MigrateCmd, opts.Config.EnvKey, wtDB, opts.WorktreeEnv, opts.CallerEnv); merr != nil {
+		if merr := migrateMySQL(ctx, opts, wtDB); merr != nil {
 			dropOnFail()
 			return nil, aperr.Wrap(merr, "MYSQL_MIGRATE_FAILED", fmt.Sprintf("migrate_cmd failed for %s: %v", wtDB, merr), opts.Config.MigrateCmd)
 		}
-	} else if baseDB != "" && baseDB != wtDB && validIdentRe.MatchString(baseDB) {
+	} else if baseDB != "" && baseDB != wtDB {
 		if cerr := cloneMySQLSchemaAndData(ctx, conn, baseDB, wtDB); cerr != nil {
 			dropOnFail()
 			return nil, aperr.Wrap(cerr, "MYSQL_CLONE_FAILED", fmt.Sprintf("failed to clone golden MySQL DB %s -> %s: %v", baseDB, wtDB, cerr), "configure migrate_cmd in arboveil.toml")
@@ -692,50 +700,6 @@ func provisionMySQL(ctx context.Context, opts Options, forceReset bool) (*Result
 		EnvValue: wtDB,
 		Reset:    forceReset,
 	}, nil
-}
-
-// cloneMySQLSchemaAndData copies base tables, indexes, and rows on a single pinned sql.Conn so
-// session-scoped SET FOREIGN_KEY_CHECKS = 0 applies to every statement.
-// Limitation: CREATE TABLE LIKE omits foreign key constraints, views, and triggers; set migrate_cmd
-// in arboveil.toml for full schema fidelity.
-func cloneMySQLSchemaAndData(ctx context.Context, pool *sql.DB, srcDB, dstDB string) error {
-	c, err := pool.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer c.Close()
-
-	var srcExists string
-	if err := c.QueryRowContext(ctx, `SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = ?`, srcDB).Scan(&srcExists); err != nil || srcExists == "" {
-		return nil
-	}
-	rows, err := c.QueryContext(ctx, `SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME`, srcDB)
-	if err != nil {
-		return err
-	}
-	var tables []string
-	for rows.Next() {
-		var t string
-		if err := rows.Scan(&t); err == nil && validIdentRe.MatchString(t) {
-			tables = append(tables, t)
-		}
-	}
-	_ = rows.Close()
-
-	if _, err := c.ExecContext(ctx, `SET FOREIGN_KEY_CHECKS = 0`); err != nil {
-		return err
-	}
-	defer func() { _, _ = c.ExecContext(context.Background(), `SET FOREIGN_KEY_CHECKS = 1`) }()
-
-	for _, t := range tables {
-		if _, err := c.ExecContext(ctx, fmt.Sprintf("CREATE TABLE `%s`.`%s` LIKE `%s`.`%s`", dstDB, t, srcDB, t)); err != nil {
-			return err
-		}
-		if _, err := c.ExecContext(ctx, fmt.Sprintf("INSERT INTO `%s`.`%s` SELECT * FROM `%s`.`%s`", dstDB, t, srcDB, t)); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func dropMySQL(ctx context.Context, opts Options, dbName string) error {
@@ -818,7 +782,9 @@ func migrateEnv(envKey, dbName string, baseEnv map[string]string, caller []strin
 		}
 	}
 	if envKey != "DB_DATABASE" {
-		if existing, ok := envMap["DB_DATABASE"]; !ok || !strings.Contains(existing, "://") {
+		if rewritten, ok := envfile.RewriteDatabaseURL(envMap["DB_DATABASE"], dbName); ok {
+			envMap["DB_DATABASE"] = rewritten
+		} else {
 			envMap["DB_DATABASE"] = dbName
 		}
 	}

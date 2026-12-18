@@ -649,3 +649,32 @@ func processExitCode(proc *managedProcess) int {
 		return -1
 	}
 }
+
+// RunBackground owns the entire migration tree. Killing only the shell can
+// leave its child writing to a standby after the daemon retires that database.
+func RunBackground(ctx context.Context, command, dir string, env []string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	job, err := newWorktreeJob()
+	if err != nil {
+		return err
+	}
+	defer job.Terminate()
+	proc, err := startManagedProcess(job, command, dir, env)
+	if err != nil {
+		return err
+	}
+	for _, pipe := range []io.ReadCloser{proc.Stdout(), proc.Stderr()} {
+		go func() { defer pipe.Close(); _, _ = io.Copy(io.Discard, pipe) }()
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-proc.Done():
+		if code := proc.ExitCode(); code != 0 {
+			return fmt.Errorf("standby migration exited with status %d", code)
+		}
+		return nil
+	}
+}

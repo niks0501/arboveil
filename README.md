@@ -96,6 +96,7 @@ arboveil wt rm feat/demo --json
 ```toml
 version = 2
 project = "myapp"
+idle_sleep = "15m" # "0" disables automatic service sleep
 
 [env]
 files = [".env"]
@@ -132,13 +133,25 @@ storage_isolate = true
 block_live_keys = true
 ```
 
+## Sleeping previews and fleet status
+
+Open [localhost:1355](http://localhost:1355/) to see worktrees, service names, preview states and inbox links. The page uses no JavaScript or external assets. Refresh for a new snapshot, or send `Accept: application/json` for the route list. `status --json` and `ls --json` include `preview_state`.
+
+After 15 minutes without preview traffic the daemon stops the worktree's service processes, keeping its routes, isolated database, `.env` and inbox. Set the top-level `idle_sleep` duration to `"0"` for background workers or clients using upstream ports directly. Open HTTP streams and WebSockets keep a preview awake; visiting the fleet or inbox does not. The next routed request waits for readiness. Concurrent requests share one startup, including WebSocket upgrades. A failed wake returns 503; retry after fixing the service. Run `up --restart` to apply new settings. Explicit `down`, `clean` and daemon shutdown disable automatic wake.
+
+### MySQL and MariaDB
+
+With `migrate_cmd`, the first isolated hydration provisions normally. The daemon then builds one spare per project in the background. A new checkout can claim it once (`database.warm: true`); the daemon replenishes it asynchronously. An empty or mismatched pool falls back to normal provisioning. The key covers the connection, command, local script arguments, `database/{migrations,seeders,schema}`, `migrations`, `prisma`, `drizzle` and `schema.sql`. Put schema inputs there. Migration commands must honor the injected database environment over on-disk defaults and be safe to run in the background without other side effects. Use the returned database name rather than constructing one from the branch. Run `db reset` on a hydrated worktree to recreate that exact database. A normal daemon shutdown retires unclaimed spares.
+
+Without `migrate_cmd`, hydration copies current seed data on demand instead of caching a stale snapshot. It recreates foreign keys, dependent views and triggers under the connecting user. Grant access to read definitions and create these objects. Use migrations for stored routines, external schema dependencies or different security definers.
+
 ## Repeated commands and cleanup
 
 - `hydrate --json` and `up --json` each use one authenticated daemon request when warm. Hydration checks file sizes and nanosecond modification times, including the source and generated env files, dependency lockfiles and manifest. Use `--fresh-deps` to bypass reuse after changes that preserve timestamps. Explicit hydration still runs configured hooks. Hooks, migrations and installs inherit the invoking shell’s environment, passed over the authenticated local connection.
 - `up --json` reports `reused: true` when it reuses a running stack with the same configuration and environment. Use `up --restart` after changing application code that does not hot-reload. Independent services start together; each dependency wave waits for readiness. Windows launches plain executables directly, retaining the shell for scripts and shell operators.
 - `status --json` returns the current lease, services, origins, database, up to five recent 5xx traces with matching stderr, unread inbox count and `browser_profile_dir` without starting application services. Pass this directory to the browser as its user data directory. Close the browser before `clean`: the profile is temporary and lives under `.arboveil`.
 - `ls --json` reconciles orphaned worktrees and fetches service status in one request. It returns the last completed Git dirty and merged checks immediately and refreshes snapshots older than one second in the background. If a branch has not been checked, `git_checked_at` is absent and the flags are not yet known. Use `ls --refresh` to wait for a new check before acting on branch state.
-- `gc --deps --keep 3` retains the three most recently used **unused** pools and all live pools. Without `--keep`, it removes all unused pools. Background cleanup removes unused pools after 30 days and evicts the oldest unused pools when total size exceeds 5 GB. `clean` removes only the current lease and its managed resources. The daemon alone writes `state.db`, restores SMTP port reservations on startup (or assigns a new port if occupied) and can exit after inactivity when no services or exec children are active and no unread captures remain. Captures reset the idle timer; listing the inbox marks its messages read, allowing it to exit after inactivity.
+- `gc --deps --keep 3` retains the three most recently used **unused** pools and all live pools. Without `--keep`, it removes all unused pools. Background cleanup removes unused pools after 30 days and evicts the oldest unused pools when total size exceeds 5 GB. `clean` removes only the current lease and its managed resources. The daemon alone writes `state.db`, restores SMTP port reservations on startup (or assigns a new port if occupied) and can exit after inactivity when no running or sleeping previews or exec children remain and no unread captures remain. Captures reset the idle timer; listing the inbox marks its messages read, allowing it to exit after inactivity.
 - Switching branches in a database-backed worktree replaces its old isolated copy after verifying the original target. Local changes in that old copy do not carry over.
 - Keep database credentials in the main checkout's env files. Cleanup records the server identity and env source, not passwords. If an explicit DSN disappears with the configuration or the server no longer matches, restore the original settings so cleanup can retry safely.
 - `doctor --json` exits 1 for failures, including invalid hook JSON, broken junction writes and unreachable configured databases. Wildcard DNS can differ between the browser and OS, so a failed OS lookup is a warning.

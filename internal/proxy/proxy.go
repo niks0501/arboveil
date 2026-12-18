@@ -43,6 +43,7 @@ type ServiceTarget struct {
 
 // WorktreeRoutes holds all routing targets for a registered worktree.
 type WorktreeRoutes struct {
+	activity    Activity
 	WorktreeKey string
 	Project     string
 	Slug        string
@@ -194,6 +195,20 @@ func (s *Server) RegisterWorktree(worktreeKey, project, slug string) {
 	}
 }
 
+// Activity holds a preview awake until the HTTP response or upgraded stream closes.
+type Activity interface {
+	Acquire(context.Context) (func(), error)
+	State() string
+}
+
+func (s *Server) SetActivity(key string, a Activity) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if wr := s.byWorktree[key]; wr != nil {
+		wr.activity = a
+	}
+}
+
 // SetServiceRoute registers or updates an upstream service port for a worktree.
 func (s *Server) SetServiceRoute(worktreeKey, project, slug, svcName string, port int, route string, hmr bool) {
 	s.mu.Lock()
@@ -241,6 +256,7 @@ func (s *Server) ClearServices(worktreeKey string) {
 			}
 			ring.mu.Unlock()
 		}
+		wr.activity = nil
 		wr.Services = make(map[string]ServiceTarget)
 	}
 }
@@ -342,6 +358,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	wr, ok := s.byHostKey[hostKey]
 	var (
+		activity Activity
 		wtKey    string
 		wtSlug   string
 		wtProj   string
@@ -350,6 +367,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		foundSvc bool
 	)
 	if ok && wr != nil {
+		activity = wr.activity
 		wtKey = wr.WorktreeKey
 		wtSlug = wr.Slug
 		wtProj = wr.Project
@@ -374,6 +392,21 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if foundSvc && activity != nil {
+		release, err := activity.Acquire(r.Context())
+		if err != nil {
+			writeProxyError(w, r, 503, "WAKE_FAILED", "preview could not start; check arboveil logs and retry")
+			return
+		}
+		defer release()
+		// Wake may replace every upstream port. Never dispatch to a retired route.
+		s.mu.RLock()
+		foundSvc = false
+		if s.byHostKey[hostKey] == wr && wr.activity == activity {
+			target, foundSvc = selectTarget(wr, sub, r)
+		}
+		s.mu.RUnlock()
+	}
 	if !foundSvc {
 		writeProxyError(w, r, http.StatusBadGateway, "SERVICE_NOT_RUNNING",
 			fmt.Sprintf("no running service matched %s%s (run `arboveil up --json`)", host, r.URL.Path))
@@ -494,33 +527,6 @@ func selectTarget(wr *WorktreeRoutes, sub string, r *http.Request) (ServiceTarge
 		}
 	}
 	return wr.Services[names[0]], true
-}
-
-func (s *Server) serveIndex(w http.ResponseWriter, r *http.Request) {
-	s.mu.RLock()
-	routes := make([]map[string]any, 0, len(s.byWorktree))
-	for _, wr := range s.byWorktree {
-		svcs := make([]string, 0, len(wr.Services))
-		for name := range wr.Services {
-			svcs = append(svcs, name)
-		}
-		sort.Strings(svcs)
-		routes = append(routes, map[string]any{
-			"project":  wr.Project,
-			"slug":     wr.Slug,
-			"origin":   fmt.Sprintf("http://%s.%s.localhost:%d", wr.Slug, wr.Project, s.port),
-			"inbox":    fmt.Sprintf("http://inbox.%s.%s.localhost:%d", wr.Slug, wr.Project, s.port),
-			"webhook":  LoopbackWebhookURL(s.port, wr.Project, wr.Slug),
-			"services": svcs,
-		})
-	}
-	s.mu.RUnlock()
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"ok":     true,
-		"proxy":  fmt.Sprintf("127.0.0.1:%d", s.port),
-		"routes": routes,
-	})
 }
 
 func (s *Server) serveLoopbackInbox(w http.ResponseWriter, r *http.Request) {

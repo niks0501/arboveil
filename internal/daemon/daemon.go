@@ -16,11 +16,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/config"
+	"github.com/niks0501/arboveil/internal/db"
 	"github.com/niks0501/arboveil/internal/gitwt"
 	"github.com/niks0501/arboveil/internal/proxy"
 	"github.com/niks0501/arboveil/internal/redact"
@@ -48,10 +50,12 @@ type Options struct {
 
 // Daemon hosts the *.localhost reverse proxy, Flight Recorder, process supervisor, SMTP/webhook sink, SQLite WAL state, and orphan GC.
 type Daemon struct {
+	standbys   db.Standbys
 	writer     *os.File
 	active     int
 	closing    bool
 	sessions   sync.Map
+	previews   atomic.Int64
 	pools      sync.RWMutex
 	opts       Options
 	store      *state.Store
@@ -180,6 +184,7 @@ func Start(opts Options) (*Daemon, error) {
 		}
 	}))
 	mux.HandleFunc("/health", d.handleHealth)
+	mux.HandleFunc("/db/reset", d.requireAuth(d.handleReset))
 	mux.HandleFunc("/hydrate", d.requireAuth(d.handleHydrate))
 	mux.HandleFunc("/worktree/down", d.requireAuth(d.handleDown))
 	mux.HandleFunc("/worktree/clean", d.requireAuth(d.handleClean))
@@ -273,12 +278,20 @@ func (d *Daemon) Shutdown() {
 		close(d.stopping)
 		d.mu.Unlock()
 		d.cancelGit()
+		d.sessions.Range(func(_, v any) bool {
+			s := v.(*session)
+			s.Lock()
+			d.disarm(s)
+			s.Unlock()
+			return true
+		})
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_ = d.proxySrv.Shutdown(ctx)
 		if d.controlSrv != nil {
 			_ = d.controlSrv.Shutdown(ctx)
 		}
+		d.standbys.Close()
 		d.supMgr.StopAll()
 		d.sinkMgr.Close()
 		_ = d.store.Close()
@@ -355,7 +368,7 @@ const cleanupTimeout = 10 * time.Minute
 
 func cleanupRPC(path string) bool {
 	switch path {
-	case "/gc", "/worktree/clean", "/worktrees", "/deps/gc":
+	case "/db/reset", "/gc", "/worktree/clean", "/worktrees", "/deps/gc":
 		return true
 	}
 	return false
@@ -374,7 +387,7 @@ func (d *Daemon) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 // The worktree session stays locked from hydration through readiness and route publication.
-func (d *Daemon) start(ctx context.Context, session *session, h *Hydration, opts HydrateOptions) ([]supervisor.ServiceStatus, bool, error) {
+func (d *Daemon) start(ctx context.Context, session *session, h *Hydration, opts HydrateOptions, wake bool) ([]supervisor.ServiceStatus, bool, error) {
 	wtKey := h.Worktree.WorktreePath
 	signature, _ := json.Marshal([]any{h.Config, h.MergedEnv, h.Worktree.Slug})
 	key := sha256.Sum256(signature)
@@ -385,11 +398,19 @@ func (d *Daemon) start(ctx context.Context, session *session, h *Hydration, opts
 			ready = ready && st.Status == "running"
 		}
 		if ready {
+			if len(statuses) > 0 && !wake {
+				d.arm(session, h, opts)
+			}
 			return statuses, true, nil
 		}
 	}
 	session.running = [32]byte{}
-	d.proxySrv.ClearServices(wtKey)
+	if !wake {
+		d.disarm(session)
+	}
+	if session.preview == nil {
+		d.proxySrv.ClearServices(wtKey)
+	}
 	if e := d.store.DeleteServices(wtKey); e != nil {
 		return nil, false, e
 	}
@@ -415,6 +436,10 @@ func (d *Daemon) start(ctx context.Context, session *session, h *Hydration, opts
 		return nil, false, err
 	}
 	session.running = key
+	// Install the activity gate before any new route can accept a long-lived stream.
+	if !wake && len(statuses) > 0 {
+		d.arm(session, h, opts)
+	}
 	for _, st := range statuses {
 		d.proxySrv.SetServiceRoute(wtKey, h.Config.Project, h.Worktree.Slug, st.Name, st.Port, st.Route, st.HMR)
 		if e := d.store.UpsertService(state.ServiceRecord{
@@ -431,7 +456,10 @@ func (d *Daemon) start(ctx context.Context, session *session, h *Hydration, opts
 		}); e != nil {
 			session.running = [32]byte{}
 			_ = d.supMgr.StopWorktree(wtKey)
-			d.proxySrv.ClearServices(wtKey)
+			if !wake {
+				d.disarm(session)
+				d.proxySrv.ClearServices(wtKey)
+			}
 			_ = d.store.DeleteServices(wtKey)
 			return nil, false, e
 		}
@@ -453,6 +481,7 @@ func (d *Daemon) handleDown(w http.ResponseWriter, r *http.Request) {
 	session := d.session(wtKey)
 	session.Lock()
 	defer session.Unlock()
+	d.disarm(session)
 	session.running = [32]byte{}
 	d.proxySrv.ClearServices(wtKey)
 	_ = d.supMgr.StopWorktree(wtKey)
@@ -642,7 +671,7 @@ func (d *Daemon) idleLoop() {
 				continue
 			}
 			d.mu.Lock()
-			idle := d.active == 0 && time.Since(d.lastActivity) >= d.opts.IdleTimeout && d.supMgr.RunningWorktreeCount() == 0 && !d.sinkMgr.HasUnread()
+			idle := d.previews.Load() == 0 && d.active == 0 && time.Since(d.lastActivity) >= d.opts.IdleTimeout && d.supMgr.RunningWorktreeCount() == 0 && !d.sinkMgr.HasUnread()
 			if idle {
 				d.closing = true
 			}

@@ -21,6 +21,7 @@ import (
 )
 
 type Item struct {
+	PreviewState string `json:"preview_state"`
 	state.WorktreeRecord
 	Dirty             bool                       `json:"dirty"`
 	Merged            bool                       `json:"merged"`
@@ -85,7 +86,7 @@ func (d *Daemon) handleWorktrees(w http.ResponseWriter, r *http.Request) {
 		if rec.WorktreePath == rec.MainRepoPath {
 			rec.DBName = ""
 		}
-		out.Worktrees = append(out.Worktrees, Item{WorktreeRecord: rec, Services: services, BrowserProfileDir: filepath.Join(rec.WorktreePath, ".arboveil", "browser-profile")})
+		out.Worktrees = append(out.Worktrees, Item{WorktreeRecord: rec, PreviewState: d.proxySrv.PreviewState(rec.WorktreePath), Services: services, BrowserProfileDir: filepath.Join(rec.WorktreePath, ".arboveil", "browser-profile")})
 	}
 	if q.Path == "" {
 		var wg sync.WaitGroup
@@ -249,6 +250,9 @@ func (d *Daemon) drop(ctx context.Context, wt state.WorktreeRecord) error {
 	if e != nil {
 		return e
 	}
+	if src.StandbySlug != "" && config.DatabaseMode(wt.DBMode) == "mysql" {
+		o.Slug = src.StandbySlug
+	}
 	name, path, _ := db.ResolveTarget(o)
 	if name != wt.DBName || path != wt.DBPath || src.Endpoint != "" && src.Endpoint != endpoint || endpoint != "" && len(env) == 0 && cfg.DSN == "" {
 		return fmt.Errorf("cannot verify original database target for %s; restore its connection settings", wt.Slug)
@@ -276,6 +280,7 @@ func (d *Daemon) remove(ctx context.Context, wt state.WorktreeRecord, orphan boo
 			}
 		}
 	}
+	d.disarm(s)
 	s.cached = nil
 	s.running = [32]byte{}
 	if e = d.supMgr.StopWorktree(wt.WorktreePath); e != nil {

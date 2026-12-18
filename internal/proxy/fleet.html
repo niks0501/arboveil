@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Worktrees · arboveil</title>
+<style>
+:root{color-scheme:light dark;--bg:#f5f7fa;--panel:white;--ink:#162739;--muted:#566678;--line:#dce3e9;--link:#006857;--sleep:#735111}
+@media(prefers-color-scheme:dark){:root{--bg:#101720;--panel:#17222e;--ink:#edf4fa;--muted:#a9bbcb;--line:#304052;--link:#64e0ba;--sleep:#f3c579}}
+*{box-sizing:border-box}body{margin:0 auto;padding:6vh 5vw;max-width:1040px;color:var(--ink);background:var(--bg);font:15px/1.5 system-ui,sans-serif}
+header,li{display:flex;align-items:center;gap:16px}header{justify-content:space-between;font-weight:650;color:var(--link)}code,small,p,.stopped{color:var(--muted)}code{font:13px monospace}h1{font-size:26px;letter-spacing:-.03em;margin:24px 0 14px}ul{padding:0;list-style:none;background:var(--panel);border:1px solid var(--line);border-radius:12px}li{padding:16px 20px}li+li{border-top:1px solid var(--line)}li>*{overflow-wrap:anywhere;min-width:0}li div{flex:2}small{display:block;font-size:13px}li span{flex:1}strong{font-size:13px;min-width:88px;text-transform:capitalize}strong:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:8px}a,.running{color:var(--link)}a{text-underline-offset:3px}.sleeping,.waking{color:var(--sleep)}p{font-size:14px}
+@media(max-width:580px){li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px}li span{grid-row:2}li a:last-child{text-align:right}}
+</style></head><body>
+<header>arboveil <code>localhost:{{.Port}}</code></header>
+<main><h1>Worktrees · {{len .Routes}}</h1>
+{{if .Routes}}<ul>{{range .Routes}}
+<li><div><small>{{.Project}}</small>{{if eq .State "stopped"}}<b>{{.Slug}}</b>{{else}}<a href="{{.Origin}}"><b>{{.Slug}}</b></a>{{end}}</div>
+<span>{{if .Services}}{{join .Services ", "}}{{else}}—{{end}}</span>
+<strong class="{{.State}}">{{.State}}</strong><a href="{{.Inbox}}">Inbox</a></li>
+{{end}}</ul><p>Open a sleeping worktree to wake it. Use <code>arboveil up</code> to start a stopped one.</p>
+{{else}}<p>No registered worktrees. Run <code>arboveil up</code> in a checkout to start a preview.</p>{{end}}
+</main></body></html>
