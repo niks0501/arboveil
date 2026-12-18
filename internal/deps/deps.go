@@ -956,7 +956,7 @@ func evict(home string, roots []string, keep int, access map[string]int64, pins 
 	var total int64
 	for _, fi := range pools {
 		n := fi.Name()
-		if sample, ok := sizes[n]; ok && sample.dir.ModTime().Equal(fi.ModTime()) && os.SameFile(sample.dir, fi) {
+		if sample, ok := sizes[n]; ok && os.SameFile(sample.dir, fi) {
 			total += sample.bytes
 		} else {
 			delete(sizes, n)
@@ -1007,6 +1007,10 @@ func MeasurePools(home string) (PoolSizes, error) {
 	}
 	sizes := make(PoolSizes, len(pools))
 	for _, fi := range pools {
+		// Windows may resolve directory IDs lazily; bind the snapshot to this generation before walking.
+		if !os.SameFile(fi, fi) {
+			continue
+		}
 		root := filepath.Join(dir, fi.Name())
 		var size int64
 		e = filepath.WalkDir(root, func(p string, entry fs.DirEntry, e error) error {
