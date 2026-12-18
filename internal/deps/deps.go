@@ -59,9 +59,9 @@ type depsManifest struct {
 // Provision executes the three-tier safe dependency engine for a worktree.
 // It NEVER links directly into mainRepoRoot's dependency directories.
 func Provision(homeDir, mainRepoRoot, worktreeRoot string, cfg *config.Config, freshDeps bool) (*ProvisionResult, error) {
-	return ProvisionWithEnv(homeDir, mainRepoRoot, worktreeRoot, cfg, freshDeps, os.Environ())
+	return ProvisionWithEnv(homeDir, mainRepoRoot, worktreeRoot, cfg, freshDeps, os.Environ(), nil)
 }
-func ProvisionWithEnv(homeDir, mainRepoRoot, worktreeRoot string, cfg *config.Config, freshDeps bool, caller []string) (*ProvisionResult, error) {
+func ProvisionWithEnv(homeDir, mainRepoRoot, worktreeRoot string, cfg *config.Config, freshDeps bool, caller []string, beforeChange func(string)) (*ProvisionResult, error) {
 	res := &ProvisionResult{
 		Filesystem: DetectFilesystem(worktreeRoot),
 	}
@@ -92,7 +92,7 @@ func ProvisionWithEnv(homeDir, mainRepoRoot, worktreeRoot string, cfg *config.Co
 	}
 
 	for _, depRel := range cfg.Deps.Paths {
-		pr, err := provisionOne(homeDir, mainRepoRoot, worktreeRoot, depRel, cfg, freshDeps, manifest, caller)
+		pr, err := provisionOne(homeDir, mainRepoRoot, worktreeRoot, depRel, cfg, freshDeps, manifest, caller, beforeChange)
 		if err != nil {
 			return res, err
 		}
@@ -110,7 +110,7 @@ func provisionOne(
 	homeDir, mainRepoRoot, worktreeRoot, depRel string,
 	cfg *config.Config,
 	freshDeps bool,
-	manifest *depsManifest, caller []string,
+	manifest *depsManifest, caller []string, beforeChange func(string),
 ) (PathResult, error) {
 	if !filepath.IsLocal(depRel) || filepath.Clean(depRel) == "." {
 		return PathResult{}, fmt.Errorf("unsafe dependency path %q", depRel)
@@ -146,6 +146,12 @@ func provisionOne(
 				}
 			}
 		}
+	}
+
+	// A migration can still hold the previous dependency tree open. Cache
+	// hits above leave the tree intact and need not interrupt that work.
+	if beforeChange != nil {
+		beforeChange(worktreeRoot)
 	}
 
 	// If an existing arboveil-managed link/layout is present and we need to re-provision (freshDeps or lockfile drift),

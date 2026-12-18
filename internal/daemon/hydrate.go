@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/config"
@@ -72,14 +73,35 @@ func (d *Daemon) provision(ctx context.Context, wt *gitwt.Info, cfg *config.Conf
 		storagePath = filepath.Join(wt.WorktreePath, ".arboveil", "storage")
 		_ = os.MkdirAll(storagePath, 0o755)
 	}
-	_, _, plannedDBEnv := db.ResolveTarget(db.Options{
-		MainRepoRoot: wt.MainRepoPath,
-		WorktreeRoot: wt.WorktreePath,
-		Project:      cfg.Project,
-		Slug:         wt.Slug,
-		Config:       cfg.Database,
-		MainEnv:      mainEnv,
-	})
+	opts := db.Options{MainRepoRoot: wt.MainRepoPath, WorktreeRoot: wt.WorktreePath, Project: cfg.Project, Slug: wt.Slug, Config: cfg.Database, MainEnv: mainEnv, CallerEnv: callerEnv}
+	var standby string
+	claimed := false
+	if !wt.IsMain && cfg.Database.Mode == "mysql" {
+		if rec.DBName != "" {
+			if err := d.restoreLease(&opts, *rec); err != nil {
+				return nil, err
+			}
+			if opts.Slug != wt.Slug {
+				standby = opts.Slug
+			}
+		} else if cfg.Database.MigrateCmd != "" {
+			standby = d.standbys.Claim(&opts)
+			if standby != "" {
+				opts.Slug = standby
+				claimed = true
+			}
+		}
+	}
+	_, _, plannedDBEnv := db.ResolveTarget(opts)
+	if claimed {
+		defer func() {
+			if claimed {
+				cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				_ = db.Drop(cleanup, opts, plannedDBEnv, "")
+			}
+		}()
+	}
 	rctx := envfile.RewriteContext{
 		WorktreeSlug:   wt.Slug,
 		Origin:         origin,
@@ -110,15 +132,8 @@ func (d *Daemon) provision(ctx context.Context, wt *gitwt.Info, cfg *config.Conf
 	}
 	// Migration commands read the on-disk .env, so publish the isolated target before provisioning.
 	wtEnv := envfile.Load(wt.WorktreePath, cfg.Env.Files, d.masker)
-	dbRes, err := db.Provision(ctx, db.Options{
-		MainRepoRoot: wt.MainRepoPath,
-		WorktreeRoot: wt.WorktreePath,
-		Project:      cfg.Project,
-		Slug:         wt.Slug,
-		Config:       cfg.Database,
-		MainEnv:      mainEnv,
-		WorktreeEnv:  wtEnv, CallerEnv: callerEnv,
-	}, false)
+	opts.WorktreeEnv = wtEnv
+	dbRes, err := db.Provision(ctx, opts, false)
 	if err != nil {
 		return nil, err
 	}
@@ -132,12 +147,14 @@ func (d *Daemon) provision(ctx context.Context, wt *gitwt.Info, cfg *config.Conf
 		if e != nil {
 			return nil, e
 		}
-		rec.Source = &state.CleanupSource{Files: cfg.Env.Files, Key: cfg.Database.EnvKey, Endpoint: endpoint, ConfigPath: cfgPath, ExplicitDSN: cfg.Database.DSN != ""}
+		rec.Source = &state.CleanupSource{StandbySlug: standby, Files: cfg.Env.Files, Key: cfg.Database.EnvKey, Endpoint: endpoint, ConfigPath: cfgPath, ExplicitDSN: cfg.Database.DSN != ""}
 		saved, e := d.store.UpsertWorktree(ctx, *rec)
 		rec = &saved
 		if e != nil {
 			return nil, e
 		}
+		claimed = false
+		d.standbys.Refill(d.gitContext, opts)
 	}
 	wtEnv["ORIGIN"] = origin
 	wtEnv["ARBOVEIL_ORIGIN"] = origin
@@ -191,21 +208,23 @@ func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Confi
 	if err != nil {
 		return nil, err
 	}
-	if old != nil && old.DBName != "" {
-		if old.Project != cfg.Project || config.DatabaseMode(old.DBMode) != cfg.Database.Mode || !gitwt.PathEqual(old.MainRepoPath, wt.MainRepoPath) {
-			return nil, aperr.New("LEASE_CHANGED", "clean the previous database lease before changing repository, project or database mode", "arboveil clean --json")
+	if old != nil && old.DBName != "" && (old.Project != cfg.Project || config.DatabaseMode(old.DBMode) != cfg.Database.Mode || !gitwt.PathEqual(old.MainRepoPath, wt.MainRepoPath)) {
+		return nil, aperr.New("LEASE_CHANGED", "clean the previous database lease before changing repository, project or database mode", "arboveil clean --json")
+	}
+	if old != nil && (old.Slug != wt.Slug || old.Project != cfg.Project) {
+		d.standbys.CancelWorktree(wtKey)
+		s := d.session(wtKey)
+		d.disarm(s)
+		s.running = [32]byte{}
+		d.proxySrv.ClearServices(wtKey)
+		if err := d.supMgr.StopWorktree(wtKey); err != nil {
+			return nil, err
 		}
-		if old.Slug != wt.Slug {
-			if err := d.supMgr.StopWorktree(wtKey); err != nil {
-				return nil, err
-			}
-			d.proxySrv.ClearServices(wtKey)
-			if err := d.store.DeleteServices(wtKey); err != nil {
-				return nil, err
-			}
-			if err := d.drop(ctx, *old); err != nil {
-				return nil, aperr.Wrap(err, "LEASE_REPLACE_FAILED", "could not safely retire the old branch database: "+err.Error(), "restore the original database settings and retry hydrate")
-			}
+		if err := d.store.DeleteServices(wtKey); err != nil {
+			return nil, err
+		}
+		if err := d.drop(ctx, *old); err != nil {
+			return nil, aperr.Wrap(err, "LEASE_REPLACE_FAILED", "could not safely retire the old branch database: "+err.Error(), "restore the original database settings and retry hydrate")
 		}
 	}
 	smtpPort, err := d.sinkMgr.EnsureSMTP(wtKey)
@@ -219,6 +238,13 @@ func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Confi
 
 	if old != nil && old.Slug == wt.Slug && old.Project == cfg.Project && old.SMTPPort == smtpPort && old.Origin == origin {
 		return old, nil
+	}
+	if old != nil && old.Slug == wt.Slug && old.Project == cfg.Project {
+		old.SMTPPort = smtpPort
+		old.Origin = origin
+		old.InboxURL = inboxURL
+		saved, e := d.store.UpsertWorktree(ctx, *old)
+		return &saved, e
 	}
 	rec, err := d.store.UpsertWorktree(ctx, state.WorktreeRecord{
 		WorktreePath: wtKey,
@@ -242,7 +268,7 @@ func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Confi
 func (d *Daemon) dependencies(wt *gitwt.Info, cfg *config.Config, freshDeps bool, callerEnv []string) (*deps.ProvisionResult, error) {
 	d.pools.RLock()
 	defer d.pools.RUnlock()
-	depRes, err := deps.ProvisionWithEnv(d.opts.HomeDir, wt.MainRepoPath, wt.WorktreePath, cfg, freshDeps, callerEnv)
+	depRes, err := deps.ProvisionWithEnv(d.opts.HomeDir, wt.MainRepoPath, wt.WorktreePath, cfg, freshDeps, callerEnv, d.standbys.CancelWorktree)
 	if err != nil {
 		return nil, err
 	}

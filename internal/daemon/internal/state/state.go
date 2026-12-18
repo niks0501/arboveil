@@ -371,6 +371,7 @@ func (s *Store) DeleteServices(worktreePath string) error {
 
 // CleanupSource records how to reload credentials, never the credentials themselves.
 type CleanupSource struct {
+	StandbySlug               string `json:",omitempty"`
 	Files                     []string
 	Key, Endpoint, ConfigPath string
 	ExplicitDSN               bool

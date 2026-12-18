@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 	"github.com/niks0501/arboveil/internal/aperr"
@@ -22,15 +23,16 @@ const (
 
 // Config represents arboveil.toml (vNext schema version = 2).
 type Config struct {
-	Version  int                      `toml:"version" json:"version"`
-	Project  string                   `toml:"project" json:"project"`
-	Proxy    ProxyConfig              `toml:"proxy,omitempty" json:"proxy"`
-	Env      EnvConfig                `toml:"env" json:"env"`
-	Services map[string]ServiceConfig `toml:"services,omitempty" json:"services"`
-	Deps     DepsConfig               `toml:"deps" json:"deps"`
-	Database DatabaseConfig           `toml:"database" json:"database"`
-	Guard    GuardConfig              `toml:"guard" json:"guard"`
-	Hooks    HooksConfig              `toml:"hooks,omitempty" json:"hooks"`
+	IdleSleep string                   `toml:"idle_sleep,omitempty" json:"idle_sleep"`
+	Version   int                      `toml:"version" json:"version"`
+	Project   string                   `toml:"project" json:"project"`
+	Proxy     ProxyConfig              `toml:"proxy,omitempty" json:"proxy"`
+	Env       EnvConfig                `toml:"env" json:"env"`
+	Services  map[string]ServiceConfig `toml:"services,omitempty" json:"services"`
+	Deps      DepsConfig               `toml:"deps" json:"deps"`
+	Database  DatabaseConfig           `toml:"database" json:"database"`
+	Guard     GuardConfig              `toml:"guard" json:"guard"`
+	Hooks     HooksConfig              `toml:"hooks,omitempty" json:"hooks"`
 }
 
 type ProxyConfig struct {
@@ -146,6 +148,9 @@ func Load(worktreePath, mainRepoPath, explicitPath string) (*Config, string, err
 
 // ApplyDefaults fills omitted optional fields with safe v0.1 defaults.
 func (c *Config) ApplyDefaults(defaultProject string) {
+	if c.IdleSleep == "" {
+		c.IdleSleep = "15m"
+	}
 	if c.Version == 0 {
 		c.Version = SchemaVersion
 	}
@@ -183,6 +188,9 @@ func (c *Config) ApplyDefaults(defaultProject string) {
 
 // Validate checks schema invariants and returns a self-healing error on misconfiguration.
 func (c *Config) Validate() error {
+	if v, e := time.ParseDuration(c.IdleSleep); c.IdleSleep != "" && (e != nil || v < 0) {
+		return aperr.New("INVALID_IDLE_SLEEP", "idle_sleep must be a nonnegative duration", `set idle_sleep = "15m" or "0"`)
+	}
 	if c.Version != 1 && c.Version != 2 {
 		return aperr.New("CONFIG_INVALID_VERSION",
 			fmt.Sprintf("unsupported arboveil.toml version %d (expected 2)", c.Version),
