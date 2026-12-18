@@ -191,7 +191,9 @@ func (m *Manager) StartWorktree(ctx context.Context, opts StartOptions) ([]Servi
 	if err != nil {
 		return nil, err
 	}
-	_ = m.StopWorktree(opts.WorktreeKey)
+	if err := m.StopWorktree(opts.WorktreeKey); err != nil {
+		return nil, err
+	}
 	if len(order) == 0 {
 		return []ServiceStatus{}, nil
 	}
@@ -501,18 +503,24 @@ func waitReady(ctx context.Context, proc *managedProcess, ring *logRing, probe s
 func (m *Manager) StopWorktree(worktreeKey string) error {
 	m.mu.Lock()
 	grp, ok := m.groups[worktreeKey]
-	if ok {
+	m.mu.Unlock()
+
+	if !ok || grp == nil {
+		return nil
+	}
+	if err := grp.job.Terminate(); err != nil {
+		return err
+	}
+
+	m.mu.Lock()
+	if m.groups[worktreeKey] == grp {
 		delete(m.groups, worktreeKey)
 		for _, rs := range grp.services {
 			delete(m.reservedPorts, rs.port)
 		}
 	}
 	m.mu.Unlock()
-
-	if !ok || grp == nil {
-		return nil
-	}
-	return grp.job.Terminate()
+	return nil
 }
 
 // StopAll terminates every supervised worktree job object cleanly (used on daemon shutdown).

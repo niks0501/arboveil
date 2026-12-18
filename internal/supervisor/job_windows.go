@@ -55,13 +55,14 @@ func (j *WorktreeJob) Terminate() error {
 	if j.closed || j.handle == 0 {
 		return nil
 	}
-	j.closed = true
 	termErr := windows.TerminateJobObject(j.handle, 1)
-	closeErr := windows.CloseHandle(j.handle)
-	j.handle = 0
 	if termErr != nil {
+		// Keep the handle open and unclosed so retries re-attempt termination instead of returning nil.
 		return termErr
 	}
+	j.closed = true
+	closeErr := windows.CloseHandle(j.handle)
+	j.handle = 0
 	return closeErr
 }
 

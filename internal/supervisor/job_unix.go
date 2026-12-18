@@ -3,6 +3,8 @@
 package supervisor
 
 import (
+	"errors"
+	"fmt"
 	"io"
 	"os/exec"
 	"sync"
@@ -33,30 +35,52 @@ func (j *WorktreeJob) Terminate() error {
 		j.mu.Unlock()
 		return nil
 	}
-	j.closed = true
 	pgids := append([]int(nil), j.pgids...)
 	j.mu.Unlock()
 
+	var termErrs []error
+	var live []int
 	for _, pgid := range pgids {
-		_ = syscall.Kill(-pgid, syscall.SIGTERM)
+		if pgid <= 1 {
+			termErrs = append(termErrs, fmt.Errorf("refusing to terminate invalid process group %d", pgid))
+			continue
+		}
+		if err := syscall.Kill(-pgid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+			termErrs = append(termErrs, fmt.Errorf("SIGTERM process group %d: %w", pgid, err))
+			continue
+		}
+		live = append(live, pgid)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		anyAlive := false
-		for _, pgid := range pgids {
-			if syscall.Kill(-pgid, 0) == nil {
-				anyAlive = true
+
+	if len(live) > 0 {
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			anyAlive := false
+			for _, pgid := range live {
+				err := syscall.Kill(-pgid, 0)
+				if err == nil || errors.Is(err, syscall.EPERM) {
+					anyAlive = true
+					break
+				}
+			}
+			if !anyAlive {
 				break
 			}
+			time.Sleep(50 * time.Millisecond)
 		}
-		if !anyAlive {
-			return nil
+		for _, pgid := range live {
+			if err := syscall.Kill(-pgid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+				termErrs = append(termErrs, fmt.Errorf("SIGKILL process group %d: %w", pgid, err))
+			}
 		}
-		time.Sleep(50 * time.Millisecond)
 	}
-	for _, pgid := range pgids {
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+
+	if err := errors.Join(termErrs...); err != nil {
+		return err
 	}
+	j.mu.Lock()
+	j.closed = true
+	j.mu.Unlock()
 	return nil
 }
 
