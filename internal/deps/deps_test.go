@@ -2,6 +2,7 @@ package deps
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -201,4 +202,112 @@ func TestHashPoolMaterializesNestedWorkspaceJunction(t *testing.T) {
 		t.Fatalf("expected materialized workspace file in pool, err=%v content=%q", err, string(b))
 	}
 	_, _ = CleanWorktree(wt1, mainDir, cfg)
+}
+
+// Source: ARBO-4 F18 (Node resolves hoisted sibling packages from deps/<key>-<hash>/node_modules/ and Composer keeps autoload.php/composer/bin local per worktree so App\ resolves to the worktree).
+func TestHashPoolRuntimeResolutionNodeHoistedSiblingAndComposerVendor(t *testing.T) {
+	homeDir := t.TempDir()
+	defer func() { _ = ClearReadOnlyTree(filepath.Join(homeDir, "deps")) }()
+
+	mainDir := t.TempDir()
+	wt1 := t.TempDir()
+
+	// Node tree where pkg-a requires hoisted sibling pkg-b (like vite -> esbuild).
+	pkgLock := `{"name":"hoist-demo","lockfileVersion":3}`
+	mustWrite(t, filepath.Join(mainDir, "package-lock.json"), pkgLock)
+	mustWrite(t, filepath.Join(mainDir, "node_modules", "pkg-a", "index.js"), `const b = require("pkg-b"); module.exports = () => "a+" + b();`+"\n")
+	mustWrite(t, filepath.Join(mainDir, "node_modules", "pkg-b", "index.js"), `module.exports = () => "hoisted-b";`+"\n")
+
+	// Composer tree where vendor/composer/autoload_static.php resolves App\ via __DIR__ . '/../..'
+	// and vendor/acme/lib/Lib.php lives in the read-only pool.
+	compLock := `{"content-hash":"comp-v1","packages":[{"name":"acme/lib"}]}`
+	mustWrite(t, filepath.Join(mainDir, "composer.lock"), compLock)
+	mustWrite(t, filepath.Join(mainDir, "vendor", "autoload.php"), "<?php return require __DIR__ . '/composer/autoload_static.php';\n")
+	mustWrite(t, filepath.Join(mainDir, "vendor", "composer", "autoload_static.php"), "<?php return dirname(__DIR__, 2);\n")
+	mustWrite(t, filepath.Join(mainDir, "vendor", "bin", "tool"), "#!/bin/sh\necho local-bin\n")
+	mustWrite(t, filepath.Join(mainDir, "vendor", "acme", "lib", "Lib.php"), "<?php class Lib {}\n")
+
+	mustWrite(t, filepath.Join(wt1, "package-lock.json"), pkgLock)
+	mustWrite(t, filepath.Join(wt1, "composer.lock"), compLock)
+
+	cfg := &config.Config{
+		Version: 2,
+		Project: "resolve-demo",
+		Deps: config.DepsConfig{
+			Strategy:  "hash-pool",
+			Paths:     []string{"node_modules", "vendor"},
+			Lockfiles: []string{"package-lock.json", "composer.lock"},
+		},
+	}
+
+	res, err := Provision(homeDir, mainDir, wt1, cfg, false)
+	if err != nil {
+		t.Fatalf("Provision failed: %v", err)
+	}
+	if len(res.Paths) != 2 {
+		t.Fatalf("expected 2 provisioned dep paths, got %d", len(res.Paths))
+	}
+	// Verify literal node_modules parent inside pool path.
+	if filepath.Base(res.Paths[0].PoolPath) != "node_modules" {
+		t.Fatalf("expected pool path to end in literal node_modules, got %q", res.Paths[0].PoolPath)
+	}
+
+	// Execute real Node in wt1 to confirm pkg-a resolves hoisted sibling pkg-b via junction realpath!
+	if _, err := exec.LookPath("node"); err == nil {
+		cmd := exec.Command("node", "-e", `console.log(require("pkg-a")())`)
+		cmd.Dir = wt1
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("Node failed to resolve hoisted sibling from hash pool: %v\n%s", err, string(out))
+		}
+		if strings.TrimSpace(string(out)) != "a+hoisted-b" {
+			t.Fatalf("unexpected Node resolution output: %q", string(out))
+		}
+	}
+
+	// Verify Composer vendor layout: autoload.php, composer/, and bin/ are REAL per-worktree copies
+	// (not junctions into ~/.arboveil/deps), while vendor/acme IS a junction into the read-only pool.
+	for _, localRel := range []string{"vendor/autoload.php", "vendor/composer", "vendor/bin"} {
+		full := filepath.Join(wt1, filepath.FromSlash(localRel))
+		if isJ, _ := IsJunction(full); isJ {
+			t.Fatalf("expected %s to be a real per-worktree copy, not a junction", localRel)
+		}
+		if _, err := os.Stat(full); err != nil {
+			t.Fatalf("expected %s present in wt1: %v", localRel, err)
+		}
+	}
+	wtAcme := filepath.Join(wt1, "vendor", "acme")
+	if isJ, _ := IsJunction(wtAcme); !isJ {
+		t.Fatalf("expected vendor/acme to be linked to read-only pool")
+	}
+	// Confirm writing into vendor/acme fails loudly due to read-only pool ACL.
+	if werr := os.WriteFile(filepath.Join(wtAcme, "injected.php"), []byte("bad"), 0o644); werr == nil {
+		t.Fatalf("expected write through vendor/acme junction into pool to fail loudly")
+	}
+
+	// Verify CleanWorktree cleans both node_modules and vendor without touching pool or main repo.
+	unlinked, err := CleanWorktree(wt1, mainDir, cfg)
+	if err != nil {
+		t.Fatalf("CleanWorktree failed: %v", err)
+	}
+	if len(unlinked) != 2 {
+		t.Fatalf("expected both node_modules and vendor cleaned, got %+v", unlinked)
+	}
+	if _, err := os.Stat(filepath.Join(res.Paths[1].PoolPath, "acme", "lib", "Lib.php")); err != nil {
+		t.Fatalf("CRITICAL: CleanWorktree damaged vendor hash pool: %v", err)
+	}
+}
+
+// Source: ARBO-4 F19 (isWithinDir accurately distinguishes in-tree relative links from out-of-tree workspace escapes).
+func TestIsWithinDirBoundaries(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "node_modules")
+	if !isWithinDir(filepath.Join(root, "vite", "bin", "vite.js"), root) {
+		t.Fatalf("expected vite/bin/vite.js to be within node_modules root")
+	}
+	if isWithinDir(filepath.Join(filepath.Dir(root), "packages", "ui"), root) {
+		t.Fatalf("expected sibling packages/ui to be outside node_modules root")
+	}
+	if isWithinDir(root+"-other", root) {
+		t.Fatalf("expected prefix-sharing sibling dir node_modules-other to be outside root")
+	}
 }

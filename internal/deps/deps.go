@@ -167,11 +167,15 @@ func provisionOne(
 		}
 	}
 
-	// Tier 3: Immutable lockfile-hashed pool in ~/.arboveil/deps/<dep>-<sha256>/ (NEVER pointing at main repo).
+	// Tier 3: Immutable lockfile-hashed pool in ~/.arboveil/deps/<dep>-<sha256>/<depBase>/ (NEVER pointing at main repo).
+	// Nesting under a directory literally named <depBase> (e.g. .../node_modules/<pkg>) guarantees Node's
+	// realpath module resolution still finds hoisted sibling dependencies inside the pool.
 	if !freshDeps && (strategy == "auto" || strategy == "hash-pool") && wtHash != "" {
-		poolDir := filepath.Join(homeDir, "deps", sanitizeDepKey(depRel)+"-"+wtHash)
+		depBase := filepath.Base(filepath.FromSlash(depRel))
+		poolContainer := filepath.Join(homeDir, "deps", sanitizeDepKey(depRel)+"-"+wtHash)
+		poolDir := filepath.Join(poolContainer, depBase)
 		// Sanity invariant: poolDir MUST live under homeDir/deps and never equal mainDepPath.
-		if gitwt.PathEqual(poolDir, mainDepPath) {
+		if gitwt.PathEqual(poolDir, mainDepPath) || gitwt.PathEqual(poolContainer, mainDepPath) {
 			return PathResult{}, aperr.New("DEP_UNSAFE_TARGET", "refusing to link dependency directory to main repository", "check ARBOVEIL_HOME")
 		}
 
@@ -179,7 +183,7 @@ func provisionOne(
 		if _, err := os.Stat(poolDir); os.IsNotExist(err) {
 			if !drifted {
 				if fi, merr := os.Stat(mainDepPath); merr == nil && fi.IsDir() {
-					if cerr := populateImmutablePool(homeDir, mainDepPath, poolDir); cerr != nil {
+					if cerr := populateImmutablePool(homeDir, mainDepPath, poolContainer, depBase); cerr != nil {
 						return PathResult{}, aperr.Wrap(cerr, "DEP_POOL_POPULATE_FAILED",
 							fmt.Sprintf("failed to populate immutable dependency pool for %s: %v", depRel, cerr),
 							"arboveil hydrate --fresh-deps --json")
@@ -204,9 +208,9 @@ func provisionOne(
 			}
 
 			// For node_modules, create a real per-worktree directory whose package entries link into
-			// the read-only pool so mutable caches (node_modules/.vite, node_modules/.cache) remain
-			// writable and isolated per worktree on both Windows (deny-write ACL) and POSIX (0555).
-			if strings.EqualFold(filepath.Base(depRel), "node_modules") {
+			// the read-only pool (<poolContainer>/node_modules/<pkg>) so mutable caches (.vite, .cache)
+			// remain writable per worktree and Node resolves hoisted siblings via the pool's literal node_modules parent.
+			if strings.EqualFold(depBase, "node_modules") {
 				if err := linkNodeModulesEntries(wtDepPath, poolDir); err != nil {
 					return PathResult{}, aperr.Wrap(err, "DEP_JUNCTION_FAILED",
 						fmt.Sprintf("failed to link %s entries from pool %s: %v", depRel, poolDir, err),
@@ -221,6 +225,27 @@ func provisionOne(
 					PoolPath:     poolDir,
 					Drifted:      drifted,
 					Note:         "per-worktree node_modules with entry links to read-only hash pool (local .vite/.cache)",
+				}, nil
+			}
+
+			// For Composer vendor, keep vendor/autoload.php, vendor/composer, and vendor/bin as real
+			// per-worktree copies so Composer's __DIR__ . '/../..' resolves App\ classes to this worktree,
+			// while linking all third-party vendor package directories into the read-only hash pool.
+			if strings.EqualFold(depBase, "vendor") {
+				if err := linkVendorEntries(wtDepPath, poolDir); err != nil {
+					return PathResult{}, aperr.Wrap(err, "DEP_JUNCTION_FAILED",
+						fmt.Sprintf("failed to link %s entries from pool %s: %v", depRel, poolDir, err),
+						"arboveil doctor --json")
+				}
+				return PathResult{
+					Path:         depRel,
+					Tier:         "hash-pool",
+					Layout:       "entry-links",
+					Lockfile:     lockRel,
+					LockfileHash: wtHash,
+					PoolPath:     poolDir,
+					Drifted:      drifted,
+					Note:         "per-worktree vendor with local autoload/composer/bin and pooled package links",
 				}, nil
 			}
 
@@ -318,36 +343,83 @@ func tryTier1Store(worktreeRoot, depRel, lockRel, wtHash string) (bool, PathResu
 	}, nil
 }
 
-func populateImmutablePool(homeDir, srcDir, poolDir string) error {
-	poolParent := filepath.Dir(poolDir)
+func populateImmutablePool(homeDir, srcDir, poolContainer, depBase string) error {
+	poolParent := filepath.Dir(poolContainer)
 	if err := os.MkdirAll(poolParent, 0o755); err != nil {
 		return err
 	}
 	var rb [6]byte
 	_, _ = rand.Read(rb[:])
-	stageDir := filepath.Join(poolParent, ".stage-"+hex.EncodeToString(rb[:]))
+	stageContainer := filepath.Join(poolParent, ".stage-"+hex.EncodeToString(rb[:]))
 	defer func() {
-		// Clean up staging directory if rename did not consume it.
-		if _, err := os.Stat(stageDir); err == nil {
-			_ = ClearReadOnlyTree(stageDir)
-			_ = os.RemoveAll(stageDir)
+		if _, err := os.Stat(stageContainer); err == nil {
+			_ = ClearReadOnlyTree(stageContainer)
+			_ = os.RemoveAll(stageContainer)
 		}
 	}()
 
-	if err := copyDirSkippingCaches(srcDir, stageDir); err != nil {
+	stageDepDir := filepath.Join(stageContainer, depBase)
+	if err := copyDirSkippingCaches(srcDir, stageDepDir); err != nil {
 		return err
 	}
-	if err := os.Rename(stageDir, poolDir); err != nil {
-		// Another concurrent worktree may have won the atomic rename race; verify poolDir now exists.
-		if fi, serr := os.Stat(poolDir); serr == nil && fi.IsDir() {
+	if err := os.Rename(stageContainer, poolContainer); err != nil {
+		// Another concurrent worktree may have won the atomic rename race; verify target exists.
+		if fi, serr := os.Stat(filepath.Join(poolContainer, depBase)); serr == nil && fi.IsDir() {
 			return nil
 		}
 		return err
 	}
-	// Apply read-only ACLs / permissions after atomic rename into poolDir so the final pool rejects
-	// both file overwrites and new file/directory creation inside any pool directory.
-	if err := SetReadOnlyTree(poolDir); err != nil {
+	// Apply read-only ACLs / permissions after atomic rename; if protection fails, remove the pool
+	// so an unprotected writable pool is never silently reused.
+	if err := SetReadOnlyTree(poolContainer); err != nil {
+		_ = ClearReadOnlyTree(poolContainer)
+		_ = os.RemoveAll(poolContainer)
 		return err
+	}
+	return nil
+}
+
+func linkVendorEntries(wtVendor, poolDir string) error {
+	if err := os.MkdirAll(wtVendor, 0o755); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(poolDir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		lower := strings.ToLower(name)
+		srcEntry := filepath.Join(poolDir, name)
+		dstEntry := filepath.Join(wtVendor, name)
+
+		// Keep autoload.php, composer/, and bin/ as real per-worktree copies so Composer's
+		// __DIR__ . '/../..' resolves App\ classes and binaries relative to this worktree.
+		if lower == "composer" || lower == "bin" {
+			if entry.IsDir() {
+				if err := copyDirSkippingCaches(srcEntry, dstEntry); err != nil {
+					_ = cleanManagedDepPath(wtVendor, "entry-links")
+					return err
+				}
+				continue
+			}
+		}
+		if entry.IsDir() {
+			if err := CreateJunction(dstEntry, srcEntry); err != nil {
+				_ = cleanManagedDepPath(wtVendor, "entry-links")
+				return err
+			}
+		} else {
+			info, ierr := entry.Info()
+			if ierr != nil {
+				_ = cleanManagedDepPath(wtVendor, "entry-links")
+				return ierr
+			}
+			if err := copyFile(srcEntry, dstEntry, info.Mode()); err != nil {
+				_ = cleanManagedDepPath(wtVendor, "entry-links")
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -442,12 +514,26 @@ func cleanManagedDepPath(wtDepPath, layout string) error {
 }
 
 func copyDirSkippingCaches(src, dst string) error {
-	return copyDirRecursive(src, dst, map[string]bool{})
+	return copyDirRecursive(gitwt.NormalizePath(src), src, dst, map[string]bool{})
 }
 
-// copyDirRecursive copies src into dst while materializing nested Windows junctions and symlinks
-// (such as npm workspace links) inside the pool instead of creating links that escape back into mainRepo.
-func copyDirRecursive(src, dst string, ancestors map[string]bool) error {
+func isWithinDir(target, root string) bool {
+	nt := gitwt.NormalizePath(target)
+	nr := gitwt.NormalizePath(root)
+	if gitwt.PathEqual(nt, nr) {
+		return true
+	}
+	rel, err := filepath.Rel(nr, nt)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// copyDirRecursive copies src into dst while preserving in-tree relative symlinks (such as POSIX
+// node_modules/.bin/* -> ../pkg/bin/cli.js) and materializing links that escape outside srcRoot
+// (such as npm workspace links pointing back into the main repository).
+func copyDirRecursive(srcRoot, src, dst string, ancestors map[string]bool) error {
 	realSrc := gitwt.NormalizePath(src)
 	if ancestors[realSrc] {
 		return nil // guard against symlink/junction cycles
@@ -479,14 +565,11 @@ func copyDirRecursive(src, dst string, ancestors map[string]bool) error {
 		isSymlink := d.Type()&os.ModeSymlink != 0
 		isJunc, _ := IsJunction(srcPath)
 		if isSymlink || isJunc {
+			var rawTarget string
 			var resolved string
-			if isJunc {
-				if jt, jerr := ReadJunctionTarget(srcPath); jerr == nil {
-					resolved = jt
-				}
-			}
-			if resolved == "" {
+			if isSymlink {
 				if lt, lerr := os.Readlink(srcPath); lerr == nil {
+					rawTarget = lt
 					if filepath.IsAbs(lt) {
 						resolved = lt
 					} else {
@@ -494,15 +577,30 @@ func copyDirRecursive(src, dst string, ancestors map[string]bool) error {
 					}
 				}
 			}
+			if resolved == "" && isJunc {
+				if jt, jerr := ReadJunctionTarget(srcPath); jerr == nil {
+					resolved = jt
+				}
+			}
 			if resolved == "" {
 				continue
 			}
+
+			// Preserve in-tree relative symlinks (e.g. .bin/vite -> ../vite/bin/vite.js) as links
+			// so POSIX relative require() resolution from .bin binaries keeps working.
+			if isSymlink && rawTarget != "" && !filepath.IsAbs(rawTarget) && isWithinDir(resolved, srcRoot) {
+				if serr := os.Symlink(rawTarget, dstPath); serr == nil {
+					continue
+				}
+				// Fall through to copy if OS forbids unprivileged file symlinks on Windows.
+			}
+
 			fi, serr := os.Stat(resolved)
 			if serr != nil {
 				continue // skip dangling links cleanly
 			}
 			if fi.IsDir() {
-				if err := copyDirRecursive(resolved, dstPath, nextAncestors); err != nil {
+				if err := copyDirRecursive(srcRoot, resolved, dstPath, nextAncestors); err != nil {
 					return err
 				}
 			} else {
@@ -514,7 +612,7 @@ func copyDirRecursive(src, dst string, ancestors map[string]bool) error {
 		}
 
 		if d.IsDir() {
-			if err := copyDirRecursive(srcPath, dstPath, nextAncestors); err != nil {
+			if err := copyDirRecursive(srcRoot, srcPath, dstPath, nextAncestors); err != nil {
 				return err
 			}
 			continue
@@ -537,7 +635,10 @@ func copyFile(src, dst string, mode fs.FileMode) error {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode.Perm())
+	// Keep copied files owner-writable (preserving execute bits) so per-worktree local copies
+	// (such as vendor/autoload.php or vendor/composer/) remain cleanable even when copied from a read-only pool.
+	perm := (mode.Perm() & 0o755) | 0o600
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
 	if err != nil {
 		return err
 	}
