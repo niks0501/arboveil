@@ -284,7 +284,8 @@ func pointer(path, prefix string) (string, error) {
 
 // IsDirty reports whether the git worktree at dir has uncommitted changes.
 func IsDirty(ctx context.Context, dir string) bool {
-	statusOut, err := runGitContext(ctx, dir, "status", "--porcelain")
+	// A read-only check must not take index.lock, which would make the user's own Git commands in that worktree fail.
+	statusOut, err := runGitContext(ctx, dir, "--no-optional-locks", "status", "--porcelain")
 	if err != nil {
 		return false
 	}
