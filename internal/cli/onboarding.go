@@ -22,6 +22,7 @@ func (r *Runner) cmdInspect(args []string) error {
 	if err != nil {
 		return err
 	}
+	startup := onboarding.StartupStatus(wt, r.HomeDir)
 	if r.JSONOut {
 		r.emitJSON(map[string]any{
 			"ok":                 true,
@@ -35,6 +36,8 @@ func (r *Runner) cmdInspect(args []string) error {
 			"env_files":          rep.EnvFiles,
 			"live_key_warnings":  rep.LiveKeyWarnings,
 			"detected_harnesses": rep.DetectedHarnesses,
+			"startup_hooks":      startup,
+			"startup_worktree":   wt.WorktreePath,
 			"skill_states":       rep.SkillStates,
 			"suggested_database": rep.SuggestedDatabase,
 			"suggested_services": rep.SuggestedServices,
@@ -46,6 +49,10 @@ func (r *Runner) cmdInspect(args []string) error {
 	fmt.Fprintf(r.Stdout, "Stacks:  %s\n", strings.Join(rep.Stacks, ", "))
 	fmt.Fprintf(r.Stdout, "DB mode: %s\n", rep.SuggestedDatabase)
 	fmt.Fprintf(r.Stdout, "Main checkout skills: %v\n", rep.SkillStates)
+	fmt.Fprintf(r.Stdout, "Startup hooks in %s (host trust and loading unknown):\n", wt.WorktreePath)
+	for _, h := range startup {
+		fmt.Fprintf(r.Stdout, "%s: %s, local approval=%t. %s\n", h.Host, h.State, h.Approved, h.Trust)
+	}
 	if len(rep.LiveKeyWarnings) > 0 {
 		fmt.Fprintf(r.Stdout, "Live-key warnings: %d\n", len(rep.LiveKeyWarnings))
 	}
@@ -144,6 +151,51 @@ func (r *Runner) cmdInit(args []string) error {
 }
 
 func (r *Runner) cmdIntegrate(args []string) error {
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+		r.printUsage()
+		return nil
+	}
+	if len(args) > 0 {
+		flag, value, inline := strings.Cut(args[0], "=")
+		if flag == "--startup" || flag == "--remove-startup" {
+			if !inline && len(args) == 2 {
+				value = args[1]
+			}
+			if strings.TrimSpace(value) == "" || strings.HasPrefix(value, "-") || inline && len(args) != 1 {
+				return aperr.New("INVALID_FLAG", flag+" requires one comma-separated host list", "arboveil integrate --help")
+			}
+			return r.integrateStartup(flag, value)
+		}
+	}
+	return r.integrateHarnesses(args)
+}
+
+func (r *Runner) integrateStartup(flag, value string) error {
+	wt, err := gitwt.Detect(r.Cwd)
+	if err != nil {
+		return err
+	}
+	action := "install"
+	if flag == "--remove-startup" {
+		action = "remove"
+	}
+	res, err := onboarding.ManageStartup(wt, r.HomeDir, action, value)
+	if err != nil {
+		return err
+	}
+	states := onboarding.StartupStatus(wt, r.HomeDir)
+	if r.JSONOut {
+		r.emitJSON(map[string]any{"ok": true, "harnesses": res.Harnesses, "files_written": res.FilesWritten, "startup_action": action, "startup_worktree": wt.WorktreePath, "startup_hooks": states})
+		return nil
+	}
+	fmt.Fprintf(r.Stdout, "Startup %s in %s: %s\n", action, wt.WorktreePath, strings.Join(res.Harnesses, ", "))
+	for _, h := range states {
+		fmt.Fprintf(r.Stdout, "%s: %s, local approval=%t. %s\n", h.Host, h.State, h.Approved, h.Trust)
+	}
+	return nil
+}
+
+func (r *Runner) integrateHarnesses(args []string) error {
 	var harnesses []string
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--harnesses" && i+1 < len(args) {

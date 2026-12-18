@@ -118,7 +118,34 @@ The default covers all four hosts. Limit any command with `--targets codex,gemin
 
 For a repository instead, `arboveil integrate --harnesses codex,gemini,antigravity,claude-skill --json` adds the shared guide, a marked `AGENTS.md` agreement and the Claude guide without hooks. `universal` (default), `agents`, `infinitary`, `codex`, `gemini`, `gemini-cli` and `antigravity` share one target. `claude-code` aliases `claude-skill`. The existing `claude` target also configures hooks; `all` includes Claude, Pi and Git execution. Use those only in trusted projects.
 
-Integration and `inspect` target the main checkout even from a linked worktree. Commit and bring the files into other checkouts to share them there. Project instructions can shadow user instructions. `inspect --json` reports project `skill_states`; `doctor` checks integration files, not whether a live agent loaded them.
+`--harnesses` and the project and skill sections of `inspect` target the main checkout even from a linked worktree. Commit and bring the files into other checkouts to share them there. Project instructions can shadow user instructions. `inspect --json` reports project `skill_states`; `doctor` checks integration files, not whether a live agent loaded them.
+
+### Optional startup in a trusted checkout
+
+Review the checkout, including `arboveil.toml`, dependencies and project commands, first. Hydration can run those commands with your environment. It does **not** start a preview. Put `arboveil` on the agent's PATH, then select one or more hosts explicitly in each intended worktree:
+
+```sh
+arboveil inspect --json
+arboveil integrate --startup codex,gemini,antigravity,claude --json
+arboveil doctor --json
+# To undo the new startup integration:
+arboveil integrate --remove-startup codex,gemini,antigravity,claude --json
+```
+
+| Host | Project file | Host-side checks (not granted by Arboveil) |
+|---|---|---|
+| [Codex](https://developers.openai.com/codex/hooks/) | `.codex/hooks.json` | Trust the project and review the exact definition in `/hooks`. Check inline TOML, policy and inherited main-checkout layers. |
+| [Gemini CLI](https://geminicli.com/docs/hooks/reference/) | `.gemini/settings.json` | Trust the folder, check hook enablement and review project commands. |
+| [Antigravity App, CLI and IDE](https://antigravity.google/docs/hooks/) | `.agents/hooks.json` | Trust the workspace and enable hooks. Only a single workspace matching the conversation cwd is supported. |
+| [Claude Code](https://code.claude.com/docs/en/hooks) | `.claude/settings.json` | Review settings before launch. Noninteractive `-p` can run project hooks without an interactive trust prompt. |
+
+`startup_worktree` and `startup_hooks` describe the **current** checkout, not host discovery. Setup records a per-host approval under the Arboveil runtime home (`startup/`) for the checkout and resolved configuration, including main-checkout fallback. Use the same private home outside the project at runtime. No valid config means no approval. After changing config or copying settings to another checkout, review and repeat setup. This check does not sandbox project code or authenticate agent input. Keep host trust controls enabled.
+
+Setup checks all selected destinations before writing. It collapses exact duplicates, migrates the original standalone Claude startup entry and refuses ambiguous edits. Removal preserves sibling handlers, other events and settings; it does not restore the original startup command. Neither operation changes global agent settings. Existing `--harnesses` options do not install these adapters.
+
+Only fresh `SessionStart` events qualify. Antigravity uses `conversationId` and `workspacePaths`; the others use `session_id`, `source` and `cwd`. Replays, resumes, ambiguous paths and unapproved configurations do nothing. A session claim stays in the runtime home even on failure to avoid rerunning project commands; retry explicitly with `arboveil hydrate`. Gemini and Antigravity receive `{}`; Codex and Claude receive no context. Failures use stderr and exit 1, not a blocking decision.
+
+Arboveil leaves Git in charge of Claude worktree creation. The legacy Claude `WorktreeRemove` event only fires for worktrees created by a custom `WorktreeCreate` hook. Arboveil requires an explicit, still-registered linked root and only cleans runtime resources. For normal Git worktrees, use `arboveil clean` in the intended checkout before removal or reconcile verified orphans with `arboveil ls --json`. Session end is not removal. No Arboveil hook deletes a checkout.
 
 ## Quick Start
 

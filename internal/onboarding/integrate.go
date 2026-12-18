@@ -190,6 +190,10 @@ func uniqueKeys(dec *json.Decoder) bool {
 
 func mergeClaude(before []byte) ([]byte, error) {
 	invalid := aperr.New("CLAUDE_SETTINGS_INVALID", "invalid Claude settings or hooks shape", "review .claude/settings.json")
+	_, startupState := (Startup{Host: "claude"}).edit(before, "status")
+	if startupState == "conflict" || startupState == "invalid" {
+		return nil, invalid
+	}
 	cfg := map[string]any{}
 	if before != nil {
 		dec := json.NewDecoder(bytes.NewReader(before))
@@ -206,6 +210,9 @@ func mergeClaude(before []byte) ([]byte, error) {
 		return nil, invalid
 	}
 	for event, cmd := range events {
+		if event == "SessionStart" && (startupState == "configured" || startupState == "disabled") {
+			continue
+		}
 		raw, exists := hooks[event]
 		list, ok := raw.([]any)
 		if exists && !ok {
@@ -213,6 +220,15 @@ func mergeClaude(before []byte) ([]byte, error) {
 		}
 		var keep []any
 		for _, item := range list {
+			if event == "SessionStart" && startupState == "duplicate" {
+				group, _ := item.(map[string]any)
+				handlers, _ := group["hooks"].([]any)
+				for _, handler := range handlers {
+					if reflect.DeepEqual(handler, (Startup{Host: "claude"}).handler()) {
+						return nil, invalid
+					}
+				}
+			}
 			if reflect.DeepEqual(item, entry(cmd)) || event == "SessionStart" && reflect.DeepEqual(item, entry("arboveil hydrate --json >&2")) {
 				continue
 			}
