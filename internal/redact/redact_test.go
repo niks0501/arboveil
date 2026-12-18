@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// Source: ARBO-4 F12 (secrets containing JSON-escaped characters <, >, &, ", \ must be scrubbed before JSON marshaling).
+// Verifies secrets containing JSON-escaped characters (<, >, &, ", \) are scrubbed before JSON marshaling.
 func TestMarshalIndentedJSONScrubsEscapedSecretCharacters(t *testing.T) {
 	secret := `p@ss<"word">&\secret123`
 	m := NewMasker()

@@ -15,7 +15,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// Source: SCR-626 Careful review area (SQLite Online Backup API under active WAL writes, worktree isolation, db reset).
+// Verifies SQLite Online Backup API under active WAL writes, per-worktree isolation, db reset, and safe teardown.
 func TestSQLiteOnlineBackupUnderActiveWALWritesAndReset(t *testing.T) {
 	mainDir := t.TempDir()
 	wt1 := t.TempDir()
@@ -130,7 +130,7 @@ func TestSQLiteOnlineBackupUnderActiveWALWritesAndReset(t *testing.T) {
 	assertSQLiteIntegrityOK(t, "golden-after-drop", goldenPath)
 }
 
-// Source: SCR-626 & ARBO-4 (SQL identifier safety and _av_ marker preservation under long base + slug names).
+// Verifies SQL identifier safety and _av_ ownership marker preservation under long base and slug names.
 func TestSanitizeDBNameSafety(t *testing.T) {
 	cases := [][2]string{
 		{"My-App; DROP TABLE users;--", "feat/Auth-2026-Long-Branch-Name-Exceeding-Sixty-Three-Characters"},
@@ -150,7 +150,7 @@ func TestSanitizeDBNameSafety(t *testing.T) {
 	}
 }
 
-// Source: ARBO-4 F7 (runMigrateCmd rewrites URL-shaped DATABASE_URL/env_key and mysqlAdminDSN parses URL-shaped env_key).
+// Verifies buildMigrateEnv rewrites URL-shaped DATABASE_URL/env_key values and mysqlAdminDSN parses URL-shaped env_key values.
 func TestBuildMigrateEnvAndMySQLAdminDSNURLHandling(t *testing.T) {
 	mainEnv := map[string]string{
 		"DATABASE_URL": "postgres://dev:secret@127.0.0.1:5432/prodlike?sslmode=disable",

@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// Source: ARBO-4 F17 (non-Up daemon RPC calls with context.Background() must enforce a default deadline instead of hanging forever).
+// Verifies non-Up daemon RPC calls with context.Background() enforce a default deadline instead of hanging forever.
 func TestClientEnforcesDefaultDeadlineOnHungDaemon(t *testing.T) {
 	blockCh := make(chan struct{})
 	defer close(blockCh)

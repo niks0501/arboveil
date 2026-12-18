@@ -14,7 +14,7 @@ import (
 	"github.com/niks0501/arboveil/internal/redact"
 )
 
-// Source: SCR-626 Careful review area (Win32 Job Object / POSIX group kills nested grandchild process tree + readiness probes + fail-fast).
+// Verifies Win32 Job Objects / POSIX process groups terminate nested grandchild process trees on StopWorktree.
 func TestSupervisorKillsNestedGrandchildProcessTree(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node not available in PATH")
@@ -136,7 +136,7 @@ srv.listen(port, "127.0.0.1", () => {
 		pids.GrandchildPID, IsPIDAlive(pids.GrandchildPID))
 }
 
-// Source: SCR-626 (fail-fast readiness probe returning stderr crash output without waiting for full timeout).
+// Verifies fail-fast readiness probing returns crash output without waiting for the full timeout.
 func TestSupervisorFailFastCrashReturnsStderrTail(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node not available in PATH")

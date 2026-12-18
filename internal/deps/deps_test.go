@@ -11,7 +11,7 @@ import (
 	"github.com/niks0501/arboveil/internal/gitwt"
 )
 
-// Source: SCR-626 Careful review area (NTFS hash-pool safety, never linking to main repo, RemoveDirectoryW unlink, mutable caches, lockfile drift).
+// Verifies NTFS read-only hash-pool safety, never linking to the main repo, RemoveDirectoryW unlinking, per-worktree mutable caches, and lockfile drift isolation.
 func TestHashPoolSafetyAndNonTraversingClean(t *testing.T) {
 	homeDir := t.TempDir()
 	defer func() { _ = ClearReadOnlyTree(filepath.Join(homeDir, "deps")) }()
@@ -157,7 +157,7 @@ func mustWrite(t *testing.T, p, content string) {
 	}
 }
 
-// Source: ARBO-4 F4 (nested Windows junctions/symlinks inside node_modules such as npm workspaces are materialized cleanly inside the pool without pointing back to main repo).
+// Verifies nested Windows junctions and symlinks inside node_modules (such as npm workspaces) are materialized cleanly inside the pool without pointing back to the main repo.
 func TestHashPoolMaterializesNestedWorkspaceJunction(t *testing.T) {
 	homeDir := t.TempDir()
 	defer func() { _ = ClearReadOnlyTree(filepath.Join(homeDir, "deps")) }()
@@ -204,7 +204,7 @@ func TestHashPoolMaterializesNestedWorkspaceJunction(t *testing.T) {
 	_, _ = CleanWorktree(wt1, mainDir, cfg)
 }
 
-// Source: ARBO-4 F18 (Node resolves hoisted sibling packages from deps/<key>-<hash>/node_modules/ and Composer keeps autoload.php/composer/bin local per worktree so App\ resolves to the worktree).
+// Verifies Node resolves hoisted sibling packages from deps/<key>-<hash>/node_modules/ and Composer keeps autoload.php, composer/, and bin/ local per worktree so App\ resolves to the active worktree.
 func TestHashPoolRuntimeResolutionNodeHoistedSiblingAndComposerVendor(t *testing.T) {
 	homeDir := t.TempDir()
 	defer func() { _ = ClearReadOnlyTree(filepath.Join(homeDir, "deps")) }()
@@ -298,7 +298,7 @@ func TestHashPoolRuntimeResolutionNodeHoistedSiblingAndComposerVendor(t *testing
 	}
 }
 
-// Source: ARBO-4 F19 (isWithinDir accurately distinguishes in-tree relative links from out-of-tree workspace escapes).
+// Verifies isWithinDir distinguishes in-tree relative links from out-of-tree workspace escapes and prefix-sharing sibling paths.
 func TestIsWithinDirBoundaries(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "node_modules")
 	if !isWithinDir(filepath.Join(root, "vite", "bin", "vite.js"), root) {

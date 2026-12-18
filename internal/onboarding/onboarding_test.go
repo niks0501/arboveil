@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// Source: ARBO-4 F10 (integrate --harnesses claude merges existing .claude/settings.json, uses documented matcher/hooks shape, and does not hijack WorktreeCreate).
+// Verifies integrate --harnesses claude merges existing .claude/settings.json, uses Claude Code's nested matcher/hooks shape, and does not hijack WorktreeCreate.
 func TestIntegrateClaudeMergesExistingSettingsWithDocumentedShape(t *testing.T) {
 	repoDir := t.TempDir()
 	claudePath := filepath.Join(repoDir, ".claude", "settings.json")

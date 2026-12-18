@@ -29,7 +29,7 @@ func (s stubStderr) StderrWindow(worktreeKey, service string, from, to time.Time
 	return append([]string(nil), s.lines...)
 }
 
-// Source: SCR-626 (*.localhost origin routing, RFC 6265 cookie isolation, Flight Recorder 5xx + stderr correlation, WebSocket HMR upgrade, SMTP & webhook inbox).
+// Verifies *.localhost origin routing, RFC 6265 cookie isolation, Flight Recorder 5xx + stderr correlation, WebSocket HMR upgrades, and SMTP/webhook inbox capture.
 func TestProxyOriginsCookiesFlightRecorderWebSocketAndInbox(t *testing.T) {
 	masker := redact.NewMasker()
 	masker.Add("sk_live_secret_token_987654")

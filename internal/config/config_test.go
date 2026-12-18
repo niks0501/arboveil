@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// Source: SCR-626 (arboveil.toml v2 schema validation and topological service startup order).
+// Verifies arboveil.toml v2 schema validation, topological service startup ordering, and cycle detection.
 func TestConfigLoadAndServiceOrder(t *testing.T) {
 	dir := t.TempDir()
 	raw := `version = 2

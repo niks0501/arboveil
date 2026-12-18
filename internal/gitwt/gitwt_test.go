@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// Source: ARBO-4 F16 (Detect must succeed in a freshly initialized repository with zero commits, falling back to branch HEAD).
+// Verifies Detect succeeds in a freshly initialized repository with zero commits, falling back to branch HEAD.
 func TestDetectUnbornRepoWithZeroCommits(t *testing.T) {
 	repoDir := t.TempDir()
 	cmd := exec.Command("git", "init")

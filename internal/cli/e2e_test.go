@@ -96,7 +96,7 @@ func pickFreePort(t *testing.T) int {
 	return p
 }
 
-// Source: SCR-626 & Envtree PRD FR-5/FR-6/NFR (Agent CLI contract, non-TTY safety, masked secrets, Prompt-to-Setup, self-healing errors).
+// Verifies the agent CLI contract: non-TTY safety, masked secrets, Prompt-to-Setup onboarding, and self-healing error envelopes.
 func TestE2E_AgentContractAndOnboarding(t *testing.T) {
 	bin := buildTestBinary(t)
 	homeDir := t.TempDir()
@@ -196,7 +196,7 @@ func TestE2E_AgentContractAndOnboarding(t *testing.T) {
 	}
 }
 
-// Source: SCR-626 Verification & Test Plan (5 parallel worktrees concurrency stress test, <200ms warm hydration, 5xx trace, SMTP/webhook sink, db reset, orphan GC).
+// Verifies 5 parallel worktrees boot concurrently without collisions, hydrate in <200ms when warm, capture 5xx traces and inbox messages, reset DBs, and reap deleted-worktree orphans.
 func TestE2E_FiveParallelWorktreesTraceInboxResetAndGC(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node not available in PATH")
@@ -483,7 +483,7 @@ func mustWriteFile(t *testing.T, p, content string) {
 	}
 }
 
-// Source: ARBO-4 F1 & F9 (main checkout non-destructive protection + exec --json single JSON document contract).
+// Verifies main-checkout non-destructive protection for .env/deps/DB and single-JSON-document output on non-zero exec exit.
 func TestE2E_MainCheckoutNonDestructiveAndExecSingleJSON(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node not available in PATH")
@@ -579,7 +579,7 @@ block_live_keys = true
 	}
 }
 
-// Source: ARBO-4 F14 (Laravel + Vite fixture ES module vite-hmr-server.mjs boots cleanly, proxies WebSocket HMR upgrade, and isolates public/hot).
+// Verifies the Laravel + Vite ES module fixture boots cleanly, proxies WebSocket HMR upgrades through *.localhost, and isolates public/hot.
 func TestE2E_LaravelViteFixtureHMRAndPublicHot(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node not available in PATH")

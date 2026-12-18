@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// Source: SCR-626 (SQLite WAL state store, atomic concurrent hydration leases, unique isolated REDIS_DB 1..15).
+// Verifies SQLite WAL state store concurrency, idempotent leases, and unique isolated REDIS_DB slots 1..15.
 func TestStateStoreWALConcurrencyAndUniqueRedisSlots(t *testing.T) {
 	home := t.TempDir()
 	st, err := Open(home)
@@ -76,7 +76,7 @@ func TestStateStoreWALConcurrencyAndUniqueRedisSlots(t *testing.T) {
 	}
 }
 
-// Source: ARBO-4 F11 (16th worktree must fail with REDIS_SLOTS_EXHAUSTED rather than silently sharing Redis DB 15).
+// Verifies the 16th worktree of a project returns REDIS_SLOTS_EXHAUSTED rather than silently sharing Redis DB 15.
 func TestRedisSlotsExhaustedReturnsStructuredError(t *testing.T) {
 	home := t.TempDir()
 	st, err := Open(home)

@@ -10,7 +10,7 @@ import (
 	"github.com/niks0501/arboveil/internal/redact"
 )
 
-// Source: SCR-626 & Envtree PRD FR-3 (lossless .env isolation, policies, live-key blocking, secret masking).
+// Verifies lossless .env parsing and rendering preserves comments, quotes, export prefixes, and CRLF line endings.
 func TestLosslessParseAndRenderPreservesCommentsQuotesAndCRLF(t *testing.T) {
 	input := "# Header comment\r\nexport APP_NAME=\"My App\" # inline note\r\nAPP_URL='http://localhost:8000'\r\n\r\nCACHE_PREFIX=myapp\r\n"
 	doc := Parse(input)
@@ -32,7 +32,7 @@ func TestLosslessParseAndRenderPreservesCommentsQuotesAndCRLF(t *testing.T) {
 	}
 }
 
-// Source: SCR-626 (default_policy copy-safe/template-only/strict, live-key blocking, guard overrides).
+// Verifies default_policy (copy-safe/template-only/strict), live-key blocking, and side-effect guard overrides.
 func TestIsolateFilePoliciesAndLiveKeyBlocking(t *testing.T) {
 	mainDir := t.TempDir()
 	wtDir := t.TempDir()
@@ -147,7 +147,7 @@ func mustRead(t *testing.T, p string) string {
 	return string(b)
 }
 
-// Source: ARBO-4 F8 (lossless multi-line quoted values such as PEM private keys, and exact trailing-newline preservation).
+// Verifies lossless round-trip of multi-line quoted values (such as PEM private keys) and exact trailing-newline preservation.
 func TestMultiLineQuotedValuesAndNoTrailingNewline(t *testing.T) {
 	input := "APP_URL=http://localhost:8000\nPRIVATE_KEY=\"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEF\n-----END PRIVATE KEY-----\" # pem\nOTHER=1"
 	doc := Parse(input)
@@ -160,7 +160,7 @@ func TestMultiLineQuotedValuesAndNoTrailingNewline(t *testing.T) {
 	}
 }
 
-// Source: ARBO-4 F1 (main checkout .env must never be overwritten or stripped of live keys).
+// Verifies main checkout .env is never overwritten or stripped of live keys.
 func TestIsolateFileSkipsMainCheckout(t *testing.T) {
 	mainDir := t.TempDir()
 	orig := "APP_URL=http://localhost:8000\nSTRIPE_SECRET=sk_live_keep_in_main_123456\n"
@@ -186,7 +186,7 @@ func TestIsolateFileSkipsMainCheckout(t *testing.T) {
 	}
 }
 
-// Source: ARBO-4 F7 (URL-shaped DATABASE_URL isolation for pg-template and mysql-pool).
+// Verifies URL-shaped DATABASE_URL isolation for pg-template and mysql-pool modes.
 func TestIsolateFileRewritesDatabaseURL(t *testing.T) {
 	mainDir := t.TempDir()
 	wtDir := t.TempDir()

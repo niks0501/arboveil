@@ -15,7 +15,7 @@ import (
 	"github.com/niks0501/arboveil/internal/supervisor"
 )
 
-// Source: SCR-626 Careful review area (Win32 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE terminates entire grandchild tree even on abrupt daemon kill).
+// Verifies Win32 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE terminates the entire grandchild tree even on abrupt daemon termination.
 func TestE2E_WindowsJobObjectKillsGrandchildrenOnDaemonCrash(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node not available in PATH")
