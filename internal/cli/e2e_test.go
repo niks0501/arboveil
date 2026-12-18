@@ -295,9 +295,10 @@ block_live_keys = true
 
 	// Launch `arboveil up --json` concurrently across all 5 worktrees!
 	type upResult struct {
-		Origin    string `json:"origin"`
-		InboxURL  string `json:"inbox_url"`
-		SMTPPort  int    `json:"smtp_port"`
+		Origin     string `json:"origin"`
+		InboxURL   string `json:"inbox_url"`
+		WebhookURL string `json:"webhook_url"`
+		SMTPPort   int    `json:"smtp_port"`
 		RedisDB   int    `json:"redis_db"`
 		HydrateMS int64  `json:"hydrate_ms"`
 		Database  struct {
@@ -361,6 +362,9 @@ block_live_keys = true
 			t.Fatalf("collision or invalid RedisDB %d", r.RedisDB)
 		}
 		redisDBs[r.RedisDB] = true
+		if !strings.HasPrefix(r.WebhookURL, "http://127.0.0.1:") || !strings.Contains(r.WebhookURL, "/_arboveil/inbox/") {
+			t.Fatalf("wt-%d expected loopback 127.0.0.1 webhook_url, got %q", i+1, r.WebhookURL)
+		}
 		if smtpPorts[r.SMTPPort] || r.SMTPPort <= 0 {
 			t.Fatalf("collision or invalid SMTPPort %d", r.SMTPPort)
 		}

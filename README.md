@@ -19,7 +19,7 @@
   - PostgreSQL schema-hash template cloning (`pg-template`, `CREATE DATABASE ... WITH TEMPLATE`)
   - MySQL / MariaDB isolated databases (`mysql-pool` / `mysql-schema`)
   - Instant reset via `arboveil db reset --json`
-  - Embedded local SMTP server (`MAIL_PORT`) and HTTP webhook catcher exposed at `http://inbox.<wt-slug>.<project>.localhost:1355` and `arboveil inbox --json`
+  - Embedded local SMTP server (`MAIL_PORT`) and HTTP webhook catcher exposed at `http://inbox.<wt-slug>.<project>.localhost:1355` (browser UI and host route), at `http://127.0.0.1:1355/_arboveil/inbox/<project>/<wt-slug>/webhook` (injected as `ARBOVEIL_WEBHOOK_URL` so unmodified app HTTP clients reach the inbox without wildcard DNS), and via `arboveil inbox --json`
   - Automatic live-key detection (`sk_live_*`, `rk_live_*`, `AKIA*`, etc.) and secret redaction across all outputs and error envelopes.
 - **Agent-First CLI Contract**: Strict stdout JSON / stderr log separation (`--json`), non-TTY auto-detection, self-healing `{ code, reason, fix_command }` error envelopes, Prompt-to-Setup (`inspect --json` -> `init --from-json`), and universal harness integration (`integrate`).
 

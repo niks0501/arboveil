@@ -94,37 +94,13 @@ const server = http.createServer(async (req, res) => {
 
   if (u.pathname === "/send-webhook") {
     try {
-      const target = new URL(webhookUrl);
-      const payload = JSON.stringify({ event: "order.paid", worktree });
-      const connectHost =
-        target.hostname === "localhost" || target.hostname.endsWith(".localhost")
-          ? "127.0.0.1"
-          : target.hostname;
-      const result = await new Promise((resolve, reject) => {
-        const wreq = http.request(
-          {
-            hostname: connectHost,
-            port: Number(target.port) || 80,
-            path: target.pathname + target.search,
-            method: "POST",
-            headers: {
-              Host: target.host,
-              "Content-Type": "application/json",
-              "Content-Length": Buffer.byteLength(payload),
-            },
-          },
-          (wres) => {
-            let text = "";
-            wres.setEncoding("utf8");
-            wres.on("data", (c) => (text += c));
-            wres.on("end", () => resolve({ status: wres.statusCode || 0, text }));
-          }
-        );
-        wreq.on("error", reject);
-        wreq.write(payload);
-        wreq.end();
+      const resp = await fetch(webhookUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ event: "order.paid", worktree }),
       });
-      return sendJSON(res, 200, { ok: true, status: result.status, reply: result.text });
+      const text = await resp.text();
+      return sendJSON(res, 200, { ok: true, status: resp.status, reply: text });
     } catch (err) {
       return sendJSON(res, 500, { ok: false, error: String(err) });
     }

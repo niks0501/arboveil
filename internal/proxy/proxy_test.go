@@ -207,20 +207,50 @@ func TestProxyOriginsCookiesFlightRecorderWebSocketAndInbox(t *testing.T) {
 		t.Fatalf("expected 202 from webhook catcher, got %d", whResp.StatusCode)
 	}
 
+	// Verify loopback 127.0.0.1 webhook route works with plain http.DefaultClient (no *.localhost DNS required).
+	loopURL := LoopbackWebhookURL(port, "demo", "wt-alpha") + "/github"
+	loopReq, _ := http.NewRequest(http.MethodPost, loopURL, strings.NewReader(`{"event":"push"}`))
+	loopReq.Header.Set("X-Api-Key", "secret-webhook-key")
+	loopResp, err := http.DefaultClient.Do(loopReq)
+	if err != nil {
+		t.Fatalf("loopback webhook POST failed: %v", err)
+	}
+	_ = loopResp.Body.Close()
+	if loopResp.StatusCode != http.StatusAccepted {
+		t.Fatalf("expected 202 from loopback webhook catcher, got %d", loopResp.StatusCode)
+	}
+
+	// Verify unregistered worktree on loopback inbox route returns 404.
+	missingResp, err := http.DefaultClient.Post(LoopbackWebhookURL(port, "demo", "unknown-wt"), "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatalf("loopback missing worktree POST failed: %v", err)
+	}
+	_ = missingResp.Body.Close()
+	if missingResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown worktree loopback webhook, got %d", missingResp.StatusCode)
+	}
+
 	msgs := sinkMgr.Messages("/wt/alpha")
-	if len(msgs) != 2 {
-		t.Fatalf("expected 2 captured messages (email+webhook), got %d", len(msgs))
+	if len(msgs) != 3 {
+		t.Fatalf("expected 3 captured messages (email + host webhook + loopback webhook), got %d", len(msgs))
 	}
-	if msgs[0].Kind != "webhook" || msgs[0].Headers["Authorization"] != "[REDACTED]" {
-		t.Fatalf("expected redacted webhook header, got %+v", msgs[0])
+	if msgs[0].Kind != "webhook" || msgs[0].Path != "/webhook/github" || msgs[0].Headers["X-Api-Key"] != "[REDACTED]" {
+		t.Fatalf("expected loopback webhook with redacted header and /webhook/github path, got %+v", msgs[0])
 	}
-	if msgs[1].Kind != "email" || msgs[1].Subject != "Verify Reset" {
-		t.Fatalf("expected captured SMTP email, got %+v", msgs[1])
+	if msgs[1].Kind != "webhook" || msgs[1].Headers["Authorization"] != "[REDACTED]" {
+		t.Fatalf("expected redacted webhook header, got %+v", msgs[1])
+	}
+	if msgs[2].Kind != "email" || msgs[2].Subject != "Verify Reset" {
+		t.Fatalf("expected captured SMTP email, got %+v", msgs[2])
 	}
 
 	uiHTML := mustGet(t, client, fmt.Sprintf("http://inbox.wt-alpha.demo.localhost:%d/", port))
-	if !strings.Contains(uiHTML, "Verify Reset") || !strings.Contains(uiHTML, "/webhook/stripe") {
+	if !strings.Contains(uiHTML, "Verify Reset") || !strings.Contains(uiHTML, "/webhook/stripe") || !strings.Contains(uiHTML, "/webhook/github") {
 		t.Fatalf("inbox HTML UI missing captured messages")
+	}
+	loopUIHTML := mustGet(t, http.DefaultClient, fmt.Sprintf("http://127.0.0.1:%d/_arboveil/inbox/demo/wt-alpha/", port))
+	if !strings.Contains(loopUIHTML, "/webhook/github") {
+		t.Fatalf("loopback inbox HTML UI missing captured webhook")
 	}
 }
 

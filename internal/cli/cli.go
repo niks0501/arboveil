@@ -23,6 +23,7 @@ import (
 	"github.com/niks0501/arboveil/internal/envfile"
 	"github.com/niks0501/arboveil/internal/gitwt"
 	"github.com/niks0501/arboveil/internal/onboarding"
+	"github.com/niks0501/arboveil/internal/proxy"
 	"github.com/niks0501/arboveil/internal/redact"
 	"github.com/niks0501/arboveil/internal/shell"
 	"github.com/niks0501/arboveil/internal/state"
@@ -503,7 +504,7 @@ func (r *Runner) performHydrate(ctx context.Context, freshDeps bool) (*hydrateOu
 
 	origin := fmt.Sprintf("http://%s.%s.localhost:%d", wt.Slug, cfg.Project, proxyPort)
 	inboxURL := fmt.Sprintf("http://inbox.%s.%s.localhost:%d", wt.Slug, cfg.Project, proxyPort)
-	webhookURL := inboxURL + "/webhook"
+	webhookURL := proxy.LoopbackWebhookURL(proxyPort, cfg.Project, wt.Slug)
 
 	serviceOrigins := make(map[string]string, len(cfg.Services))
 	for name := range cfg.Services {

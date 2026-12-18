@@ -267,12 +267,23 @@ func (s *Server) ActiveWorktreeCount() int {
 	return n
 }
 
+// LoopbackWebhookURL returns a name-resolution-free 127.0.0.1 webhook catcher URL
+// routed through the proxy for a worktree, usable by unmodified HTTP clients on any OS.
+func LoopbackWebhookURL(proxyPort int, project, slug string) string {
+	return fmt.Sprintf("http://127.0.0.1:%d/_arboveil/inbox/%s/%s/webhook",
+		proxyPort, strings.ToLower(project), strings.ToLower(slug))
+}
+
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	host := stripPort(r.Host)
 	lowerHost := strings.ToLower(host)
 
 	if !strings.HasSuffix(lowerHost, ".localhost") {
 		if lowerHost == "localhost" || lowerHost == "127.0.0.1" || lowerHost == "::1" {
+			if strings.HasPrefix(r.URL.Path, "/_arboveil/inbox/") {
+				s.serveLoopbackInbox(w, r)
+				return
+			}
 			s.serveIndex(w, r)
 			return
 		}
@@ -484,6 +495,7 @@ func (s *Server) serveIndex(w http.ResponseWriter, r *http.Request) {
 			"slug":     wr.Slug,
 			"origin":   fmt.Sprintf("http://%s.%s.localhost:%d", wr.Slug, wr.Project, s.port),
 			"inbox":    fmt.Sprintf("http://inbox.%s.%s.localhost:%d", wr.Slug, wr.Project, s.port),
+			"webhook":  LoopbackWebhookURL(s.port, wr.Project, wr.Slug),
 			"services": svcs,
 		})
 	}
@@ -494,6 +506,51 @@ func (s *Server) serveIndex(w http.ResponseWriter, r *http.Request) {
 		"proxy":  fmt.Sprintf("127.0.0.1:%d", s.port),
 		"routes": routes,
 	})
+}
+
+func (s *Server) serveLoopbackInbox(w http.ResponseWriter, r *http.Request) {
+	trimmed := strings.TrimPrefix(r.URL.Path, "/_arboveil/inbox/")
+	parts := strings.SplitN(trimmed, "/", 3)
+	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
+		writeProxyError(w, r, http.StatusNotFound, "INVALID_INBOX_ROUTE",
+			"expected /_arboveil/inbox/<project>/<worktree>[/<path>]")
+		return
+	}
+	project := strings.ToLower(parts[0])
+	slug := strings.ToLower(parts[1])
+	rest := ""
+	if len(parts) == 3 {
+		rest = parts[2]
+	}
+	hostKey := slug + "." + project
+
+	s.mu.RLock()
+	wr, ok := s.byHostKey[hostKey]
+	var wtKey, wtSlug, wtProj string
+	if ok && wr != nil {
+		wtKey = wr.WorktreeKey
+		wtSlug = wr.Slug
+		wtProj = wr.Project
+	}
+	s.mu.RUnlock()
+
+	if !ok || wr == nil {
+		writeProxyError(w, r, http.StatusNotFound, "WORKTREE_NOT_REGISTERED",
+			fmt.Sprintf("no active worktree registered for %s.%s", slug, project))
+		return
+	}
+	if s.sinkMgr == nil {
+		writeProxyError(w, r, http.StatusServiceUnavailable, "INBOX_DISABLED", "side-effect inbox sink is not enabled")
+		return
+	}
+
+	r2 := new(http.Request)
+	*r2 = *r
+	u2 := *r.URL
+	u2.Path = "/" + rest
+	u2.RawPath = ""
+	r2.URL = &u2
+	s.sinkMgr.ServeHTTP(wtKey, wtSlug, wtProj, w, r2)
 }
 
 func writeProxyError(w http.ResponseWriter, r *http.Request, status int, code, msg string) {
