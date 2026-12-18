@@ -1,0 +1,35 @@
+class Arboveil < Formula
+  desc "Fast, isolated development worktrees for agents and developers"
+  homepage "https://github.com/niks0501/arboveil"
+  version "VERSION"
+
+  on_macos do
+    on_arm do
+      url "https://github.com/niks0501/arboveil/releases/download/v#{version}/arboveil_#{version}_darwin_arm64.tar.gz"
+      sha256 "SHA256_DARWIN_ARM64"
+    end
+    on_intel do
+      url "https://github.com/niks0501/arboveil/releases/download/v#{version}/arboveil_#{version}_darwin_amd64.tar.gz"
+      sha256 "SHA256_DARWIN_AMD64"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "https://github.com/niks0501/arboveil/releases/download/v#{version}/arboveil_#{version}_linux_arm64.tar.gz"
+      sha256 "SHA256_LINUX_ARM64"
+    end
+    on_intel do
+      url "https://github.com/niks0501/arboveil/releases/download/v#{version}/arboveil_#{version}_linux_amd64.tar.gz"
+      sha256 "SHA256_LINUX_AMD64"
+    end
+  end
+
+  def install
+    bin.install "arboveil"
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/arboveil --version")
+  end
+end
