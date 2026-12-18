@@ -96,6 +96,11 @@ func (d *Daemon) handleWorktrees(w http.ResponseWriter, r *http.Request) {
 		wg.Wait()
 	}
 	writeJSON(w, 200, out)
+	if q.Path == "" && !q.Refresh {
+		// net/http cancels the request before flushing its final buffered bytes.
+		// Deliver the cached list before the refresh workers start spawning Git.
+		_ = http.NewResponseController(w).Flush()
+	}
 }
 
 type gitSnapshot struct {
@@ -125,6 +130,10 @@ func (d *Daemon) checkGit(ctx context.Context, it *Item, refresh bool) {
 				snap.cancelBackground = cancel
 				go func(item Item) {
 					defer cancel()
+					select {
+					case <-ctx.Done():
+					case <-checkCtx.Done():
+					}
 					snap.update(checkCtx, item)
 				}(*it)
 			}
