@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/version.schema.json",
+  "title": "arboveil version --json",
+  "description": "JSON output of `arboveil version --json` and `arboveil --version --json`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ok", "version", "goos", "goarch"],
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "goos": {
+      "type": "string",
+      "minLength": 1
+    },
+    "goarch": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

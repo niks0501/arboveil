@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/gc.schema.json",
+  "title": "arboveil gc --deps --json",
+  "description": "JSON output of `arboveil gc --deps [--keep N] --json`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ok", "removed"],
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "removed": {
+      "type": ["array", "null"],
+      "items": { "type": "string" }
+    }
+  }
+}

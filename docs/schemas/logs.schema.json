@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/logs.schema.json",
+  "title": "arboveil logs --json",
+  "description": "JSON output of `arboveil logs [service] --json`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ok", "worktree", "service", "lines"],
+  "properties": {
+    "ok": { "type": "boolean", "const": true },
+    "worktree": { "type": "string" },
+    "service": { "type": "string" },
+    "lines": {
+      "type": ["array", "null"],
+      "items": { "$ref": "#/$defs/logLine" }
+    }
+  },
+  "$defs": {
+    "logLine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["timestamp", "stream", "service", "line"],
+      "properties": {
+        "timestamp": { "type": "string" },
+        "stream": { "type": "string", "enum": ["stdout", "stderr"] },
+        "service": { "type": "string" },
+        "line": { "type": "string" }
+      }
+    }
+  }
+}

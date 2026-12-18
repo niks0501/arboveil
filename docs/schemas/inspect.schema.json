@@ -1,0 +1,154 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/inspect.schema.json",
+  "title": "arboveil inspect --json",
+  "description": "JSON output of `arboveil inspect --json` scanning repository stacks, masked .env keys, live-key warnings, harnesses, and onboarding questions.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ok",
+    "project",
+    "repo_root",
+    "has_config",
+    "stacks",
+    "package_managers",
+    "lockfiles",
+    "dep_paths",
+    "env_files",
+    "live_key_warnings",
+    "detected_harnesses",
+    "suggested_database",
+    "suggested_services",
+    "questions"
+  ],
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "project": {
+      "type": "string"
+    },
+    "repo_root": {
+      "type": "string"
+    },
+    "has_config": {
+      "type": "boolean"
+    },
+    "stacks": {
+      "type": ["array", "null"],
+      "items": { "type": "string" }
+    },
+    "package_managers": {
+      "type": ["array", "null"],
+      "items": { "type": "string" }
+    },
+    "lockfiles": {
+      "type": ["array", "null"],
+      "items": { "type": "string" }
+    },
+    "dep_paths": {
+      "type": ["array", "null"],
+      "items": { "type": "string" }
+    },
+    "env_files": {
+      "type": ["array", "null"],
+      "items": { "$ref": "#/$defs/envFileFact" }
+    },
+    "live_key_warnings": {
+      "type": ["array", "null"],
+      "items": { "$ref": "#/$defs/liveKeyFinding" }
+    },
+    "detected_harnesses": {
+      "type": ["array", "null"],
+      "items": { "type": "string" }
+    },
+    "suggested_database": {
+      "type": "string",
+      "enum": ["none", "sqlite-backup", "pg-template", "mysql"]
+    },
+    "suggested_services": {
+      "type": ["object", "null"],
+      "additionalProperties": { "$ref": "#/$defs/serviceConfig" }
+    },
+    "questions": {
+      "type": ["array", "null"],
+      "items": { "$ref": "#/$defs/question" }
+    }
+  },
+  "$defs": {
+    "envKeyFact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "sensitive", "suggested_action"],
+      "properties": {
+        "key": { "type": "string" },
+        "sensitive": { "type": "boolean" },
+        "live_key": { "type": "boolean" },
+        "masked_hint": { "type": "string" },
+        "suggested_action": {
+          "type": "string",
+          "enum": ["share", "rewrite", "suffix", "port", "guard"]
+        }
+      }
+    },
+    "envFileFact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "is_example", "keys"],
+      "properties": {
+        "path": { "type": "string" },
+        "is_example": { "type": "boolean" },
+        "keys": {
+          "type": ["array", "null"],
+          "items": { "$ref": "#/$defs/envKeyFact" }
+        }
+      }
+    },
+    "liveKeyFinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "key", "pattern", "masked_value"],
+      "properties": {
+        "file": { "type": "string" },
+        "key": { "type": "string" },
+        "pattern": { "type": "string" },
+        "masked_value": { "type": "string" }
+      }
+    },
+    "serviceConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cmd"],
+      "properties": {
+        "cmd": { "type": "string" },
+        "cwd": { "type": "string" },
+        "ready": { "type": "string" },
+        "route": { "type": "string" },
+        "hmr": { "type": "boolean" },
+        "env": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "depends_on": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "question": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "prompt", "options", "recommended"],
+      "properties": {
+        "id": { "type": "string" },
+        "prompt": { "type": "string" },
+        "options": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "recommended": { "type": "string" }
+      }
+    }
+  }
+}

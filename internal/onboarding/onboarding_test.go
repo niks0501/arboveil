@@ -242,10 +242,12 @@ func TestIntegrateUniversalDocumentsPhase2Workflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"status --json", "browser_profile_dir", "--restart", "wt new", "wt rm"} {
+	for _, name := range []string{"status --json", "browser_profile_dir", "--restart", "wt new", "wt rm", "docs/schemas/", "error.schema.json", "https://github.com/niks0501/arboveil/tree/main/docs/schemas"} {
 		if !strings.Contains(string(skillBytes), name) {
 			t.Fatalf("SKILL.md missing %q", name)
 		}
+	}
+	for _, name := range []string{"status --json", "browser_profile_dir", "--restart", "wt new", "wt rm"} {
 		if !strings.Contains(string(agentsBytes), name) {
 			t.Fatalf("AGENTS.md missing %q", name)
 		}

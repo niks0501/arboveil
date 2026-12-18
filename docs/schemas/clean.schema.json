@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/clean.schema.json",
+  "title": "arboveil clean --json",
+  "description": "JSON output of `arboveil clean --json`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ok", "worktree", "slug", "db_dropped", "unlinked_paths"],
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "worktree": { "type": "string" },
+    "slug": { "type": "string" },
+    "db_dropped": { "type": "string" },
+    "unlinked_paths": {
+      "type": ["array", "null"],
+      "items": { "type": "string" }
+    }
+  }
+}

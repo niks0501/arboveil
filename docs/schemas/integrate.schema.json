@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/integrate.schema.json",
+  "title": "arboveil integrate --json",
+  "description": "JSON output of `arboveil integrate --json`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ok", "harnesses", "files_written"],
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "harnesses": {
+      "type": ["array", "null"],
+      "items": { "type": "string" }
+    },
+    "files_written": {
+      "type": ["array", "null"],
+      "items": { "type": "string" }
+    }
+  }
+}

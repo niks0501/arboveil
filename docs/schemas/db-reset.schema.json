@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/db-reset.schema.json",
+  "title": "arboveil db reset --json",
+  "description": "JSON output of `arboveil db reset --json`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ok", "worktree", "database"],
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "worktree": { "type": "string" },
+    "database": { "$ref": "#/$defs/dbResult" }
+  },
+  "$defs": {
+    "dbResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "db_name", "env_value", "duration_ms"],
+      "properties": {
+        "warm": { "type": "boolean" },
+        "mode": { "type": "string" },
+        "db_name": { "type": "string" },
+        "db_path": { "type": "string" },
+        "golden_path": { "type": "string" },
+        "template_db": { "type": "string" },
+        "env_value": { "type": "string" },
+        "duration_ms": { "type": "integer" },
+        "reset": { "type": "boolean" }
+      }
+    }
+  }
+}

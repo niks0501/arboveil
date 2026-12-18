@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/inbox.schema.json",
+  "title": "arboveil inbox --json",
+  "description": "JSON output of `arboveil inbox --json` and `arboveil inbox --clear --json`.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "worktree", "smtp_port", "count", "messages"],
+      "properties": {
+        "ok": { "type": "boolean", "const": true },
+        "worktree": { "type": "string" },
+        "smtp_port": { "type": "integer" },
+        "count": { "type": "integer", "minimum": 0 },
+        "messages": {
+          "type": ["array", "null"],
+          "items": { "$ref": "#/$defs/inboxMessage" }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "worktree", "cleared"],
+      "properties": {
+        "ok": { "type": "boolean", "const": true },
+        "worktree": { "type": "string" },
+        "cleared": { "type": "boolean", "const": true }
+      }
+    }
+  ],
+  "$defs": {
+    "inboxMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "worktree", "timestamp", "body", "size_bytes"],
+      "properties": {
+        "id": { "type": "string" },
+        "kind": { "type": "string", "enum": ["email", "webhook"] },
+        "worktree": { "type": "string" },
+        "timestamp": { "type": "string" },
+        "from": { "type": "string" },
+        "to": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "subject": { "type": "string" },
+        "method": { "type": "string" },
+        "path": { "type": "string" },
+        "headers": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "body": { "type": "string" },
+        "size_bytes": { "type": "integer" }
+      }
+    }
+  }
+}

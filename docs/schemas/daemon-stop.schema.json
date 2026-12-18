@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/daemon-stop.schema.json",
+  "title": "arboveil daemon stop --json",
+  "description": "JSON output of `arboveil daemon stop --json` covering both stopped daemon and already-not-running cases.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ok", "stopped"],
+  "properties": {
+    "ok": { "type": "boolean", "const": true },
+    "stopped": { "type": "boolean", "const": true },
+    "note": { "type": "string" }
+  }
+}
