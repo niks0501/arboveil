@@ -180,12 +180,14 @@ func Drop(ctx context.Context, opts Options, dbName, dbPath string) error {
 	}
 	switch mode {
 	case "sqlite-backup":
+		original := sqliteDestPath(opts.WorktreeRoot, opts.Slug)
 		if dbPath == "" {
-			dbPath = sqliteDestPath(opts.WorktreeRoot, opts.Slug)
+			dbPath = original
 		}
-		// Only the generated clone may be removed; resolving an intermediate junction must not widen that scope.
+		// Provisioning can return the caller's spelling. Resolve only the trusted root, not the supplied clone path.
 		expected := sqliteDestPath(gitwt.NormalizePath(opts.WorktreeRoot), opts.Slug)
-		if !filepath.IsLocal(opts.Slug) || filepath.Base(opts.Slug) != opts.Slug || filepath.Clean(dbPath) != expected {
+		requested := filepath.Clean(dbPath)
+		if !filepath.IsLocal(opts.Slug) || filepath.Base(opts.Slug) != opts.Slug || (requested != original && requested != expected) {
 			return fmt.Errorf("unexpected SQLite clone path")
 		}
 		for _, p := range []string{filepath.Dir(filepath.Dir(expected)), filepath.Dir(expected), expected} {
