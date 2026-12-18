@@ -63,7 +63,7 @@ jobs:
           mkdir -p dist
           executable=arboveil
           if [[ "$GOOS" == windows ]]; then executable=arboveil.exe; fi
-          go build -trimpath -ldflags="-s -w" -o "dist/$executable" ./cmd/arboveil
+          go build -trimpath -ldflags="-s -w -X github.com/niks0501/arboveil/internal/cli.Version=${version}" -o "dist/$executable" ./cmd/arboveil
           if [[ "$ARCHIVE" == zip ]]; then
             (cd dist && zip "${name}.zip" "$executable")
             suffix=zip
@@ -99,3 +99,50 @@ jobs:
           cd dist
           cat *.sha256 > SHA256SUMS
           gh release create "$TAG" --verify-tag --generate-notes *
+
+  npm:
+    name: Publish npm packages
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check NPM_TOKEN
+        id: gate
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [[ -n "$NPM_TOKEN" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::NPM_TOKEN is not set; skipping npm publish"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v4
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Build npm packages from release archives
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          node npm/scripts/build-packages.mjs --version "${TAG#v}" --archives dist --out npm-out
+      - name: Publish platform packages, then the launcher
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          for pkg in arboveil-win32-x64 arboveil-win32-arm64 arboveil-darwin-x64 arboveil-darwin-arm64 arboveil-linux-x64 arboveil-linux-arm64 arboveil; do
+            npm publish --access public "npm-out/$pkg"
+          done

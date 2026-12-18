@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"runtime"
+	"runtime/debug"
 	"strings"
 
 	"github.com/niks0501/arboveil/internal/aperr"
@@ -14,7 +16,36 @@ import (
 	"github.com/niks0501/arboveil/internal/redact"
 )
 
-const Version = "0.1.0"
+// Version is stamped at release time with -ldflags "-X github.com/niks0501/arboveil/internal/cli.Version=<semver>".
+// Unstamped builds (for example from a git checkout) keep the dev marker.
+var Version = "dev"
+
+// pseudoVersion matches the versions Go records for untagged commits, such as
+// v0.0.0-20261218154843-55e2ad6bf724, which must not pass as a release.
+var pseudoVersion = regexp.MustCompile(`\d{14}-[0-9a-f]{12}`)
+
+// versionString prefers the stamped Version, then the tagged module version recorded by
+// `go install module@vX.Y.Z`, and otherwise reports the dev marker.
+func versionString() string {
+	if Version != "dev" {
+		return Version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		if v, tagged := taggedModuleVersion(info.Main.Version); tagged {
+			return v
+		}
+	}
+	return Version
+}
+
+// taggedModuleVersion reports whether a recorded module version names a release tag.
+// Go records "(devel)" or a pseudo-version with a +dirty suffix for checkout builds.
+func taggedModuleVersion(v string) (string, bool) {
+	if v == "" || v == "(devel)" || pseudoVersion.MatchString(v) || strings.Contains(v, "+dirty") {
+		return "", false
+	}
+	return strings.TrimPrefix(v, "v"), true
+}
 
 // Runner executes arboveil CLI commands with strict stdout JSON / stderr log separation.
 type Runner struct {
@@ -74,9 +105,9 @@ func (r *Runner) Run(args []string) int {
 	}
 	if sub == "version" || sub == "--version" || sub == "-v" {
 		if r.JSONOut {
-			r.emitJSON(map[string]any{"ok": true, "version": Version, "goos": runtime.GOOS, "goarch": runtime.GOARCH})
+			r.emitJSON(map[string]any{"ok": true, "version": versionString(), "goos": runtime.GOOS, "goarch": runtime.GOARCH})
 		} else {
-			fmt.Fprintf(r.Stdout, "arboveil %s (%s/%s)\n", Version, runtime.GOOS, runtime.GOARCH)
+			fmt.Fprintf(r.Stdout, "arboveil %s (%s/%s)\n", versionString(), runtime.GOOS, runtime.GOARCH)
 		}
 		return 0
 	}

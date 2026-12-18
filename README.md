@@ -80,6 +80,18 @@ On NTFS, package junctions point to the read-only pool, never the main repositor
 | Investigate or retest | `logs`, `trace --errors`, `inbox`, `db reset`, `exec` |
 | Stop services or remove runtime artifacts | `down`, `clean` |
 
+## Install
+
+Each tagged release publishes archives for Windows, macOS and Linux on amd64 and arm64, with `SHA256SUMS`, at [GitHub Releases](https://github.com/niks0501/arboveil/releases). Pick one method below. The Scoop, Homebrew and npm channels take effect with the first release that publishes them.
+
+- **GitHub release:** download the archive for your platform, verify it against `SHA256SUMS`, and put `arboveil` (or `arboveil.exe`) on your `PATH`.
+- **Scoop (Windows):** `scoop bucket add arboveil https://github.com/niks0501/scoop-arboveil` then `scoop install arboveil`.
+- **Homebrew (macOS and Linux):** `brew tap niks0501/arboveil` then `brew install arboveil`.
+- **npm (macOS, Linux, Windows):** `npm install -g arboveil`. The launcher installs the binary for your OS and CPU; no Go toolchain is needed.
+- **Go:** `go install github.com/niks0501/arboveil/cmd/arboveil@latest` (requires Go as declared in `go.mod`).
+
+Check the install with `arboveil --version`. Binaries built from a git checkout report `dev`.
+
 ## Quick Start
 
 ```bash

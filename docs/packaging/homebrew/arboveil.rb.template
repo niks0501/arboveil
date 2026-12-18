@@ -1,6 +1,7 @@
 class Arboveil < Formula
   desc "Fast, isolated development worktrees for agents and developers"
   homepage "https://github.com/niks0501/arboveil"
+  license "MIT"
   version "VERSION"
 
   on_macos do
