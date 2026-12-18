@@ -20,6 +20,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/config"
+	"github.com/niks0501/arboveil/internal/envfile"
 	"github.com/niks0501/arboveil/internal/gitwt"
 	"github.com/niks0501/arboveil/internal/shell"
 	"modernc.org/sqlite"
@@ -364,6 +365,11 @@ func provisionSQLite(ctx context.Context, opts Options, forceReset bool) (*Resul
 
 func postgresAdminDSN(opts Options) (adminDSN string, baseDB string, err error) {
 	raw := strings.TrimSpace(opts.Config.DSN)
+	if raw == "" && opts.Config.EnvKey != "" {
+		if v := strings.TrimSpace(opts.MainEnv[opts.Config.EnvKey]); strings.Contains(v, "://") {
+			raw = v
+		}
+	}
 	if raw == "" {
 		raw = strings.TrimSpace(opts.MainEnv["DATABASE_URL"])
 	}
@@ -541,17 +547,17 @@ func terminateAndDropPG(ctx context.Context, adminDB *sql.DB, dbName string) err
 
 func mysqlAdminDSN(opts Options) (dsn string, baseDB string, err error) {
 	if raw := strings.TrimSpace(opts.Config.DSN); raw != "" {
-		cfg, perr := mysql.ParseDSN(raw)
-		if perr != nil {
-			return "", "", aperr.Wrap(perr, "MYSQL_INVALID_DSN", fmt.Sprintf("invalid MySQL DSN: %v", perr), "check [database].dsn in arboveil.toml")
+		return parseMySQLAdminSource(raw, opts.Project)
+	}
+	if opts.Config.EnvKey != "" {
+		if v := strings.TrimSpace(opts.MainEnv[opts.Config.EnvKey]); strings.Contains(v, "://") {
+			return parseMySQLAdminSource(v, opts.Project)
 		}
-		baseDB = cfg.DBName
-		if baseDB == "" {
-			baseDB = opts.Project
+	}
+	if v := strings.TrimSpace(opts.MainEnv["DATABASE_URL"]); strings.HasPrefix(strings.ToLower(v), "mysql") || strings.HasPrefix(strings.ToLower(v), "mariadb") {
+		if _, hasHost := opts.MainEnv["DB_HOST"]; !hasHost {
+			return parseMySQLAdminSource(v, opts.Project)
 		}
-		cfg.DBName = ""
-		cfg.MultiStatements = false
-		return cfg.FormatDSN(), baseDB, nil
 	}
 	host := envOr(opts.MainEnv, "DB_HOST", "127.0.0.1")
 	port := envOr(opts.MainEnv, "DB_PORT", "3306")
@@ -565,6 +571,50 @@ func mysqlAdminDSN(opts Options) (dsn string, baseDB string, err error) {
 	cfg.Net = "tcp"
 	cfg.Addr = fmt.Sprintf("%s:%s", host, port)
 	cfg.Timeout = 5 * time.Second
+	return cfg.FormatDSN(), baseDB, nil
+}
+
+func parseMySQLAdminSource(raw, fallbackProject string) (string, string, error) {
+	if strings.Contains(raw, "://") {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return "", "", aperr.Wrap(err, "MYSQL_INVALID_DSN", fmt.Sprintf("invalid MySQL URL: %v", err), "check DATABASE_URL or [database].dsn")
+		}
+		baseDB := strings.TrimPrefix(u.Path, "/")
+		if baseDB == "" {
+			baseDB = fallbackProject
+		}
+		cfg := mysql.NewConfig()
+		if u.User != nil {
+			cfg.User = u.User.Username()
+			cfg.Passwd, _ = u.User.Password()
+		}
+		if cfg.User == "" {
+			cfg.User = "root"
+		}
+		host := u.Hostname()
+		if host == "" {
+			host = "127.0.0.1"
+		}
+		port := u.Port()
+		if port == "" {
+			port = "3306"
+		}
+		cfg.Net = "tcp"
+		cfg.Addr = fmt.Sprintf("%s:%s", host, port)
+		cfg.Timeout = 5 * time.Second
+		return cfg.FormatDSN(), baseDB, nil
+	}
+	cfg, perr := mysql.ParseDSN(raw)
+	if perr != nil {
+		return "", "", aperr.Wrap(perr, "MYSQL_INVALID_DSN", fmt.Sprintf("invalid MySQL DSN: %v", perr), "check [database].dsn in arboveil.toml")
+	}
+	baseDB := cfg.DBName
+	if baseDB == "" {
+		baseDB = fallbackProject
+	}
+	cfg.DBName = ""
+	cfg.MultiStatements = false
 	return cfg.FormatDSN(), baseDB, nil
 }
 
@@ -723,9 +773,7 @@ func computeMigrationHash(repoRoot string) string {
 	return hex.EncodeToString(h.Sum(nil))[:8]
 }
 
-func runMigrateCmd(dir, cmdStr, envKey, dbName string, baseEnv map[string]string) error {
-	cmd := shell.Command(cmdStr)
-	cmd.Dir = dir
+func buildMigrateEnv(envKey, dbName string, baseEnv map[string]string) map[string]string {
 	envMap := make(map[string]string)
 	for _, kv := range os.Environ() {
 		if idx := strings.IndexByte(kv, '='); idx > 0 {
@@ -736,10 +784,35 @@ func runMigrateCmd(dir, cmdStr, envKey, dbName string, baseEnv map[string]string
 		envMap[k] = v
 	}
 	if envKey != "" {
-		envMap[envKey] = dbName
+		if existing, ok := envMap[envKey]; ok {
+			if rewritten, rok := envfile.RewriteDatabaseURL(existing, dbName); rok {
+				envMap[envKey] = rewritten
+			} else {
+				envMap[envKey] = dbName
+			}
+		} else {
+			envMap[envKey] = dbName
+		}
 	}
-	envMap["DB_DATABASE"] = dbName
-	for k, v := range envMap {
+	// Always rewrite URL-shaped DATABASE_URL so DATABASE_URL-driven migrators (Prisma, Drizzle, Rails)
+	// target the staging template or isolated worktree DB rather than the main database.
+	if dbURL, ok := envMap["DATABASE_URL"]; ok {
+		if rewritten, rok := envfile.RewriteDatabaseURL(dbURL, dbName); rok {
+			envMap["DATABASE_URL"] = rewritten
+		}
+	}
+	if envKey != "DB_DATABASE" {
+		if existing, ok := envMap["DB_DATABASE"]; !ok || !strings.Contains(existing, "://") {
+			envMap["DB_DATABASE"] = dbName
+		}
+	}
+	return envMap
+}
+
+func runMigrateCmd(dir, cmdStr, envKey, dbName string, baseEnv map[string]string) error {
+	cmd := shell.Command(cmdStr)
+	cmd.Dir = dir
+	for k, v := range buildMigrateEnv(envKey, dbName, baseEnv) {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
 	out, err := cmd.CombinedOutput()

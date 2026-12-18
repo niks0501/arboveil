@@ -150,6 +150,44 @@ func TestSanitizeDBNameSafety(t *testing.T) {
 	}
 }
 
+// Source: ARBO-4 F7 (runMigrateCmd rewrites URL-shaped DATABASE_URL/env_key and mysqlAdminDSN parses URL-shaped env_key).
+func TestBuildMigrateEnvAndMySQLAdminDSNURLHandling(t *testing.T) {
+	mainEnv := map[string]string{
+		"DATABASE_URL": "postgres://dev:secret@127.0.0.1:5432/prodlike?sslmode=disable",
+		"DB_DATABASE":  "prodlike",
+	}
+	// Staging template migration with env_key=DB_DATABASE must ALSO rewrite DATABASE_URL to staging DB.
+	migEnv := buildMigrateEnv("DB_DATABASE", "prodlike_av_stg_1234", mainEnv)
+	if migEnv["DATABASE_URL"] != "postgres://dev:secret@127.0.0.1:5432/prodlike_av_stg_1234?sslmode=disable" {
+		t.Fatalf("expected DATABASE_URL rewritten to staging DB, got %q", migEnv["DATABASE_URL"])
+	}
+	if migEnv["DB_DATABASE"] != "prodlike_av_stg_1234" {
+		t.Fatalf("expected DB_DATABASE=prodlike_av_stg_1234, got %q", migEnv["DB_DATABASE"])
+	}
+
+	// With env_key=DATABASE_URL, env_key must remain a rewritten URL, never a bare DB name.
+	migEnvURL := buildMigrateEnv("DATABASE_URL", "prodlike_av_wt_1", mainEnv)
+	if migEnvURL["DATABASE_URL"] != "postgres://dev:secret@127.0.0.1:5432/prodlike_av_wt_1?sslmode=disable" {
+		t.Fatalf("expected env_key=DATABASE_URL kept as rewritten URL, got %q", migEnvURL["DATABASE_URL"])
+	}
+
+	// mysqlAdminDSN must extract baseDB and host:port from a URL-shaped env_key instead of using the whole URL as baseDB.
+	dsn, baseDB, err := mysqlAdminDSN(Options{
+		Project: "demo",
+		Config:  config.DatabaseConfig{Mode: "mysql-pool", EnvKey: "DATABASE_URL"},
+		MainEnv: map[string]string{"DATABASE_URL": "mysql://alice:pw@127.0.0.1:3307/shop_main"},
+	})
+	if err != nil {
+		t.Fatalf("mysqlAdminDSN failed: %v", err)
+	}
+	if baseDB != "shop_main" {
+		t.Fatalf("expected baseDB=shop_main, got %q", baseDB)
+	}
+	if !strings.Contains(dsn, "127.0.0.1:3307") || !strings.Contains(dsn, "alice:pw") {
+		t.Fatalf("unexpected MySQL admin DSN: %q", dsn)
+	}
+}
+
 func openSQLite(t *testing.T, path string) *sql.DB {
 	t.Helper()
 	d, err := sql.Open("sqlite", fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)", filepath.ToSlash(path)))

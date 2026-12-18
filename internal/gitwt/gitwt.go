@@ -111,9 +111,13 @@ func Detect(cwd string) (*Info, error) {
 		}
 	}
 	// Combine rev-parse lookups into one git invocation to keep warm hydration under 200ms on Windows.
+	// In a freshly initialized repository with no commits yet, --abbrev-ref HEAD fails; fall back cleanly to HEAD.
 	out, err := runGit(cwd, "rev-parse", "--show-toplevel", "--git-common-dir", "--abbrev-ref", "HEAD")
 	if err != nil {
-		return nil, aperr.Wrap(err, "NOT_A_GIT_REPO", "current directory is not inside a git repository or worktree", "git init")
+		out, err = runGit(cwd, "rev-parse", "--show-toplevel", "--git-common-dir")
+		if err != nil {
+			return nil, aperr.Wrap(err, "NOT_A_GIT_REPO", "current directory is not inside a git repository or worktree", "git init")
+		}
 	}
 	parts := strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n")
 	if len(parts) < 2 {

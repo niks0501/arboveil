@@ -23,9 +23,10 @@ import (
 
 // Client communicates with the local on-demand arboveil daemon over its authenticated loopback control API.
 type Client struct {
-	meta    Meta
-	homeDir string
-	http    *http.Client
+	meta       Meta
+	homeDir    string
+	http       *http.Client
+	rpcTimeout time.Duration
 }
 
 // HealthInfo describes a running daemon's health response.
@@ -158,7 +159,19 @@ func (c *Client) Health() (*HealthInfo, error) {
 	return &h, nil
 }
 
+const defaultRPCTimeout = 15 * time.Second
+
 func (c *Client) doJSON(ctx context.Context, method, path string, payload any, out any) error {
+	// Ensure non-Up daemon RPCs (register, down, logs, trace, inbox, clean, ls) never hang forever against a stuck daemon.
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		t := c.rpcTimeout
+		if t <= 0 {
+			t = defaultRPCTimeout
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, t)
+		defer cancel()
+	}
 	var body io.Reader
 	if payload != nil {
 		b, err := json.Marshal(payload)
