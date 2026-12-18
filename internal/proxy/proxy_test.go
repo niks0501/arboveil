@@ -110,8 +110,22 @@ func TestProxyOriginsCookiesFlightRecorderWebSocketAndInbox(t *testing.T) {
 	srv.SetServiceRoute("/wt/beta", "demo", "wt-beta", "api", portB, "/", false)
 
 	// 1. Verify RFC 6265 cookie isolation using a single shared cookie jar across both *.localhost origins.
+	// Resolve *.localhost to 127.0.0.1 per RFC 6761 so hosts whose OS DNS lacks wildcard .localhost support still dial the proxy with the full Host header and origin cookie scope.
 	jar, _ := cookiejar.New(nil)
-	client := &http.Client{Jar: jar}
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	client := &http.Client{
+		Jar: jar,
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				if host, p, err := net.SplitHostPort(addr); err == nil {
+					if strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".localhost") {
+						addr = net.JoinHostPort("127.0.0.1", p)
+					}
+				}
+				return dialer.DialContext(ctx, network, addr)
+			},
+		},
+	}
 
 	mustGet(t, client, fmt.Sprintf("http://wt-alpha.demo.localhost:%d/set", port))
 	mustGet(t, client, fmt.Sprintf("http://wt-beta.demo.localhost:%d/set", port))

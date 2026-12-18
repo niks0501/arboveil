@@ -3,6 +3,7 @@ package cli_test
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -366,7 +367,8 @@ block_live_keys = true
 		smtpPorts[r.SMTPPort] = true
 
 		// Hit each worktree's live *.localhost origin and verify it routes to the right service.
-		resp, err := http.Get(r.Origin + "/health")
+		client := localhostHTTPClient()
+		resp, err := client.Get(r.Origin + "/health")
 		if err != nil {
 			t.Fatalf("GET %s/health failed: %v", r.Origin, err)
 		}
@@ -393,7 +395,8 @@ block_live_keys = true
 	}
 
 	// Trigger HTTP 500 on wt-1 and verify `arboveil trace --errors --json` correlates body + stderr stack trace.
-	resp, err := http.Get(results[0].Origin + "/boom")
+	httpClient := localhostHTTPClient()
+	resp, err := httpClient.Get(results[0].Origin + "/boom")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +428,7 @@ block_live_keys = true
 
 	// Trigger SMTP email & HTTP webhook from wt-1 and verify `arboveil inbox --json`.
 	for _, ep := range []string{"/send-mail", "/send-webhook"} {
-		r, gerr := http.Get(results[0].Origin + ep)
+		r, gerr := httpClient.Get(results[0].Origin + ep)
 		if gerr != nil || r.StatusCode != 200 {
 			t.Fatalf("GET %s failed: err=%v status=%v", ep, gerr, r)
 		}
@@ -470,6 +473,23 @@ block_live_keys = true
 	}
 	if supervisor.IsPIDAlive(wt5PID) {
 		t.Fatalf("orphan GC failed to terminate wt-5 service pid %d", wt5PID)
+	}
+}
+
+func localhostHTTPClient() *http.Client {
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	return &http.Client{
+		Timeout: 10 * time.Second,
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				if host, p, err := net.SplitHostPort(addr); err == nil {
+					if strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".localhost") {
+						addr = net.JoinHostPort("127.0.0.1", p)
+					}
+				}
+				return dialer.DialContext(ctx, network, addr)
+			},
+		},
 	}
 }
 
@@ -643,7 +663,7 @@ route = "/"
 	}
 
 	// Verify HTTP /__vite_ping through *.localhost proxy.
-	resp, err := http.Get(upResp.Origin + "/__vite_ping")
+	resp, err := localhostHTTPClient().Get(upResp.Origin + "/__vite_ping")
 	if err != nil {
 		t.Fatal(err)
 	}
