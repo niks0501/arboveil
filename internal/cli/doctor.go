@@ -19,7 +19,6 @@ import (
 	"github.com/niks0501/arboveil/internal/gitwt"
 	"github.com/niks0501/arboveil/internal/onboarding"
 	"github.com/niks0501/arboveil/internal/redact"
-	"github.com/niks0501/arboveil/internal/state"
 )
 
 func (r *Runner) cmdDoctor(ctx context.Context, args []string) error {
@@ -53,7 +52,7 @@ func (r *Runner) cmdDoctor(ctx context.Context, args []string) error {
 		}
 	}
 
-	if e := state.Check(ctx, r.HomeDir); e != nil {
+	if e := daemon.CheckState(ctx, r.HomeDir); e != nil {
 		hasFail = true
 		checks = append(checks, checkItem{Name: "state_db", Status: "fail", Message: e.Error()})
 	} else {
