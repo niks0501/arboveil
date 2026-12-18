@@ -601,8 +601,6 @@ func (r *Runner) performHydrate(ctx context.Context, freshDeps bool) (*hydrateOu
 	wtEnv["ARBOVEIL_INBOX_URL"] = inboxURL
 	wtEnv["ARBOVEIL_WEBHOOK_URL"] = webhookURL
 	wtEnv["ARBOVEIL_WORKTREE"] = wt.Slug
-	wtEnv["ARBOVEIL_VITE_CACHE_DIR"] = filepath.Join(wt.WorktreePath, ".arboveil", "cache", "vite")
-	wtEnv["VITE_CACHE_DIR"] = filepath.Join(wt.WorktreePath, ".arboveil", "cache", "vite")
 	if rec.SMTPPort > 0 {
 		wtEnv["MAIL_HOST"] = "127.0.0.1"
 		wtEnv["MAIL_PORT"] = strconv.Itoa(rec.SMTPPort)

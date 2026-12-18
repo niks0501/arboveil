@@ -21,7 +21,6 @@ import (
 
 // DefaultMutableCaches are framework cache directories that must stay isolated per worktree.
 var DefaultMutableCaches = []string{
-	".arboveil/cache/vite",
 	".next/cache",
 	"bootstrap/cache",
 	"storage/framework/cache",
@@ -34,6 +33,7 @@ var DefaultMutableCaches = []string{
 type PathResult struct {
 	Path         string `json:"path"`
 	Tier         string `json:"tier"` // "store" | "cow" | "hash-pool" | "install" | "skipped" | "existing"
+	Layout       string `json:"layout,omitempty"` // "entry-links" (per-worktree dir with linked entries) | "junction"
 	Lockfile     string `json:"lockfile,omitempty"`
 	LockfileHash string `json:"lockfile_hash,omitempty"`
 	PoolPath     string `json:"pool_path,omitempty"`
@@ -113,9 +113,15 @@ func provisionOne(
 	// Fast-path idempotency: if already linked to the matching hash pool and not requesting fresh deps, return immediately (<1ms).
 	if !freshDeps && wtHash != "" {
 		if prev, ok := manifest.Entries[depRel]; ok && prev.LockfileHash == wtHash && prev.Tier == "hash-pool" {
-			if isJ, _ := IsJunction(wtDepPath); isJ {
-				if target, err := ReadJunctionTarget(wtDepPath); err == nil && gitwt.PathEqual(target, prev.PoolPath) {
-					if _, serr := os.Stat(prev.PoolPath); serr == nil {
+			if _, serr := os.Stat(prev.PoolPath); serr == nil {
+				if prev.Layout == "entry-links" {
+					if fi, lerr := os.Lstat(wtDepPath); lerr == nil && fi.IsDir() {
+						if isJ, _ := IsJunction(wtDepPath); !isJ {
+							return prev, nil
+						}
+					}
+				} else if isJ, _ := IsJunction(wtDepPath); isJ {
+					if target, err := ReadJunctionTarget(wtDepPath); err == nil && gitwt.PathEqual(target, prev.PoolPath) {
 						return prev, nil
 					}
 				}
@@ -123,14 +129,14 @@ func provisionOne(
 		}
 	}
 
-	// If an existing junction is present and we need to re-provision (freshDeps or lockfile drift), unlink safely via RemoveDirectoryW first.
-	if isJ, err := IsJunction(wtDepPath); err == nil && isJ {
-		if freshDeps || drifted {
-			if err := UnlinkJunctionSafe(wtDepPath); err != nil {
-				return PathResult{}, aperr.Wrap(err, "DEP_UNLINK_FAILED",
-					fmt.Sprintf("failed to safely unlink existing dependency junction %s", depRel),
-					"arboveil clean --json")
-			}
+	// If an existing arboveil-managed link/layout is present and we need to re-provision (freshDeps or lockfile drift),
+	// safely unlink all junctions via RemoveDirectoryW first.
+	if freshDeps || drifted {
+		prevLayout := manifest.Entries[depRel].Layout
+		if err := cleanManagedDepPath(wtDepPath, prevLayout); err != nil {
+			return PathResult{}, aperr.Wrap(err, "DEP_UNLINK_FAILED",
+				fmt.Sprintf("failed to safely unlink existing dependency path %s: %v", depRel, err),
+				"arboveil clean --json")
 		}
 	}
 
@@ -196,6 +202,28 @@ func provisionOne(
 					Note:         "preserved existing worktree dependency directory",
 				}, nil
 			}
+
+			// For node_modules, create a real per-worktree directory whose package entries link into
+			// the read-only pool so mutable caches (node_modules/.vite, node_modules/.cache) remain
+			// writable and isolated per worktree on both Windows (deny-write ACL) and POSIX (0555).
+			if strings.EqualFold(filepath.Base(depRel), "node_modules") {
+				if err := linkNodeModulesEntries(wtDepPath, poolDir); err != nil {
+					return PathResult{}, aperr.Wrap(err, "DEP_JUNCTION_FAILED",
+						fmt.Sprintf("failed to link %s entries from pool %s: %v", depRel, poolDir, err),
+						"arboveil doctor --json")
+				}
+				return PathResult{
+					Path:         depRel,
+					Tier:         "hash-pool",
+					Layout:       "entry-links",
+					Lockfile:     lockRel,
+					LockfileHash: wtHash,
+					PoolPath:     poolDir,
+					Drifted:      drifted,
+					Note:         "per-worktree node_modules with entry links to read-only hash pool (local .vite/.cache)",
+				}, nil
+			}
+
 			if err := CreateJunction(wtDepPath, poolDir); err != nil {
 				return PathResult{}, aperr.Wrap(err, "DEP_JUNCTION_FAILED",
 					fmt.Sprintf("failed to create safe junction for %s -> %s: %v", depRel, poolDir, err),
@@ -204,6 +232,7 @@ func provisionOne(
 			return PathResult{
 				Path:         depRel,
 				Tier:         "hash-pool",
+				Layout:       "junction",
 				Lockfile:     lockRel,
 				LockfileHash: wtHash,
 				PoolPath:     poolDir,
@@ -308,9 +337,6 @@ func populateImmutablePool(homeDir, srcDir, poolDir string) error {
 	if err := copyDirSkippingCaches(srcDir, stageDir); err != nil {
 		return err
 	}
-	if err := SetReadOnlyTree(stageDir); err != nil {
-		return err
-	}
 	if err := os.Rename(stageDir, poolDir); err != nil {
 		// Another concurrent worktree may have won the atomic rename race; verify poolDir now exists.
 		if fi, serr := os.Stat(poolDir); serr == nil && fi.IsDir() {
@@ -318,7 +344,101 @@ func populateImmutablePool(homeDir, srcDir, poolDir string) error {
 		}
 		return err
 	}
+	// Apply read-only ACLs / permissions after atomic rename into poolDir so the final pool rejects
+	// both file overwrites and new file/directory creation inside any pool directory.
+	if err := SetReadOnlyTree(poolDir); err != nil {
+		return err
+	}
 	return nil
+}
+
+func linkNodeModulesEntries(wtNodeModules, poolDir string) error {
+	if err := os.MkdirAll(wtNodeModules, 0o755); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(poolDir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == ".vite" || name == ".cache" {
+			continue
+		}
+		srcEntry := filepath.Join(poolDir, name)
+		dstEntry := filepath.Join(wtNodeModules, name)
+		if entry.IsDir() {
+			if err := CreateJunction(dstEntry, srcEntry); err != nil {
+				_ = cleanManagedDepPath(wtNodeModules, "entry-links")
+				return err
+			}
+		} else {
+			info, ierr := entry.Info()
+			if ierr != nil {
+				_ = cleanManagedDepPath(wtNodeModules, "entry-links")
+				return ierr
+			}
+			if err := copyFile(srcEntry, dstEntry, info.Mode()); err != nil {
+				_ = cleanManagedDepPath(wtNodeModules, "entry-links")
+				return err
+			}
+		}
+	}
+	// Pre-create writable per-worktree mutable cache directories inside the real node_modules directory.
+	_ = os.MkdirAll(filepath.Join(wtNodeModules, ".vite"), 0o755)
+	_ = os.MkdirAll(filepath.Join(wtNodeModules, ".cache"), 0o755)
+	return nil
+}
+
+// cleanManagedDepPath safely unlinks either a root-level junction or a per-worktree entry-links directory
+// (unlinking every child junction via RemoveDirectoryW before removing local cache dirs).
+func cleanManagedDepPath(wtDepPath, layout string) error {
+	isJ, err := IsJunction(wtDepPath)
+	if err != nil {
+		return err
+	}
+	if isJ {
+		return UnlinkJunctionSafe(wtDepPath)
+	}
+	if _, err := os.Lstat(wtDepPath); os.IsNotExist(err) {
+		return nil
+	}
+	if layout != "entry-links" {
+		// Check whether this directory contains arboveil junctions (defensive for missing manifest).
+		entries, rerr := os.ReadDir(wtDepPath)
+		if rerr != nil {
+			return nil
+		}
+		hasChildJunction := false
+		for _, e := range entries {
+			if cj, _ := IsJunction(filepath.Join(wtDepPath, e.Name())); cj {
+				hasChildJunction = true
+				break
+			}
+		}
+		if !hasChildJunction {
+			return nil
+		}
+	}
+
+	entries, err := os.ReadDir(wtDepPath)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		child := filepath.Join(wtDepPath, e.Name())
+		if cj, _ := IsJunction(child); cj {
+			if err := UnlinkJunctionSafe(child); err != nil {
+				return err
+			}
+			continue
+		}
+		// Only remove non-junction local files/caches (.vite, .cache, copied metadata) after verifying no junction.
+		if err := os.RemoveAll(child); err != nil {
+			return err
+		}
+	}
+	return os.Remove(wtDepPath)
 }
 
 func copyDirSkippingCaches(src, dst string) error {
@@ -447,15 +567,18 @@ func CleanWorktree(worktreeRoot, mainRepoRoot string, cfg *config.Config) ([]str
 	var unlinked []string
 	for rel := range paths {
 		full := filepath.Join(worktreeRoot, filepath.FromSlash(rel))
+		prevLayout := manifest.Entries[rel].Layout
 		isJ, err := IsJunction(full)
 		if err != nil {
 			return unlinked, err
 		}
-		if isJ {
-			if err := UnlinkJunctionSafe(full); err != nil {
-				return unlinked, err
+		if isJ || prevLayout == "entry-links" {
+			if _, statErr := os.Lstat(full); statErr == nil {
+				if err := cleanManagedDepPath(full, prevLayout); err != nil {
+					return unlinked, err
+				}
+				unlinked = append(unlinked, rel)
 			}
-			unlinked = append(unlinked, rel)
 		}
 	}
 

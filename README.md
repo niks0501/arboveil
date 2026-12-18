@@ -12,8 +12,8 @@
 - **SQLite WAL State Store**: Persists leases, routes, DB clones, and isolated `REDIS_DB` slots (`1..15`) in `~/.arboveil/state.db` (or `$ARBOVEIL_HOME/state.db`) with `PRAGMA journal_mode=WAL` and `busy_timeout`.
 - **Three-Tier Safe Dependency Engine**:
   1. Native offline store linking (`pnpm`, `bun`, `uv`)
-  2. OS Copy-on-Write reflinks (APFS, Btrfs/XFS, Windows ReFS Dev Drive)
-  3. Immutable lockfile-hashed read-only pool in `~/.arboveil/deps/<dep>-<sha256>/` on NTFS (never linked to the main repository), unlinked via native Win32 `RemoveDirectoryW` without traversal, with isolated mutable framework caches (`.arboveil/cache/vite`, `.next/cache`, `bootstrap/cache`, `public/hot`, `storage/`).
+  2. OS Copy-on-Write reflinks (APFS, Btrfs/XFS; Windows volumes fall back to Tier 3)
+  3. Immutable lockfile-hashed read-only pool in `~/.arboveil/deps/<dep>-<sha256>/` on NTFS (never linked to the main repository), protected by Windows deny-write ACLs on pool directories and files (and `0555`/`0444` modes on POSIX) so tools attempting to write into shared packages fail loudly instead of mutating sibling worktrees. For `node_modules`, each worktree gets a real `node_modules/` directory whose package entries link into the read-only pool, keeping `node_modules/.vite` and `node_modules/.cache` natively writable and isolated per worktree alongside `.next/cache`, `bootstrap/cache`, `public/hot`, and `storage/`. `arboveil clean` unlinks junctions via native Win32 `RemoveDirectoryW` without traversal.
 - **Golden-Template Database Cloning & Side-Effect Guard**:
   - SQLite Online Backup API (`sqlite-backup`, WAL-safe)
   - PostgreSQL schema-hash template cloning (`pg-template`, `CREATE DATABASE ... WITH TEMPLATE`)

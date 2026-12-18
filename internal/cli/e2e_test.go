@@ -452,7 +452,6 @@ block_live_keys = true
 		t.Fatalf("expected wt-5 service pid %d alive before orphan GC", wt5PID)
 	}
 	// Simulate an external harness removing wt-5's git worktree entry while the dev server still holds cwd on Windows.
-	_ = deps.UnlinkJunctionSafe(filepath.Join(wtDirs[4], "node_modules"))
 	if err := os.RemoveAll(filepath.Join(repoDir, ".git", "worktrees", "wt-5")); err != nil {
 		t.Fatalf("failed to remove git worktree metadata for wt-5: %v", err)
 	}

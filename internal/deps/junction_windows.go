@@ -226,9 +226,11 @@ func UnlinkJunctionSafe(path string) error {
 	return nil
 }
 
-// SetReadOnlyTree marks every file inside root with FILE_ATTRIBUTE_READONLY so accidental writes into the hash pool fail.
+// SetReadOnlyTree applies a Windows deny-write ACL (denying file creation, subdirectory creation,
+// writes, and child deletion across directories and files while keeping WRITE_DAC for owner cleanup)
+// and sets FILE_ATTRIBUTE_READONLY on files inside root.
 func SetReadOnlyTree(root string) error {
-	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	if err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -244,11 +246,95 @@ func SetReadOnlyTree(root string) error {
 			return gerr
 		}
 		return windows.SetFileAttributes(pUTF16, attrs|windows.FILE_ATTRIBUTE_READONLY)
-	})
+	}); err != nil {
+		return err
+	}
+
+	everyoneSID, err := windows.CreateWellKnownSid(windows.WinWorldSid)
+	if err != nil {
+		return fmt.Errorf("CreateWellKnownSid(World) failed: %w", err)
+	}
+
+	// Win32 access bits (winnt.h): FILE_WRITE_DATA (0x2) doubles as FILE_ADD_FILE on directories,
+	// FILE_APPEND_DATA (0x4) doubles as FILE_ADD_SUBDIRECTORY, and FILE_DELETE_CHILD is 0x40.
+	// READ_CONTROL, SYNCHRONIZE, and owner WRITE_DAC remain intact so ClearReadOnlyTree can restore
+	// inherited permissions when purging the cache.
+	const fileDeleteChild = 0x00000040
+	const denyWriteMask = windows.FILE_WRITE_DATA |
+		windows.FILE_APPEND_DATA |
+		windows.FILE_WRITE_EA |
+		windows.FILE_WRITE_ATTRIBUTES |
+		fileDeleteChild
+
+	entries := []windows.EXPLICIT_ACCESS{
+		{
+			AccessPermissions: denyWriteMask,
+			AccessMode:        windows.DENY_ACCESS,
+			Inheritance:       windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+			Trustee: windows.TRUSTEE{
+				TrusteeForm:  windows.TRUSTEE_IS_SID,
+				TrusteeType:  windows.TRUSTEE_IS_WELL_KNOWN_GROUP,
+				TrusteeValue: windows.TrusteeValueFromSID(everyoneSID),
+			},
+		},
+		{
+			AccessPermissions: windows.GENERIC_READ | windows.GENERIC_EXECUTE,
+			AccessMode:        windows.GRANT_ACCESS,
+			Inheritance:       windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+			Trustee: windows.TRUSTEE{
+				TrusteeForm:  windows.TRUSTEE_IS_SID,
+				TrusteeType:  windows.TRUSTEE_IS_WELL_KNOWN_GROUP,
+				TrusteeValue: windows.TrusteeValueFromSID(everyoneSID),
+			},
+		},
+	}
+
+	// Merge our deny-write + read-execute ACEs with the directory's current DACL so owner/SYSTEM
+	// permissions (including WRITE_DAC) stay preserved.
+	sd, err := windows.GetNamedSecurityInfo(root, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return fmt.Errorf("GetNamedSecurityInfo(%s) failed: %w", root, err)
+	}
+	existingDACL, _, err := sd.DACL()
+	if err != nil {
+		return fmt.Errorf("extracting DACL for %s failed: %w", root, err)
+	}
+	newDACL, err := windows.ACLFromEntries(entries, existingDACL)
+	if err != nil {
+		return fmt.Errorf("ACLFromEntries(%s) failed: %w", root, err)
+	}
+
+	if err := windows.SetNamedSecurityInfo(
+		root,
+		windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION,
+		nil,
+		nil,
+		newDACL,
+		nil,
+	); err != nil {
+		return fmt.Errorf("SetNamedSecurityInfo(deny-write %s) failed: %w", root, err)
+	}
+	return nil
 }
 
-// ClearReadOnlyTree removes FILE_ATTRIBUTE_READONLY across a tree (used only when purging cached pools).
+// ClearReadOnlyTree removes the pool's deny-write DACL entries and FILE_ATTRIBUTE_READONLY attributes
+// so cached pools can be purged cleanly.
 func ClearReadOnlyTree(root string) error {
+	if _, err := os.Stat(root); err != nil {
+		return nil
+	}
+	// Restore clean inherited DACL on the root and propagate to children by granting full control to current owner
+	// with UNPROTECTED_DACL_SECURITY_INFORMATION + empty explicit DACL.
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			resetDirDACL(p)
+		}
+		return nil
+	})
 	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -262,6 +348,39 @@ func ClearReadOnlyTree(root string) error {
 		}
 		return nil
 	})
+}
+
+func resetDirDACL(dir string) {
+	tok := windows.GetCurrentProcessToken()
+	tu, err := tok.GetTokenUser()
+	if err != nil || tu == nil || tu.User.Sid == nil {
+		return
+	}
+	entries := []windows.EXPLICIT_ACCESS{
+		{
+			AccessPermissions: windows.GENERIC_ALL,
+			AccessMode:        windows.SET_ACCESS,
+			Inheritance:       windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+			Trustee: windows.TRUSTEE{
+				TrusteeForm:  windows.TRUSTEE_IS_SID,
+				TrusteeType:  windows.TRUSTEE_IS_USER,
+				TrusteeValue: windows.TrusteeValueFromSID(tu.User.Sid),
+			},
+		},
+	}
+	cleanACL, err := windows.ACLFromEntries(entries, nil)
+	if err != nil {
+		return
+	}
+	_ = windows.SetNamedSecurityInfo(
+		dir,
+		windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.UNPROTECTED_DACL_SECURITY_INFORMATION,
+		nil,
+		nil,
+		cleanACL,
+		nil,
+	)
 }
 
 // DetectFilesystem returns the Windows volume filesystem name (e.g. "NTFS" or "ReFS").

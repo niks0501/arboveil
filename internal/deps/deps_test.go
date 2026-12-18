@@ -58,37 +58,54 @@ func TestHashPoolSafetyAndNonTraversingClean(t *testing.T) {
 		t.Fatalf("pool path %q is not inside homeDir/deps", poolPath)
 	}
 
-	// Junction target must point to immutable hash pool and NEVER to main repo.
+	// For node_modules, wt1/node_modules is a real per-worktree directory whose package entries
+	// link into the immutable hash pool (NEVER main repo), keeping node_modules/.vite writable locally.
 	wt1NM := filepath.Join(wt1, "node_modules")
-	isJ, err := IsJunction(wt1NM)
-	if err != nil || !isJ {
-		t.Fatalf("expected wt1/node_modules to be a junction/symlink, isJ=%v err=%v", isJ, err)
+	if isRootJ, err := IsJunction(wt1NM); err != nil || isRootJ {
+		t.Fatalf("expected wt1/node_modules to be a real per-worktree directory, isRootJ=%v err=%v", isRootJ, err)
 	}
-	target, err := ReadJunctionTarget(wt1NM)
+	wt1Pkg := filepath.Join(wt1NM, "pkg")
+	isJ, err := IsJunction(wt1Pkg)
+	if err != nil || !isJ {
+		t.Fatalf("expected wt1/node_modules/pkg to be a junction/symlink, isJ=%v err=%v", isJ, err)
+	}
+	target, err := ReadJunctionTarget(wt1Pkg)
 	if err != nil {
 		t.Fatalf("ReadJunctionTarget failed: %v", err)
 	}
-	if !gitwt.PathEqual(target, poolPath) {
-		t.Fatalf("junction target %q != poolPath %q", target, poolPath)
+	if !gitwt.PathEqual(target, filepath.Join(poolPath, "pkg")) {
+		t.Fatalf("junction target %q != poolPath/pkg %q", target, filepath.Join(poolPath, "pkg"))
 	}
-	if gitwt.PathEqual(target, filepath.Join(mainDir, "node_modules")) {
+	if gitwt.PathEqual(target, filepath.Join(mainDir, "node_modules", "pkg")) {
 		t.Fatalf("SAFETY VIOLATION: junction points directly at main repo node_modules!")
 	}
 
-	// Verify mutable .vite cache was NOT copied into immutable hash pool.
+	// Verify mutable .vite cache was NOT copied into immutable hash pool, and IS writable per worktree!
 	if _, err := os.Stat(filepath.Join(poolPath, ".vite")); !os.IsNotExist(err) {
 		t.Fatalf("expected .vite cache excluded from immutable hash pool")
 	}
+	if err := os.WriteFile(filepath.Join(wt1NM, ".vite", "deps.json"), []byte(`{"wt":"wt1"}`), 0o644); err != nil {
+		t.Fatalf("expected per-worktree node_modules/.vite to be writable, got: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(poolPath, ".vite", "deps.json")); !os.IsNotExist(err) {
+		t.Fatalf("SAFETY VIOLATION: wt1 .vite write leaked into shared pool!")
+	}
 
-	// Verify hash pool files are read-only (attempting to open for write must fail).
+	// Verify hash pool enforces read-only on BOTH existing files AND directory creation (Windows deny-write ACL / POSIX 0555).
 	poolFile := filepath.Join(poolPath, "pkg", "index.js")
 	if f, werr := os.OpenFile(poolFile, os.O_WRONLY|os.O_APPEND, 0); werr == nil {
 		_ = f.Close()
 		t.Fatalf("SAFETY VIOLATION: expected hash pool file %s to reject writes", poolFile)
 	}
+	if werr := os.WriteFile(filepath.Join(poolPath, "injected.txt"), []byte("leak"), 0o644); werr == nil {
+		t.Fatalf("SAFETY VIOLATION: expected hash pool root directory %s to reject new file creation", poolPath)
+	}
+	if werr := os.WriteFile(filepath.Join(wt1Pkg, "injected.txt"), []byte("leak"), 0o644); werr == nil {
+		t.Fatalf("SAFETY VIOLATION: expected write through package junction %s into shared pool to fail loudly", wt1Pkg)
+	}
 
 	// Verify per-worktree mutable caches were created in wt1.
-	for _, rel := range []string{".arboveil/cache/vite", "bootstrap/cache", "storage/logs"} {
+	for _, rel := range []string{"node_modules/.vite", "node_modules/.cache", "bootstrap/cache", "storage/logs"} {
 		if fi, serr := os.Stat(filepath.Join(wt1, filepath.FromSlash(rel))); serr != nil || !fi.IsDir() {
 			t.Fatalf("expected isolated mutable cache dir %s in wt1", rel)
 		}
