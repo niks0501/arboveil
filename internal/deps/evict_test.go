@@ -3,6 +3,7 @@ package deps
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,7 +40,7 @@ func TestPoolRetention(t *testing.T) {
 	if e != nil || len(removed) != 1 || removed[0] != names[1] {
 		t.Fatalf("pool order %v, removed %v: %v", names, removed, e)
 	}
-	aged, e := evict(home, []string{active}, 0, nil, map[string]bool{}, time.Now().AddDate(0, 0, 31))
+	aged, e := evict(home, []string{active}, 0, nil, map[string]bool{}, time.Now().AddDate(0, 0, 31), nil, 5_000_000_000)
 	if e != nil || len(aged) != 1 || aged[0] != names[0] {
 		t.Fatalf("expected age pruning to leave only the pinned pool: %v %v", aged, e)
 	}
@@ -48,5 +49,28 @@ func TestPoolRetention(t *testing.T) {
 	}
 	if _, e = os.Stat(filepath.Join(active, "node_modules", "sample", "index.js")); e != nil {
 		t.Fatal(e)
+	}
+}
+
+// Recently used pools count toward the size budget, but only unused pools can be pruned.
+func TestPoolSizePruning(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, "deps")
+	older := "app-" + strings.Repeat("a", 64)
+	newer := "app-" + strings.Repeat("b", 64)
+	pinned := "app-" + strings.Repeat("c", 64)
+	content := "module.exports = 'preview fixture';"
+	for _, name := range []string{older, newer, pinned} {
+		mustWrite(t, filepath.Join(dir, name, "node_modules", "preview", "index.js"), content)
+	}
+	sizes, e := MeasurePools(home)
+	if e != nil {
+		t.Fatal(e)
+	}
+	now := time.Now().Add(3 * time.Hour)
+	access := map[string]int64{older: now.Add(-2 * time.Hour).UnixNano(), newer: now.Add(-time.Hour).UnixNano(), pinned: now.UnixNano()}
+	removed, e := evict(home, nil, 0, access, map[string]bool{pinned: true}, now, sizes, int64(2*len(content)))
+	if e != nil || len(removed) != 1 || removed[0] != older {
+		t.Fatalf("expected size pruning to evict only the oldest unused pool: %v, %v", removed, e)
 	}
 }

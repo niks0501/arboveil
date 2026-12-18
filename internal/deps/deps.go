@@ -919,14 +919,14 @@ func parallelEntries(entries []os.DirEntry, parallel bool, do func(os.DirEntry) 
 
 // Evict only recognized pools with no live manifest reference. Callers exclude concurrent provisioning.
 func Evict(home string, roots []string, keep int, access map[string]int64, pins map[string]bool) ([]string, error) {
-	return evict(home, roots, keep, access, pins, time.Time{})
+	return evict(home, roots, keep, access, pins, time.Time{}, nil, 0)
 }
 
-func Prune(home string, roots []string, access map[string]int64, pins map[string]bool) ([]string, error) {
-	return evict(home, roots, 0, access, pins, time.Now())
+func Prune(home string, roots []string, access map[string]int64, pins map[string]bool, sizes PoolSizes) ([]string, error) {
+	return evict(home, roots, 0, access, pins, time.Now(), sizes, 5_000_000_000)
 }
 
-func evict(home string, roots []string, keep int, access map[string]int64, pins map[string]bool, now time.Time) ([]string, error) {
+func evict(home string, roots []string, keep int, access map[string]int64, pins map[string]bool, now time.Time, sizes PoolSizes, maxBytes int64) ([]string, error) {
 	automatic := !now.IsZero()
 	used := pins
 	for _, root := range roots {
@@ -948,51 +948,18 @@ func evict(home string, roots []string, keep int, access map[string]int64, pins 
 		}
 	}
 	dir := filepath.Join(home, "deps")
-	ds, e := os.ReadDir(dir)
-	if os.IsNotExist(e) {
-		return []string{}, nil
-	}
+	pools, e := poolDirs(dir)
 	if e != nil {
 		return nil, e
 	}
 	var idle []os.FileInfo
-	sizes := map[string]int64{}
 	var total int64
-	for _, d := range ds {
-		n := d.Name()
-		if j, e := IsJunction(filepath.Join(dir, n)); e != nil {
-			return nil, e
-		} else if j {
-			continue
-		}
-		if !d.IsDir() || len(n) < 66 || n[len(n)-65] != '-' {
-			continue
-		}
-		if _, e := hex.DecodeString(n[len(n)-64:]); e != nil {
-			continue
-		}
-		fi, e := d.Info()
-		if e != nil {
-			return nil, e
-		}
-		if automatic {
-			if err := filepath.WalkDir(filepath.Join(dir, n), func(path string, entry fs.DirEntry, err error) error {
-				if err != nil {
-					return err
-				}
-				if !entry.Type().IsRegular() {
-					return nil
-				}
-				info, err := entry.Info()
-				if err != nil {
-					return err
-				}
-				sizes[n] += info.Size()
-				total += info.Size()
-				return nil
-			}); err != nil {
-				return nil, err
-			}
+	for _, fi := range pools {
+		n := fi.Name()
+		if sample, ok := sizes[n]; ok && sample.dir.ModTime().Equal(fi.ModTime()) && os.SameFile(sample.dir, fi) {
+			total += sample.bytes
+		} else {
+			delete(sizes, n)
 		}
 		if !used[n] {
 			idle = append(idle, fi)
@@ -1004,10 +971,15 @@ func evict(home string, roots []string, keep int, access map[string]int64, pins 
 	cutoff := now.Add(-30 * 24 * time.Hour).UnixNano()
 	removed := []string{}
 	for _, d := range idle[:max(0, len(idle)-keep)] {
-		if automatic && total <= 5_000_000_000 && max(access[d.Name()], d.ModTime().UnixNano()) >= cutoff {
-			break
+		if automatic && max(access[d.Name()], d.ModTime().UnixNano()) >= cutoff {
+			if total <= maxBytes {
+				break
+			}
+			if _, measured := sizes[d.Name()]; !measured {
+				continue
+			}
 		}
-		total -= sizes[d.Name()]
+		total -= sizes[d.Name()].bytes
 		p := filepath.Join(dir, d.Name())
 		if e := ClearReadOnlyTree(p); e != nil {
 			return removed, e
@@ -1018,4 +990,88 @@ func evict(home string, roots []string, keep int, access map[string]int64, pins 
 		removed = append(removed, d.Name())
 	}
 	return removed, nil
+}
+
+// PoolSizes identifies immutable pool generations measured without holding the eviction lock.
+type PoolSizes map[string]poolSize
+type poolSize struct {
+	dir   os.FileInfo
+	bytes int64
+}
+
+func MeasurePools(home string) (PoolSizes, error) {
+	dir := filepath.Join(home, "deps")
+	pools, e := poolDirs(dir)
+	if e != nil {
+		return nil, e
+	}
+	sizes := make(PoolSizes, len(pools))
+	for _, fi := range pools {
+		root := filepath.Join(dir, fi.Name())
+		var size int64
+		e = filepath.WalkDir(root, func(p string, entry fs.DirEntry, e error) error {
+			if e != nil {
+				return e
+			}
+			if entry.IsDir() {
+				if junction, e := IsJunction(p); e != nil {
+					return e
+				} else if junction {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !entry.Type().IsRegular() {
+				return nil
+			}
+			info, e := entry.Info()
+			if e != nil {
+				return e
+			}
+			size += info.Size()
+			return nil
+		})
+		if os.IsNotExist(e) {
+			continue
+		}
+		if e != nil {
+			return nil, e
+		}
+		sizes[fi.Name()] = poolSize{fi, size}
+	}
+	return sizes, nil
+}
+
+func poolDirs(dir string) ([]os.FileInfo, error) {
+	entries, e := os.ReadDir(dir)
+	if os.IsNotExist(e) {
+		return nil, nil
+	}
+	if e != nil {
+		return nil, e
+	}
+	var pools []os.FileInfo
+	for _, entry := range entries {
+		n := entry.Name()
+		if !entry.IsDir() || len(n) < 66 || n[len(n)-65] != '-' {
+			continue
+		}
+		if _, e := hex.DecodeString(n[len(n)-64:]); e != nil {
+			continue
+		}
+		if link, e := IsJunction(filepath.Join(dir, n)); os.IsNotExist(e) || link {
+			continue
+		} else if e != nil {
+			return nil, e
+		}
+		fi, e := entry.Info()
+		if os.IsNotExist(e) {
+			continue
+		}
+		if e != nil {
+			return nil, e
+		}
+		pools = append(pools, fi)
+	}
+	return pools, nil
 }

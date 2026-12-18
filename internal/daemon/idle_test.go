@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"context"
+	"io"
 	"net"
 	"net/http"
 	"strconv"
@@ -9,7 +11,7 @@ import (
 	"time"
 )
 
-// The approved idle policy retains real captures until the user clears them.
+// The approved idle policy retains real captures until the user reads them.
 func TestIdlePreservesCapturedWebhook(t *testing.T) {
 	const window = 250 * time.Millisecond
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -43,14 +45,45 @@ func TestIdlePreservesCapturedWebhook(t *testing.T) {
 		t.Fatal("idle daemon discarded an unread capture")
 	case <-time.After(3 * window):
 	}
-	msgs := d.sinkMgr.Messages("checkout")
+	msgs := d.sinkMgr.ReadMessages("checkout")
 	if len(msgs) != 1 || msgs[0].Body != `{"event":"order.paid"}` {
 		t.Fatalf("inbox: %+v", msgs)
 	}
-	d.sinkMgr.Clear("checkout")
 	select {
 	case <-d.stopCh:
 	case <-time.After(8 * window):
-		t.Fatal("daemon did not idle after clearing inbox")
+		t.Fatal("daemon did not idle after reading inbox")
+	}
+}
+
+// An explicit daemon stop closes the active exec lease before draining the HTTP server.
+func TestShutdownReleasesExecHold(t *testing.T) {
+	ln, e := net.Listen("tcp", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	home := t.TempDir()
+	d, e := Start(Options{HomeDir: home, ProxyPort: port})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer d.Shutdown()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	hold, e := HoldExec(ctx, home)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer hold.Close()
+	go d.Shutdown()
+	select {
+	case <-d.stopCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("shutdown waited for an active exec hold")
+	}
+	if _, e = io.ReadAll(hold); e != nil {
+		t.Fatalf("exec hold did not end cleanly: %v", e)
 	}
 }

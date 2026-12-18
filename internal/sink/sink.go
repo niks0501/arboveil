@@ -34,11 +34,12 @@ type Message struct {
 }
 
 type worktreeInbox struct {
-	mu       sync.Mutex
-	listener net.Listener
-	port     int
-	messages []Message
-	seq      int64
+	mu          sync.Mutex
+	listener    net.Listener
+	port        int
+	messages    []Message
+	seq         int64
+	readThrough int64
 }
 
 // Manager hosts embedded local SMTP servers and HTTP webhook catchers scoped per worktree.
@@ -128,8 +129,8 @@ func (m *Manager) Close() {
 	}
 }
 
-// Messages returns captured messages for worktreeKey (newest first).
-func (m *Manager) Messages(worktreeKey string) []Message {
+// ReadMessages marks the returned snapshot read without deleting it.
+func (m *Manager) ReadMessages(worktreeKey string) []Message {
 	m.mu.Lock()
 	ib, ok := m.inboxes[worktreeKey]
 	m.mu.Unlock()
@@ -138,6 +139,7 @@ func (m *Manager) Messages(worktreeKey string) []Message {
 	}
 	ib.mu.Lock()
 	defer ib.mu.Unlock()
+	ib.readThrough = ib.seq
 	out := make([]Message, len(ib.messages))
 	for i := range ib.messages {
 		out[len(ib.messages)-1-i] = ib.messages[i]
@@ -155,6 +157,7 @@ func (m *Manager) Clear(worktreeKey string) {
 	}
 	ib.mu.Lock()
 	ib.messages = nil
+	ib.readThrough = ib.seq
 	ib.mu.Unlock()
 }
 
@@ -163,7 +166,7 @@ func (m *Manager) HasUnread() bool {
 	defer m.mu.Unlock()
 	for _, ib := range m.inboxes {
 		ib.mu.Lock()
-		unread := len(ib.messages) > 0
+		unread := ib.unread() > 0
 		ib.mu.Unlock()
 		if unread {
 			return true
@@ -403,7 +406,7 @@ func (m *Manager) ServeHTTP(worktreeKey, displaySlug, project string, w http.Res
 			"worktree":  displaySlug,
 			"project":   project,
 			"smtp_port": m.SMTPPort(worktreeKey),
-			"messages":  m.Messages(worktreeKey),
+			"messages":  m.ReadMessages(worktreeKey),
 		})
 		return
 	}
@@ -416,7 +419,7 @@ func (m *Manager) ServeHTTP(worktreeKey, displaySlug, project string, w http.Res
 	}
 
 	// Render the clean local Inbox HTML UI
-	msgs := m.Messages(worktreeKey)
+	msgs := m.ReadMessages(worktreeKey)
 	emailCount := 0
 	webhookCount := 0
 	for _, msg := range msgs {
@@ -526,3 +529,19 @@ var inboxTemplate = template.Must(template.New("inbox").Parse(`<!doctype html>
 </body>
 </html>
 `))
+
+func (ib *worktreeInbox) unread() int {
+	return int(min(ib.seq-ib.readThrough, int64(len(ib.messages))))
+}
+
+func (m *Manager) Unread(key string) int {
+	m.mu.Lock()
+	ib := m.inboxes[key]
+	m.mu.Unlock()
+	if ib == nil {
+		return 0
+	}
+	ib.mu.Lock()
+	defer ib.mu.Unlock()
+	return ib.unread()
+}

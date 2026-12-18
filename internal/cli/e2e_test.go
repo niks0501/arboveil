@@ -438,14 +438,6 @@ block_live_keys = true
 		}
 		_ = r.Body.Close()
 	}
-	code, out, errOut = runCLI(t, bin, wtDirs[0], homeDir, "inbox", "--json")
-	if code != 0 {
-		t.Fatalf("inbox failed: %s / %s", out, errOut)
-	}
-	if !strings.Contains(out, "Welcome from") || !strings.Contains(out, "order.paid") {
-		t.Fatalf("expected both SMTP email and webhook in inbox JSON, got:\n%s", out)
-	}
-
 	// The one-shot status contract includes captured side effects and correlated 5xx logs.
 	code, out, errOut = runCLI(t, bin, wtDirs[0], homeDir, "status", "--json")
 	var status struct {
@@ -457,6 +449,20 @@ block_live_keys = true
 	}
 	if e := json.Unmarshal([]byte(out), &status); code != 0 || e != nil || status.Unread != 2 || len(status.Recent) != 1 || status.Recent[0].Status != 500 || !strings.Contains(strings.Join(status.Recent[0].Stderr, " "), "checkoutToken is not defined") {
 		t.Fatalf("incomplete status: %s / %s (%v)", out, errOut, e)
+	}
+
+	code, out, errOut = runCLI(t, bin, wtDirs[0], homeDir, "inbox", "--json")
+	if code != 0 {
+		t.Fatalf("inbox failed: %s / %s", out, errOut)
+	}
+	if !strings.Contains(out, "Welcome from") || !strings.Contains(out, "order.paid") {
+		t.Fatalf("expected both SMTP email and webhook in inbox JSON, got:\n%s", out)
+	}
+
+	code, out, errOut = runCLI(t, bin, wtDirs[0], homeDir, "status", "--json")
+	status.Unread = -1
+	if e := json.Unmarshal([]byte(out), &status); code != 0 || e != nil || status.Unread != 0 {
+		t.Fatalf("inbox listing did not mark captures read: %s / %s (%v)", out, errOut, e)
 	}
 
 	// Replace the old branch clone, as selected in review, without affecting the golden seed.

@@ -67,6 +67,7 @@ type Daemon struct {
 	lastActivity time.Time
 	stopOnce     sync.Once
 	stopCh       chan struct{}
+	stopping     chan struct{}
 }
 
 // MetaPath returns the path to daemon.json inside homeDir.
@@ -147,6 +148,7 @@ func Start(opts Options) (*Daemon, error) {
 		controlLn:    controlLn,
 		lastActivity: time.Now(),
 		stopCh:       make(chan struct{}),
+		stopping:     make(chan struct{}),
 		meta: Meta{
 			PID:         os.Getpid(),
 			ControlAddr: controlLn.Addr().String(),
@@ -164,7 +166,7 @@ func Start(opts Options) (*Daemon, error) {
 		}
 		select {
 		case <-r.Context().Done():
-		case <-d.stopCh:
+		case <-d.stopping:
 		}
 	}))
 	mux.HandleFunc("/health", d.handleHealth)
@@ -258,6 +260,7 @@ func (d *Daemon) Shutdown() {
 		defer d.writer.Close()
 		d.mu.Lock()
 		d.closing = true
+		close(d.stopping)
 		d.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
@@ -496,7 +499,7 @@ func (d *Daemon) handleTrace(w http.ResponseWriter, r *http.Request) {
 
 func (d *Daemon) handleInbox(w http.ResponseWriter, r *http.Request) {
 	wtKey := gitwt.NormalizePath(r.URL.Query().Get("worktree"))
-	msgs := d.sinkMgr.Messages(wtKey)
+	msgs := d.sinkMgr.ReadMessages(wtKey)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":        true,
 		"smtp_port": d.sinkMgr.SMTPPort(wtKey),

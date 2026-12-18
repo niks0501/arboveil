@@ -230,7 +230,7 @@ func TestProxyOriginsCookiesFlightRecorderWebSocketAndInbox(t *testing.T) {
 		t.Fatalf("expected 404 for unknown worktree loopback webhook, got %d", missingResp.StatusCode)
 	}
 
-	msgs := sinkMgr.Messages("/wt/alpha")
+	msgs := sinkMgr.ReadMessages("/wt/alpha")
 	if len(msgs) != 3 {
 		t.Fatalf("expected 3 captured messages (email + host webhook + loopback webhook), got %d", len(msgs))
 	}

@@ -67,7 +67,7 @@ func (d *Daemon) handleWorktrees(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if q.Path != "" {
-			out.InboxUnread = len(d.sinkMgr.Messages(q.Path))
+			out.InboxUnread = d.sinkMgr.Unread(q.Path)
 			out.Recent5xx = []proxy.TraceEntry{}
 			for _, tr := range d.proxySrv.Traces(q.Path, true, 200) {
 				if tr.Status >= 500 && tr.Status < 600 {
@@ -144,6 +144,14 @@ func (d *Daemon) handleDepsGC(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *Daemon) collectPools(keep int, automatic bool) ([]string, error) {
+	var sizes deps.PoolSizes
+	if automatic {
+		var e error
+		sizes, e = deps.MeasurePools(d.opts.HomeDir)
+		if e != nil {
+			return nil, e
+		}
+	}
 	d.pools.Lock()
 	defer d.pools.Unlock()
 	wts, e := d.store.ListWorktrees("")
@@ -160,7 +168,7 @@ func (d *Daemon) collectPools(keep int, automatic bool) ([]string, error) {
 	}
 	var removed []string
 	if automatic {
-		removed, e = deps.Prune(d.opts.HomeDir, roots, access, pins)
+		removed, e = deps.Prune(d.opts.HomeDir, roots, access, pins, sizes)
 	} else {
 		removed, e = deps.Evict(d.opts.HomeDir, roots, keep, access, pins)
 	}
