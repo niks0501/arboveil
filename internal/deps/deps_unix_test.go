@@ -43,7 +43,7 @@ func TestPOSIXPreservesInTreeBinSymlinksAndSkipsDangling(t *testing.T) {
 	if err := os.Symlink("../../node_modules/vite/bin/vite.js", filepath.Join(mainDir, "packages", "ui", "back-to-vite")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("../../packages/ui", filepath.Join(mainDir, "node_modules", "ui-ws")); err != nil {
+	if err := os.Symlink("../packages/ui", filepath.Join(mainDir, "node_modules", "ui-ws")); err != nil {
 		t.Fatal(err)
 	}
 
