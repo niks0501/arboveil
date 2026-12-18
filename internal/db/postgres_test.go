@@ -8,13 +8,21 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/niks0501/arboveil/internal/config"
 )
 
-// disposablePostgres opens an admin connection to a disposable loopback PostgreSQL server and
-// returns Options that point a pg-template worktree at a unique base database.
+// The expected hash is sha256 over the migration's relative path followed by its bytes, computed outside Go
+// (sha256sum over those bytes, first eight hex characters). Deriving it with computeMigrationHash would let a
+// regression in that function match itself.
+const (
+	widgetsMigrationPath = "database/migrations/001_widgets.sql"
+	widgetsMigrationSQL  = "CREATE TABLE widgets (id int PRIMARY KEY, name text);\nINSERT INTO widgets (id, name) VALUES (1, 'seed');\n"
+	widgetsMigrationHash = "dd34cbcf"
+)
+
 func disposablePostgres(t *testing.T) (*sql.DB, Options) {
 	t.Helper()
 	addr := os.Getenv("ARBOVEIL_TEST_POSTGRES")
@@ -34,10 +42,31 @@ func disposablePostgres(t *testing.T) (*sql.DB, Options) {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { admin.Close() })
+
+	repo := t.TempDir()
+	migrationFile := filepath.Join(repo, filepath.FromSlash(widgetsMigrationPath))
+	if e := os.MkdirAll(filepath.Dir(migrationFile), 0o755); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(migrationFile, []byte(widgetsMigrationSQL), 0o644); e != nil {
+		t.Fatal(e)
+	}
+
 	opts := Options{
-		Config:       config.DatabaseConfig{Mode: "pg-template", EnvKey: "DB_DATABASE"},
-		MainEnv:      map[string]string{"DB_DATABASE": base, "DB_HOST": host, "DB_PORT": port, "DB_USERNAME": "postgres", "DB_PASSWORD": password},
-		MainRepoRoot: t.TempDir(),
+		Config: config.DatabaseConfig{
+			Mode:       "pg-template",
+			EnvKey:     "DB_DATABASE",
+			MigrateCmd: `psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$DB_PORT" -U postgres -d "$DB_DATABASE" -f ` + widgetsMigrationPath,
+		},
+		MainEnv: map[string]string{
+			"DB_DATABASE": base,
+			"DB_HOST":     host,
+			"DB_PORT":     port,
+			"DB_USERNAME": "postgres",
+			"DB_PASSWORD": password,
+			"PGPASSWORD":  password,
+		},
+		MainRepoRoot: repo,
 		WorktreeRoot: t.TempDir(),
 		Project:      "shop",
 		Slug:         "checkout",
@@ -51,11 +80,11 @@ func TestPostgresPgTemplateProvisionResetDrop(t *testing.T) {
 	ctx := context.Background()
 	password := o.MainEnv["DB_PASSWORD"]
 	addr := o.MainEnv["DB_HOST"] + ":" + o.MainEnv["DB_PORT"]
-	tplDB := SanitizeDBName(o.MainEnv["DB_DATABASE"], "tpl_"+computeMigrationHash(o.MainRepoRoot))
+	tplDB := SanitizeDBName(o.MainEnv["DB_DATABASE"], "tpl_"+widgetsMigrationHash)
 	wantClone := SanitizeDBName(o.MainEnv["DB_DATABASE"], o.Slug)
 
 	t.Cleanup(func() {
-		if _, e := admin.ExecContext(context.Background(), fmt.Sprintf(`DROP DATABASE IF EXISTS "%s"`, tplDB)); e != nil {
+		if _, e := admin.ExecContext(context.Background(), fmt.Sprintf(`DROP DATABASE IF EXISTS "%s" WITH (FORCE)`, tplDB)); e != nil {
 			t.Error(e)
 		}
 	})
@@ -75,6 +104,19 @@ func TestPostgresPgTemplateProvisionResetDrop(t *testing.T) {
 		}
 		return c
 	}
+	// The seeded row proves the template migration ran and that the clone was cloned from it.
+	requireSeededClone := func(name string) {
+		t.Helper()
+		c := openDB(name)
+		defer c.Close()
+		var label string
+		if e := c.QueryRowContext(ctx, `SELECT name FROM widgets WHERE id = 1`).Scan(&label); e != nil {
+			t.Fatalf("clone %s lacks the migrated widgets row: %v", name, e)
+		}
+		if label != "seed" {
+			t.Fatalf("clone %s widgets row = %q, want seed", name, label)
+		}
+	}
 
 	first, err := Provision(ctx, o, false)
 	if err != nil {
@@ -86,6 +128,7 @@ func TestPostgresPgTemplateProvisionResetDrop(t *testing.T) {
 	if !dbExists(tplDB) || !dbExists(wantClone) {
 		t.Fatal("expected template and clone databases after provision")
 	}
+	requireSeededClone(wantClone)
 
 	// Write a marker into the clone and keep a connection open through the reset, so the reset
 	// must terminate it before dropping the database.
@@ -102,6 +145,7 @@ func TestPostgresPgTemplateProvisionResetDrop(t *testing.T) {
 	if !reset.Reset || reset.DBName != wantClone {
 		t.Fatalf("reset returned %+v, want Reset true for %q", reset, wantClone)
 	}
+	requireSeededClone(wantClone)
 	// to_regclass resolves in the connected database, so the probe must connect to the clone itself.
 	var marker sql.NullString
 	probe := openDB(wantClone)

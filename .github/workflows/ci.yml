@@ -56,10 +56,13 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U postgres"
+          --health-cmd="pg_isready -h 127.0.0.1 -U postgres"
           --health-interval=5s --health-timeout=5s --health-retries=20
     steps:
       - uses: actions/checkout@v4
+      - name: Install database clients
+        # The MySQL standby tests call the mariadb binary; the image preinstalls only MySQL 8's client.
+        run: sudo apt-get update && sudo apt-get install -y mariadb-client postgresql-client
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -68,6 +71,8 @@ jobs:
           go version
           git --version
           node --version
+          mariadb --version
+          psql --version
       - name: Vet
         env:
           CGO_ENABLED: "0"
