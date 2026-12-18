@@ -34,6 +34,24 @@ Open `auth.shop.localhost:1355` and `billing.shop.localhost:1355` side by side, 
 | Test data | Uses SQLite backups, PostgreSQL templates or separate MySQL/MariaDB databases. |
 | Side effects | Routes `MAIL_PORT` and `ARBOVEIL_WEBHOOK_URL` to the local inbox and redacts secrets. |
 
+### Contributor invariants
+
+Arboveil lets people and agents run, verify and remove one worktree without changing another worktree or risking the original checkout. When rules conflict, protect data and secrets first, then truthful outcomes, then compatibility, then speed. Prefer a Go package boundary, then a runtime owner check, then a test at the cheapest layer that observes the rule. Change a rule and its test together.
+
+| Promise | Code owner | Representative test | Coverage |
+| --- | --- | --- | --- |
+| Isolation: labels never establish ownership; main and sibling data survive | [`internal/gitwt`](internal/gitwt/gitwt.go), [`internal/daemon/hydrate.go`](internal/daemon/hydrate.go) | [`TestE2E_FiveParallelWorktreesTraceInboxResetAndGC`](internal/cli/e2e_test.go) | Partial: no test for branch names that normalize to the same label |
+| Single daemon writer: only the daemon changes the registry | [`internal/daemon/internal/state`](internal/daemon/internal/state/state.go) (private import) | [`TestDoctorReadOnlyStateDB`](internal/cli/diagnostics_test.go) | Partial: the compiler blocks imports, not raw SQL, so new state writes need review |
+| Privacy: configured mail and webhooks stay local; diagnostics hide secrets | [`internal/envfile`](internal/envfile/envfile.go), [`internal/sink`](internal/sink/sink.go), [`internal/redact`](internal/redact/redact.go), [`internal/proxy`](internal/proxy/proxy.go) | [`TestMarshalIndentedJSONScrubsEscapedSecretCharacters`](internal/redact/redact_test.go) | Partial: `internal/sink` has no direct test; trace paths keep query strings unscrubbed; user commands can bypass injected endpoints |
+| Deterministic selection: equivalent inputs choose the same service, whatever the start order | [`internal/config`](internal/config/config.go) (`MachinePort`, `ServiceOrder`), [`internal/proxy`](internal/proxy/proxy.go) (`selectTarget`) | [`TestConfigLoadAndServiceOrder`](internal/config/config_test.go) | Partial: unqualified hot reload has no ambiguity test |
+| Safe reuse: `up` reuses only a matching live stack; spares go to one claimant | [`internal/daemon/session.go`](internal/daemon/session.go), [`internal/db/standby.go`](internal/db/standby.go) | [`TestMySQLStandby`](internal/db/mysql_test.go) | Partial: needs a disposable MariaDB or MySQL via `ARBOVEIL_TEST_MYSQL` and skips otherwise; lost-reply replay is untested; file stamps are not content hashes |
+| Lifecycle: only ready services get traffic; sleep can wake, explicit stop cannot | [`internal/supervisor`](internal/supervisor/supervisor.go), [`internal/daemon/preview.go`](internal/daemon/preview.go), [`internal/proxy`](internal/proxy/proxy.go) | [`TestPreviewSleepAndWake`](internal/cli/sleep_test.go) | Partial: a failed sleep transition has no test |
+| Verified cleanup: removal rechecks the lease and preserves what it cannot verify | [`internal/daemon/fleet.go`](internal/daemon/fleet.go) (`remove`), [`internal/cli/wt.go`](internal/cli/wt.go), [`internal/deps`](internal/deps/deps.go) | [`TestRemoveRefusesStaleLeaseAfterReplacement`](internal/daemon/fleet_stale_cleanup_test.go) | Partial: a failed Git dirty check reads as clean before forced removal, with no test |
+| Truthful automation: one redacted machine result with meaningful exit status | [`internal/cli`](internal/cli/cli.go), [`internal/aperr`](internal/aperr/errors.go), [`internal/onboarding`](internal/onboarding/onboarding.go) | [`TestE2E_HookSubcommandsQuietAndClean`](internal/cli/part3_e2e_test.go) | Partial: machine-readable output schemas are not yet published or checked |
+| Standalone performance: a CGO-free binary with measured warm and proxy budgets | [`internal/cli`](internal/cli/latency_test.go), [`internal/proxy`](internal/proxy/latency_test.go), [CI](.github/workflows/ci.yml) | [`TestWarmCommands`](internal/cli/latency_test.go) | Partial: CI builds and tests Windows and Ubuntu only; cross-compiling proves no runtime behavior |
+
+Gaps are open defects or missing checks, not accepted behavior. Close one by adding its check with the owning change.
+
 ## Three-tier safe dependencies
 
 <p>
