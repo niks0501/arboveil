@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/exec.schema.json",
+  "title": "arboveil exec --json -- <cmd>",
+  "description": "JSON output of `arboveil exec --json -- <cmd>` covering both zero and non-zero child exit codes.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "exit_code", "worktree", "origin", "stdout", "stderr"],
+      "properties": {
+        "ok": { "type": "boolean", "const": true },
+        "exit_code": { "type": "integer", "const": 0 },
+        "worktree": { "type": "string" },
+        "origin": { "type": "string" },
+        "stdout": { "type": "string" },
+        "stderr": { "type": "string" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "exit_code", "worktree", "origin", "stdout", "stderr", "code", "reason", "fix_command"],
+      "properties": {
+        "ok": { "type": "boolean", "const": false },
+        "exit_code": { "type": "integer", "not": { "const": 0 } },
+        "worktree": { "type": "string" },
+        "origin": { "type": "string" },
+        "stdout": { "type": "string" },
+        "stderr": { "type": "string" },
+        "code": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string" },
+        "fix_command": { "type": "string" }
+      }
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/daemon-status.schema.json",
+  "title": "arboveil daemon status --json",
+  "description": "JSON output of `arboveil daemon status --json` covering both running and stopped daemon states.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "running", "health"],
+      "properties": {
+        "ok": { "type": "boolean", "const": true },
+        "running": { "type": "boolean", "const": true },
+        "health": { "$ref": "#/$defs/healthInfo" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "running"],
+      "properties": {
+        "ok": { "type": "boolean", "const": true },
+        "running": { "type": "boolean", "const": false }
+      }
+    }
+  ],
+  "$defs": {
+    "healthInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "pid", "proxy_port", "control_addr", "running_worktrees", "active_routes", "started_at"],
+      "properties": {
+        "ok": { "type": "boolean", "const": true },
+        "pid": { "type": "integer", "minimum": 1 },
+        "proxy_port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "control_addr": { "type": "string" },
+        "running_worktrees": { "type": "integer", "minimum": 0 },
+        "active_routes": { "type": "integer", "minimum": 0 },
+        "started_at": { "type": "string" }
+      }
+    }
+  }
+}

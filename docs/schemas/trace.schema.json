@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/trace.schema.json",
+  "title": "arboveil trace --json",
+  "description": "JSON output of `arboveil trace [--errors] --json`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ok", "worktree", "errors_only", "count", "traces"],
+  "properties": {
+    "ok": { "type": "boolean", "const": true },
+    "worktree": { "type": "string" },
+    "errors_only": { "type": "boolean" },
+    "count": { "type": "integer", "minimum": 0 },
+    "traces": {
+      "type": ["array", "null"],
+      "items": { "$ref": "#/$defs/traceEntry" }
+    }
+  },
+  "$defs": {
+    "traceEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "timestamp",
+        "worktree",
+        "service",
+        "method",
+        "host",
+        "path",
+        "status",
+        "latency_ms",
+        "is_error"
+      ],
+      "properties": {
+        "id": { "type": "string" },
+        "timestamp": { "type": "string" },
+        "worktree": { "type": "string" },
+        "service": { "type": "string" },
+        "method": { "type": "string" },
+        "host": { "type": "string" },
+        "path": { "type": "string" },
+        "status": { "type": "integer" },
+        "latency_ms": { "type": "integer" },
+        "is_error": { "type": "boolean" },
+        "response_snippet": { "type": "string" },
+        "stderr_lines": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    }
+  }
+}

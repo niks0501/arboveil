@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/up.schema.json",
+  "title": "arboveil up --json",
+  "description": "JSON output of `arboveil up --json` (Verification Manifest).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ok",
+    "project",
+    "worktree",
+    "origin",
+    "inbox_url",
+    "webhook_url",
+    "smtp_port",
+    "redis_db",
+    "storage_path",
+    "browser_profile_dir",
+    "database",
+    "deps",
+    "services",
+    "reused",
+    "hydrate_ms",
+    "duration_ms"
+  ],
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "project": { "type": "string" },
+    "worktree": { "$ref": "#/$defs/worktreeInfo" },
+    "origin": { "type": "string" },
+    "inbox_url": { "type": "string" },
+    "webhook_url": { "type": "string" },
+    "smtp_port": { "type": "integer" },
+    "redis_db": { "type": "integer" },
+    "storage_path": { "type": "string" },
+    "browser_profile_dir": { "type": "string" },
+    "database": { "$ref": "#/$defs/dbResult" },
+    "deps": { "$ref": "#/$defs/depsProvisionResult" },
+    "services": {
+      "type": ["array", "null"],
+      "items": { "$ref": "#/$defs/serviceStatus" }
+    },
+    "reused": { "type": "boolean" },
+    "hydrate_ms": { "type": "integer" },
+    "duration_ms": { "type": "number" }
+  },
+  "$defs": {
+    "worktreeInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "worktree_path",
+        "main_repo_path",
+        "git_common_dir",
+        "branch",
+        "slug",
+        "is_main",
+        "dirty"
+      ],
+      "properties": {
+        "worktree_path": { "type": "string" },
+        "main_repo_path": { "type": "string" },
+        "git_common_dir": { "type": "string" },
+        "branch": { "type": "string" },
+        "slug": { "type": "string" },
+        "is_main": { "type": "boolean" },
+        "dirty": { "type": "boolean" }
+      }
+    },
+    "dbResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "db_name", "env_value", "duration_ms"],
+      "properties": {
+        "warm": { "type": "boolean" },
+        "mode": { "type": "string" },
+        "db_name": { "type": "string" },
+        "db_path": { "type": "string" },
+        "golden_path": { "type": "string" },
+        "template_db": { "type": "string" },
+        "env_value": { "type": "string" },
+        "duration_ms": { "type": "integer" },
+        "reset": { "type": "boolean" }
+      }
+    },
+    "depPathResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "tier"],
+      "properties": {
+        "path": { "type": "string" },
+        "tier": {
+          "type": "string",
+          "enum": ["store", "cow", "hash-pool", "install", "skipped", "existing"]
+        },
+        "layout": {
+          "type": "string",
+          "enum": ["entry-links", "junction"]
+        },
+        "lockfile": { "type": "string" },
+        "lockfile_hash": { "type": "string" },
+        "pool_path": { "type": "string" },
+        "drifted": { "type": "boolean" },
+        "note": { "type": "string" }
+      }
+    },
+    "depsProvisionResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["filesystem", "paths", "mutable_caches"],
+      "properties": {
+        "filesystem": { "type": "string" },
+        "paths": {
+          "type": ["array", "null"],
+          "items": { "$ref": "#/$defs/depPathResult" }
+        },
+        "mutable_caches": {
+          "type": ["array", "null"],
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "serviceStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "pid", "port", "route", "hmr", "origin", "ready_url", "status", "started_at"],
+      "properties": {
+        "name": { "type": "string" },
+        "pid": { "type": "integer" },
+        "port": { "type": "integer" },
+        "route": { "type": "string" },
+        "hmr": { "type": "boolean" },
+        "origin": { "type": "string" },
+        "ready_url": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": ["running", "exited"]
+        },
+        "exit_code": { "type": "integer" },
+        "started_at": { "type": "string" }
+      }
+    }
+  }
+}

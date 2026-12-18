@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/status.schema.json",
+  "title": "arboveil status --json",
+  "description": "JSON output of `arboveil status --json`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ok",
+    "daemon_pid",
+    "proxy_port",
+    "worktree",
+    "origin",
+    "project",
+    "inbox_url",
+    "smtp_port",
+    "redis_db",
+    "recent_5xx",
+    "inbox_unread",
+    "preview_state",
+    "services",
+    "browser_profile_dir",
+    "database"
+  ],
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "daemon_pid": { "type": "integer" },
+    "proxy_port": { "type": "integer" },
+    "worktree": { "$ref": "#/$defs/worktreeInfo" },
+    "origin": { "type": "string" },
+    "project": { "type": "string" },
+    "inbox_url": { "type": "string" },
+    "smtp_port": { "type": "integer" },
+    "redis_db": { "type": "integer" },
+    "recent_5xx": {
+      "type": ["array", "null"],
+      "items": { "$ref": "#/$defs/traceEntry" }
+    },
+    "inbox_unread": { "type": "integer" },
+    "preview_state": {
+      "type": "string",
+      "enum": ["stopped", "running", "sleeping", "waking"]
+    },
+    "services": {
+      "type": ["array", "null"],
+      "items": { "$ref": "#/$defs/serviceStatus" }
+    },
+    "browser_profile_dir": { "type": "string" },
+    "database": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "name", "path"],
+      "properties": {
+        "mode": { "type": "string" },
+        "name": { "type": "string" },
+        "path": { "type": "string" }
+      }
+    }
+  },
+  "$defs": {
+    "worktreeInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "worktree_path",
+        "main_repo_path",
+        "git_common_dir",
+        "branch",
+        "slug",
+        "is_main",
+        "dirty"
+      ],
+      "properties": {
+        "worktree_path": { "type": "string" },
+        "main_repo_path": { "type": "string" },
+        "git_common_dir": { "type": "string" },
+        "branch": { "type": "string" },
+        "slug": { "type": "string" },
+        "is_main": { "type": "boolean" },
+        "dirty": { "type": "boolean" }
+      }
+    },
+    "traceEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "timestamp",
+        "worktree",
+        "service",
+        "method",
+        "host",
+        "path",
+        "status",
+        "latency_ms",
+        "is_error"
+      ],
+      "properties": {
+        "id": { "type": "string" },
+        "timestamp": { "type": "string" },
+        "worktree": { "type": "string" },
+        "service": { "type": "string" },
+        "method": { "type": "string" },
+        "host": { "type": "string" },
+        "path": { "type": "string" },
+        "status": { "type": "integer" },
+        "latency_ms": { "type": "integer" },
+        "is_error": { "type": "boolean" },
+        "response_snippet": { "type": "string" },
+        "stderr_lines": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "serviceStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "pid", "port", "route", "hmr", "origin", "ready_url", "status", "started_at"],
+      "properties": {
+        "name": { "type": "string" },
+        "pid": { "type": "integer" },
+        "port": { "type": "integer" },
+        "route": { "type": "string" },
+        "hmr": { "type": "boolean" },
+        "origin": { "type": "string" },
+        "ready_url": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": ["running", "exited"]
+        },
+        "exit_code": { "type": "integer" },
+        "started_at": { "type": "string" }
+      }
+    }
+  }
+}

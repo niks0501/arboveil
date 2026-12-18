@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/ls.schema.json",
+  "title": "arboveil ls --json",
+  "description": "JSON output of `arboveil ls [--all] [--refresh] --json`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ok", "count", "duration_ms", "worktrees", "reaped"],
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "count": { "type": "integer", "minimum": 0 },
+    "duration_ms": { "type": "number" },
+    "worktrees": {
+      "type": ["array", "null"],
+      "items": { "$ref": "#/$defs/worktreeItem" }
+    },
+    "reaped": {
+      "type": ["array", "null"],
+      "items": { "$ref": "#/$defs/reapedWorktree" }
+    }
+  },
+  "$defs": {
+    "serviceStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "pid", "port", "route", "hmr", "origin", "ready_url", "status", "started_at"],
+      "properties": {
+        "name": { "type": "string" },
+        "pid": { "type": "integer" },
+        "port": { "type": "integer" },
+        "route": { "type": "string" },
+        "hmr": { "type": "boolean" },
+        "origin": { "type": "string" },
+        "ready_url": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": ["running", "exited"]
+        },
+        "exit_code": { "type": "integer" },
+        "started_at": { "type": "string" }
+      }
+    },
+    "worktreeItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "preview_state",
+        "worktree_path",
+        "main_repo_path",
+        "project",
+        "slug",
+        "branch",
+        "origin",
+        "inbox_url",
+        "smtp_port",
+        "redis_db",
+        "db_mode",
+        "db_name",
+        "db_path",
+        "golden_path",
+        "hydrated_at",
+        "updated_at",
+        "dirty",
+        "merged",
+        "services",
+        "browser_profile_dir"
+      ],
+      "properties": {
+        "preview_state": {
+          "type": "string",
+          "enum": ["stopped", "running", "sleeping", "waking"]
+        },
+        "worktree_path": { "type": "string" },
+        "main_repo_path": { "type": "string" },
+        "project": { "type": "string" },
+        "slug": { "type": "string" },
+        "branch": { "type": "string" },
+        "origin": { "type": "string" },
+        "inbox_url": { "type": "string" },
+        "smtp_port": { "type": "integer" },
+        "redis_db": { "type": "integer" },
+        "db_mode": { "type": "string" },
+        "db_name": { "type": "string" },
+        "db_path": { "type": "string" },
+        "golden_path": { "type": "string" },
+        "hydrated_at": { "type": "string" },
+        "updated_at": { "type": "string" },
+        "dirty": { "type": "boolean" },
+        "merged": { "type": "boolean" },
+        "git_checked_at": { "type": "string" },
+        "services": {
+          "type": ["array", "null"],
+          "items": { "$ref": "#/$defs/serviceStatus" }
+        },
+        "browser_profile_dir": { "type": "string" }
+      }
+    },
+    "reapedWorktree": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["worktree_path", "project", "slug", "reason"],
+      "properties": {
+        "worktree_path": { "type": "string" },
+        "project": { "type": "string" },
+        "slug": { "type": "string" },
+        "reason": { "type": "string" }
+      }
+    }
+  }
+}

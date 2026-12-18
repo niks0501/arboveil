@@ -998,6 +998,10 @@ Use ` + "`arboveil`" + ` inside any git worktree to obtain an isolated local pre
 3. **Teardown**:
    - Run ` + "`arboveil down --json`" + ` to stop services, or ` + "`arboveil clean --json`" + ` to tear down processes, ephemeral DBs, and safe dependency links.
    - Run ` + "`arboveil wt rm <branch> --json`" + ` to clean runtime state and remove a worktree safely (refuses if uncommitted or unpushed commits exist unless ` + "`--force`" + ` is passed).
+4. **JSON output schemas**:
+   - Every ` + "`arboveil <command> --json`" + ` response conforms to a standalone JSON Schema (Draft 2020-12) at ` + "`docs/schemas/<command>.schema.json`" + ` (e.g. ` + "`docs/schemas/up.schema.json`" + `, ` + "`docs/schemas/status.schema.json`" + `, ` + "`docs/schemas/wt-new.schema.json`" + `).
+   - Structured ` + "`{ok, code, reason, fix_command}`" + ` errors conform to ` + "`docs/schemas/error.schema.json`" + ` (with optional ` + "`details`" + `).
+   - For external repositories without a local ` + "`docs/schemas/`" + ` directory, reference ` + "`https://github.com/niks0501/arboveil/tree/main/docs/schemas`" + `.
 `
 
 const agentsWorkingAgreement = `## Worktree Runtime Isolation (arboveil)

@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/doctor.schema.json",
+  "title": "arboveil doctor --json",
+  "description": "JSON output of `arboveil doctor --json` covering both passing (ok: true) and failing (ok: false) diagnostics.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ok", "checks", "live_key_warnings"],
+  "properties": {
+    "ok": { "type": "boolean" },
+    "checks": {
+      "type": ["array", "null"],
+      "items": { "$ref": "#/$defs/doctorCheck" }
+    },
+    "live_key_warnings": {
+      "type": ["array", "null"],
+      "items": { "$ref": "#/$defs/liveKeyFinding" }
+    }
+  },
+  "$defs": {
+    "doctorCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "status", "message"],
+      "properties": {
+        "name": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": ["ok", "warn", "fail"]
+        },
+        "message": { "type": "string" },
+        "fix_command": { "type": "string" }
+      }
+    },
+    "liveKeyFinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "key", "pattern", "masked_value"],
+      "properties": {
+        "file": { "type": "string" },
+        "key": { "type": "string" },
+        "pattern": { "type": "string" },
+        "masked_value": { "type": "string" }
+      }
+    }
+  }
+}

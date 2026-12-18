@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/down.schema.json",
+  "title": "arboveil down --json",
+  "description": "JSON output of `arboveil down --json`.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "worktree", "slug", "stopped"],
+      "properties": {
+        "ok": { "type": "boolean", "const": true },
+        "worktree": { "type": "string" },
+        "slug": { "type": "string" },
+        "stopped": { "type": "boolean", "const": true }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "worktree", "stopped", "note"],
+      "properties": {
+        "ok": { "type": "boolean", "const": true },
+        "worktree": { "type": "string" },
+        "stopped": { "type": "boolean", "const": true },
+        "note": { "type": "string" }
+      }
+    }
+  ]
+}

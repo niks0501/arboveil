@@ -1,0 +1,182 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/init.schema.json",
+  "title": "arboveil init --json",
+  "description": "JSON output of `arboveil init --json`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ok", "config_path", "gitignore_updated", "config"],
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "config_path": {
+      "type": "string"
+    },
+    "gitignore_updated": {
+      "type": "boolean"
+    },
+    "config": { "$ref": "#/$defs/config" }
+  },
+  "$defs": {
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "idle_sleep",
+        "version",
+        "project",
+        "proxy",
+        "env",
+        "services",
+        "deps",
+        "database",
+        "guard",
+        "hooks"
+      ],
+      "properties": {
+        "idle_sleep": { "type": "string" },
+        "version": { "type": "integer", "enum": [1, 2] },
+        "project": { "type": "string" },
+        "proxy": { "$ref": "#/$defs/proxyConfig" },
+        "env": { "$ref": "#/$defs/envConfig" },
+        "services": {
+          "type": ["object", "null"],
+          "additionalProperties": { "$ref": "#/$defs/serviceConfig" }
+        },
+        "deps": { "$ref": "#/$defs/depsConfig" },
+        "database": { "$ref": "#/$defs/databaseConfig" },
+        "guard": { "$ref": "#/$defs/guardConfig" },
+        "hooks": { "$ref": "#/$defs/hooksConfig" }
+      }
+    },
+    "proxyConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["port"],
+      "properties": {
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      }
+    },
+    "envConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["files", "default_policy", "share", "rewrite", "suffix", "ports"],
+      "properties": {
+        "files": {
+          "type": ["array", "null"],
+          "items": { "type": "string" }
+        },
+        "default_policy": {
+          "type": "string",
+          "enum": ["copy-safe", "template-only", "strict"]
+        },
+        "share": {
+          "type": ["array", "null"],
+          "items": { "type": "string" }
+        },
+        "rewrite": {
+          "type": ["object", "null"],
+          "additionalProperties": { "type": "string" }
+        },
+        "suffix": {
+          "type": ["array", "null"],
+          "items": { "type": "string" }
+        },
+        "ports": {
+          "type": ["object", "null"],
+          "additionalProperties": { "type": "integer" }
+        }
+      }
+    },
+    "serviceConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cmd"],
+      "properties": {
+        "cmd": { "type": "string" },
+        "cwd": { "type": "string" },
+        "ready": { "type": "string" },
+        "route": { "type": "string" },
+        "hmr": { "type": "boolean" },
+        "env": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "depends_on": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "depsConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["strategy", "paths", "lockfiles"],
+      "properties": {
+        "strategy": {
+          "type": "string",
+          "enum": ["auto", "store", "cow", "hash-pool", "install", "none"]
+        },
+        "paths": {
+          "type": ["array", "null"],
+          "items": { "type": "string" }
+        },
+        "lockfiles": {
+          "type": ["array", "null"],
+          "items": { "type": "string" }
+        },
+        "mutable_caches": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "install_cmd": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        }
+      }
+    },
+    "databaseConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["none", "sqlite-backup", "pg-template", "mysql", "mysql-pool", "mysql-schema"]
+        },
+        "env_key": { "type": "string" },
+        "golden_path": { "type": "string" },
+        "dsn": { "type": "string" },
+        "migrate_cmd": { "type": "string" }
+      }
+    },
+    "guardConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mail_sink", "webhook_sink", "redis_isolate", "storage_isolate", "block_live_keys"],
+      "properties": {
+        "mail_sink": { "type": "boolean" },
+        "webhook_sink": { "type": "boolean" },
+        "redis_isolate": { "type": "boolean" },
+        "storage_isolate": { "type": "boolean" },
+        "block_live_keys": { "type": "boolean" }
+      }
+    },
+    "hooksConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "post_hydrate": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "pre_clean": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/wt-rm.schema.json",
+  "title": "arboveil wt rm --json",
+  "description": "JSON output of `arboveil wt rm <branch> --json`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ok", "removed", "branch", "worktree_path", "slug", "db_dropped", "unlinked_paths"],
+  "properties": {
+    "ok": { "type": "boolean", "const": true },
+    "removed": { "type": "boolean", "const": true },
+    "branch": { "type": "string" },
+    "worktree_path": { "type": "string" },
+    "slug": { "type": "string" },
+    "db_dropped": { "type": "string" },
+    "unlinked_paths": {
+      "type": ["array", "null"],
+      "items": { "type": "string" }
+    }
+  }
+}

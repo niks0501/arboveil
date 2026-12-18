@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/daemon-start.schema.json",
+  "title": "arboveil daemon [start] --json",
+  "description": "JSON output of `arboveil daemon --json` and `arboveil daemon start --json`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ok", "running", "pid", "proxy_port"],
+  "properties": {
+    "ok": { "type": "boolean", "const": true },
+    "running": { "type": "boolean", "const": true },
+    "pid": { "type": "integer", "minimum": 1 },
+    "proxy_port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+  }
+}

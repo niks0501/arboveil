@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/hook.schema.json",
+  "title": "arboveil hook <event> --json",
+  "description": "JSON output of `arboveil hook <event> --json` covering skipped hooks, session-start/post-checkout hydration, and worktree-remove cleanup.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "skipped", "event", "reason"],
+      "properties": {
+        "ok": { "type": "boolean", "const": true },
+        "skipped": { "type": "boolean", "const": true },
+        "event": {
+          "type": "string",
+          "enum": ["session-start", "post-checkout", "worktree-remove"]
+        },
+        "reason": { "type": "string" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "event", "worktree", "origin", "duration_ms"],
+      "properties": {
+        "ok": { "type": "boolean", "const": true },
+        "event": {
+          "type": "string",
+          "enum": ["session-start", "post-checkout"]
+        },
+        "worktree": { "type": "string" },
+        "origin": { "type": "string" },
+        "duration_ms": { "type": "integer" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "event", "worktree", "db_dropped", "unlinked_paths"],
+      "properties": {
+        "ok": { "type": "boolean", "const": true },
+        "event": { "type": "string", "const": "worktree-remove" },
+        "worktree": { "type": "string" },
+        "db_dropped": { "type": "string" },
+        "unlinked_paths": {
+          "type": ["array", "null"],
+          "items": { "type": "string" }
+        }
+      }
+    }
+  ]
+}

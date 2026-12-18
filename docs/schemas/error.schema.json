@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/error.schema.json",
+  "title": "arboveil error envelope",
+  "description": "Self-healing structured error payload emitted on stdout when an arboveil --json command fails.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ok", "code", "reason", "fix_command"],
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": false
+    },
+    "code": {
+      "type": "string",
+      "minLength": 1
+    },
+    "reason": {
+      "type": "string"
+    },
+    "fix_command": {
+      "type": "string"
+    },
+    "details": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  }
+}
