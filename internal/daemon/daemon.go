@@ -455,8 +455,24 @@ func (d *Daemon) handleDown(w http.ResponseWriter, r *http.Request) {
 	defer session.Unlock()
 	session.running = [32]byte{}
 	d.proxySrv.ClearServices(wtKey)
-	_ = d.supMgr.StopWorktree(wtKey)
-	_ = d.store.DeleteServices(wtKey)
+	if err := d.supMgr.StopWorktree(wtKey); err != nil {
+		d.failure(w, aperr.Wrap(err, "SERVICE_STOP_FAILED",
+			fmt.Sprintf("failed to stop services for worktree %s: %v", wtKey, err),
+			"arboveil doctor --json && arboveil down --json").WithDetails(map[string]any{
+			"worktree": wtKey,
+			"stage":    "stop_worktree",
+		}))
+		return
+	}
+	if err := d.store.DeleteServices(wtKey); err != nil {
+		d.failure(w, aperr.Wrap(err, "STATE_DELETE_SERVICES_FAILED",
+			fmt.Sprintf("failed to clear service records for worktree %s: %v", wtKey, err),
+			"arboveil doctor --json && arboveil down --json").WithDetails(map[string]any{
+			"worktree": wtKey,
+			"stage":    "delete_services",
+		}))
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "worktree": wtKey, "stopped": true})
 }
 
