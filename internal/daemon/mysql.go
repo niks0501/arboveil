@@ -9,10 +9,10 @@ import (
 	"strings"
 
 	"github.com/niks0501/arboveil/internal/config"
+	"github.com/niks0501/arboveil/internal/daemon/internal/state"
 	"github.com/niks0501/arboveil/internal/db"
 	"github.com/niks0501/arboveil/internal/envfile"
 	"github.com/niks0501/arboveil/internal/gitwt"
-	"github.com/niks0501/arboveil/internal/state"
 )
 
 // A warm lease has a random physical name. Derive it from the recorded slug
