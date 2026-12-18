@@ -12,13 +12,18 @@ func ident(s string) string { return "`" + strings.ReplaceAll(s, "`", "``") + "`
 
 // SHOW CREATE qualifies references to other schemas. Rebind the golden
 // qualifier, not matching text inside a literal, comment or longer identifier.
-var sqlToken = regexp.MustCompile("(?s)'(?:''|\\\\.|[^'\\\\])*'|\"(?:\"\"|\\\\.|[^\"\\\\])*\"|/\\*.*?\\*/|(?:-- |#)[^\\n]*|(?:`(?:``|[^`])+`|[[:alnum:]_$]+)\\s*\\.")
+const sqlIdentifier = "(?:`(?:``|[^`])+`|[[:alnum:]_$]+)"
+
+var sqlToken = regexp.MustCompile("(?s)'(?:''|\\\\.|[^'\\\\])*'|\"(?:\"\"|\\\\.|[^\"\\\\])*\"|/\\*.*?\\*/|(?:-- |#)[^\\n]*|" + sqlIdentifier + `(?:\s*\.\s*(?:` + sqlIdentifier + `|\*))+`)
 
 func rebind(ddl, src, dst string) string {
 	return sqlToken.ReplaceAllStringFunc(ddl, func(token string) string {
-		name := strings.TrimSpace(strings.TrimSuffix(token, "."))
-		if strings.EqualFold(name, ident(src)) || strings.EqualFold(name, src) {
-			return ident(dst) + "."
+		// Consume the whole chain so a table named like the source schema
+		// in other.shop.id cannot become a second match.
+		for _, prefix := range []string{ident(src), src} {
+			if len(token) > len(prefix) && strings.EqualFold(token[:len(prefix)], prefix) && strings.HasPrefix(strings.TrimSpace(token[len(prefix):]), ".") {
+				return ident(dst) + token[len(prefix):]
+			}
 		}
 		return token
 	})

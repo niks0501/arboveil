@@ -23,12 +23,16 @@ type Standbys struct {
 	mu       sync.Mutex
 	projects map[project]*slot
 	workers  sync.WaitGroup
+	active   map[*slot]struct{}
 	closed   bool
 }
 type project struct{ root, name string }
 type slot struct {
-	hash  [32]byte
-	ready *spare
+	root   string
+	cancel context.CancelFunc
+	done   chan struct{}
+	hash   [32]byte
+	ready  *spare
 }
 type spare struct {
 	opts Options
@@ -124,15 +128,28 @@ func (p *Standbys) Refill(ctx context.Context, o Options) {
 	}
 	if p.projects == nil {
 		p.projects = make(map[project]*slot)
+		p.active = make(map[*slot]struct{})
 	}
 	old := p.projects[key]
 	if old != nil && old.hash == hash {
 		return
 	}
 	o.WorktreeEnv = maps.Clone(o.WorktreeEnv)
-	s := &slot{hash: hash}
+	if old != nil {
+		old.cancel()
+	}
+	build, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	s := &slot{hash: hash, root: o.WorktreeRoot, cancel: cancel, done: make(chan struct{})}
+	p.active[s] = struct{}{}
 	p.projects[key] = s
 	p.workers.Go(func() {
+		defer func() {
+			cancel()
+			p.mu.Lock()
+			delete(p.active, s)
+			close(s.done)
+			p.mu.Unlock()
+		}()
 		if old != nil && old.ready != nil {
 			old.ready.drop()
 		}
@@ -140,8 +157,6 @@ func (p *Standbys) Refill(ctx context.Context, o Options) {
 		rand.Read(id[:])
 		o.Slug = "warm_" + hex.EncodeToString(id[:])
 		o.standby = true
-		build, cancel := context.WithTimeout(ctx, 10*time.Minute)
-		defer cancel()
 		res, err := provisionMySQL(build, o, false)
 		var db *spare
 		if err == nil {
@@ -152,7 +167,7 @@ func (p *Standbys) Refill(ctx context.Context, o Options) {
 		final, e := schemaHash(o)
 		p.mu.Lock()
 		if p.projects[key] == s {
-			if err == nil && e == nil && hash == final && ctx.Err() == nil {
+			if err == nil && e == nil && hash == final && build.Err() == nil {
 				s.ready = db
 				db = nil
 			} else {
@@ -166,6 +181,23 @@ func (p *Standbys) Refill(ctx context.Context, o Options) {
 	})
 }
 
+// A replacement may already own the project slot while an older migration
+// still holds files. Drain both before the daemon unlinks the checkout.
+func (p *Standbys) CancelWorktree(root string) {
+	p.mu.Lock()
+	var wait []chan struct{}
+	for s := range p.active {
+		if s.root == root {
+			s.cancel()
+			wait = append(wait, s.done)
+		}
+	}
+	p.mu.Unlock()
+	for _, done := range wait {
+		<-done
+	}
+}
+
 func (s *spare) drop() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -175,6 +207,9 @@ func (s *spare) drop() {
 func (p *Standbys) Close() {
 	p.mu.Lock()
 	p.closed = true
+	for s := range p.active {
+		s.cancel()
+	}
 	slots := p.projects
 	p.projects = nil
 	p.mu.Unlock()

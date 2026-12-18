@@ -455,11 +455,13 @@ func (d *Daemon) start(ctx context.Context, session *session, h *Hydration, opts
 			StartedAt:    st.StartedAt,
 		}); e != nil {
 			session.running = [32]byte{}
-			_ = d.supMgr.StopWorktree(wtKey)
 			if !wake {
 				d.disarm(session)
 				d.proxySrv.ClearServices(wtKey)
+			} else {
+				d.proxySrv.FreezeTraces(wtKey)
 			}
+			_ = d.supMgr.StopWorktree(wtKey)
 			_ = d.store.DeleteServices(wtKey)
 			return nil, false, e
 		}

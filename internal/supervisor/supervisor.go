@@ -670,6 +670,8 @@ func RunBackground(ctx context.Context, command, dir string, env []string) error
 	}
 	select {
 	case <-ctx.Done():
+		_ = job.Terminate()
+		<-proc.Done()
 		return ctx.Err()
 	case <-proc.Done():
 		if code := proc.ExitCode(); code != 0 {

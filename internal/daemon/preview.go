@@ -90,6 +90,7 @@ func (p *preview) sleep() {
 	p.mu.Unlock()
 	key := p.h.Worktree.WorktreePath
 	s.running = [32]byte{}
+	p.d.proxySrv.FreezeTraces(key)
 	_ = p.d.supMgr.StopWorktree(key)
 	_ = p.d.store.DeleteServices(key)
 }

@@ -9,12 +9,14 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/niks0501/arboveil/internal/config"
+	"github.com/niks0501/arboveil/internal/supervisor"
 )
 
 func disposableMySQL(t *testing.T) (*sql.DB, Options) {
@@ -157,5 +159,49 @@ func TestMySQLStandby(t *testing.T) {
 	t.Logf("one of eight won; changed schema rejected, replenished and claimed in %s", elapsed)
 	if elapsed >= 20*time.Millisecond {
 		t.Errorf("claim time %s", elapsed)
+	}
+}
+
+// Removing a checkout must drain its migration even while it waits on a schema lock.
+func TestMySQLStandbyCancellation(t *testing.T) {
+	conn, o := disposableMySQL(t)
+	lock := o.MainEnv["DB_DATABASE"]
+	var held int
+	if e := conn.QueryRow("SELECT GET_LOCK(?,0)", lock).Scan(&held); e != nil || held != 1 {
+		t.Fatal("schema lock", e)
+	}
+	defer conn.Exec("SELECT RELEASE_LOCK(?)", lock)
+	var pool Standbys
+	defer pool.Close()
+	o.Config.MigrateCmd = "node migrate.js"
+	o.WorktreeEnv = o.MainEnv
+	script := `const fs=require('fs');fs.writeFileSync('migration.pid',String(process.pid));
+ require('child_process').execFileSync('mariadb',['--no-defaults','-h127.0.0.1','-P'+process.env.DB_PORT,'-uroot',process.env.DB_DATABASE],{input:"SELECT GET_LOCK('` + lock + `',30);"});`
+	if e := os.WriteFile(filepath.Join(o.WorktreeRoot, "migrate.js"), []byte(script), 0600); e != nil {
+		t.Fatal(e)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	pool.Refill(ctx, o)
+	var pid int
+	for pid == 0 {
+		if b, e := os.ReadFile(filepath.Join(o.WorktreeRoot, "migration.pid")); e == nil {
+			pid, _ = strconv.Atoi(string(b))
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("migration did not start")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	pool.CancelWorktree(o.WorktreeRoot)
+	if supervisor.IsPIDAlive(pid) {
+		t.Fatal("migration still owns the checkout")
+	}
+	if ctx.Err() != nil {
+		t.Fatal("migration ran until deadline")
+	}
+	if id := pool.Claim(&o); id != "" {
+		t.Fatal("cancelled standby published")
 	}
 }

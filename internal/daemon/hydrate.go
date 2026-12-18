@@ -212,6 +212,7 @@ func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Confi
 		return nil, aperr.New("LEASE_CHANGED", "clean the previous database lease before changing repository, project or database mode", "arboveil clean --json")
 	}
 	if old != nil && (old.Slug != wt.Slug || old.Project != cfg.Project) {
+		d.standbys.CancelWorktree(wtKey)
 		s := d.session(wtKey)
 		d.disarm(s)
 		s.running = [32]byte{}
@@ -267,7 +268,7 @@ func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Confi
 func (d *Daemon) dependencies(wt *gitwt.Info, cfg *config.Config, freshDeps bool, callerEnv []string) (*deps.ProvisionResult, error) {
 	d.pools.RLock()
 	defer d.pools.RUnlock()
-	depRes, err := deps.ProvisionWithEnv(d.opts.HomeDir, wt.MainRepoPath, wt.WorktreePath, cfg, freshDeps, callerEnv)
+	depRes, err := deps.ProvisionWithEnv(d.opts.HomeDir, wt.MainRepoPath, wt.WorktreePath, cfg, freshDeps, callerEnv, d.standbys.CancelWorktree)
 	if err != nil {
 		return nil, err
 	}

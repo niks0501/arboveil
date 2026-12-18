@@ -238,24 +238,38 @@ func (s *Server) SetServiceRoute(worktreeKey, project, slug, svcName string, por
 	}
 }
 
+// FreezeTraces saves deferred stderr correlations before the supervisor
+// releases the process log rings, without removing sleeping routes.
+func (s *Server) FreezeTraces(worktreeKey string) {
+	entries := s.Traces(worktreeKey, true, 0)
+	if len(entries) == 0 {
+		return
+	}
+	byID := make(map[string][]string, len(entries))
+	for _, e := range entries {
+		byID[e.ID] = e.StderrLines
+	}
+	s.mu.RLock()
+	ring := s.traces[worktreeKey]
+	s.mu.RUnlock()
+	if ring == nil {
+		return
+	}
+	ring.mu.Lock()
+	defer ring.mu.Unlock()
+	for i, e := range ring.entries {
+		if lines, ok := byID[e.ID]; ok {
+			ring.entries[i].StderrLines = lines
+		}
+	}
+}
+
 // ClearServices removes live upstream service routes for a worktree (on `down`) while keeping inbox routing.
 func (s *Server) ClearServices(worktreeKey string) {
-	// The supervisor drops its log rings on stop. Freeze correlations before retiring a route.
-	entries := s.Traces(worktreeKey, true, 0)
+	s.FreezeTraces(worktreeKey)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if wr, ok := s.byWorktree[worktreeKey]; ok {
-		if ring := s.traces[worktreeKey]; ring != nil {
-			byID := map[string][]string{}
-			for _, e := range entries {
-				byID[e.ID] = e.StderrLines
-			}
-			ring.mu.Lock()
-			for i, e := range ring.entries {
-				ring.entries[i].StderrLines = byID[e.ID]
-			}
-			ring.mu.Unlock()
-		}
 		wr.activity = nil
 		wr.Services = make(map[string]ServiceTarget)
 	}

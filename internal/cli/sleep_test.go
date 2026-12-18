@@ -47,7 +47,10 @@ golden_path="shop.sqlite"
 strategy="none"
 `)
 	mustWriteFile(t, filepath.Join(s.root, "server.js"), `const fs=require('fs'),crypto=require('crypto');
-const app=require('http').createServer((req,res)=>res.end(String(process.pid)));
+const app=require('http').createServer((req,res)=>{
+ if(req.url==='/orders'){console.error('orders ledger unavailable');res.writeHead(500);return res.end('offline')}
+ res.end(String(process.pid));
+});
 app.on('upgrade',(req,socket)=>{
  const accept=crypto.createHash('sha1').update(req.headers['sec-websocket-key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
  socket.write(['HTTP/1.1 101 Switching Protocols','Connection: Upgrade','Upgrade: websocket','Sec-WebSocket-Accept: '+accept,'',''].join(String.fromCharCode(13,10)));
@@ -132,7 +135,22 @@ app.listen(+process.env.PORT,'127.0.0.1',()=>fs.appendFileSync('starts',process.
 			}
 		}
 	}
+	req, _ := http.NewRequestWithContext(ctx, "GET", "http://"+addr+"/orders", nil)
+	req.Host = host
+	failed, e := http.DefaultClient.Do(req)
+	if e != nil {
+		t.Fatal(e)
+	}
+	failed.Body.Close()
+	if failed.StatusCode != 500 {
+		t.Fatalf("expected orders error: %d", failed.StatusCode)
+	}
 	asleep()
+	traces, e := client.Trace(ctx, s.wt, true, 1)
+	if e != nil || len(traces) != 1 || !strings.Contains(strings.Join(traces[0].StderrLines, " "), "orders ledger unavailable") {
+		t.Fatalf("sleep lost error diagnostics: %v %v", traces, e)
+	}
+	t.Log("pre-sleep 500 retained its orders ledger stderr")
 	_, page := get("localhost", "text/html")
 	_, raw := get("localhost", "application/json")
 	var data struct {
