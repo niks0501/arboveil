@@ -155,30 +155,47 @@ func (r *Runner) cmdIntegrate(args []string) error {
 		r.printUsage()
 		return nil
 	}
-	if len(args) == 2 && (args[0] == "--startup" || args[0] == "--remove-startup") {
-		wt, err := gitwt.Detect(r.Cwd)
-		if err != nil {
-			return err
+	if len(args) > 0 {
+		flag, value, inline := strings.Cut(args[0], "=")
+		if flag == "--startup" || flag == "--remove-startup" {
+			if !inline && len(args) == 2 {
+				value = args[1]
+			}
+			if strings.TrimSpace(value) == "" || strings.HasPrefix(value, "-") || inline && len(args) != 1 {
+				return aperr.New("INVALID_FLAG", flag+" requires one comma-separated host list", "arboveil integrate --help")
+			}
+			return r.integrateStartup(flag, value)
 		}
-		action := "install"
-		if args[0] == "--remove-startup" {
-			action = "remove"
-		}
-		res, err := onboarding.ManageStartup(wt, gitwt.NormalizePath(r.HomeDir), action, args[1])
-		if err != nil {
-			return err
-		}
-		states := onboarding.StartupStatus(wt, gitwt.NormalizePath(r.HomeDir))
-		if r.JSONOut {
-			r.emitJSON(map[string]any{"ok": true, "harnesses": res.Harnesses, "files_written": res.FilesWritten, "startup_action": action, "startup_worktree": wt.WorktreePath, "startup_hooks": states})
-			return nil
-		}
-		fmt.Fprintf(r.Stdout, "Startup %s in %s: %s\n", action, wt.WorktreePath, strings.Join(res.Harnesses, ", "))
-		for _, h := range states {
-			fmt.Fprintf(r.Stdout, "%s: %s, local approval=%t. %s\n", h.Host, h.State, h.Approved, h.Trust)
-		}
+	}
+	return r.integrateHarnesses(args)
+}
+
+func (r *Runner) integrateStartup(flag, value string) error {
+	wt, err := gitwt.Detect(r.Cwd)
+	if err != nil {
+		return err
+	}
+	action := "install"
+	if flag == "--remove-startup" {
+		action = "remove"
+	}
+	res, err := onboarding.ManageStartup(wt, r.HomeDir, action, value)
+	if err != nil {
+		return err
+	}
+	states := onboarding.StartupStatus(wt, r.HomeDir)
+	if r.JSONOut {
+		r.emitJSON(map[string]any{"ok": true, "harnesses": res.Harnesses, "files_written": res.FilesWritten, "startup_action": action, "startup_worktree": wt.WorktreePath, "startup_hooks": states})
 		return nil
 	}
+	fmt.Fprintf(r.Stdout, "Startup %s in %s: %s\n", action, wt.WorktreePath, strings.Join(res.Harnesses, ", "))
+	for _, h := range states {
+		fmt.Fprintf(r.Stdout, "%s: %s, local approval=%t. %s\n", h.Host, h.State, h.Approved, h.Trust)
+	}
+	return nil
+}
+
+func (r *Runner) integrateHarnesses(args []string) error {
 	var harnesses []string
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--harnesses" && i+1 < len(args) {

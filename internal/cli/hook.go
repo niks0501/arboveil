@@ -29,7 +29,10 @@ func (r *Runner) cmdHook(ctx context.Context, args []string) error {
 	}
 	event := strings.ToLower(strings.TrimSpace(args[0]))
 	rest := args[1:]
-	payload := readHookPayload(r.Stdin, r.IsTTY)
+	var payload hookPayload
+	if event == "session-start" || event == "worktree-remove" {
+		payload = readHookPayload(r.Stdin, r.IsTTY)
+	}
 	if event == "session-start" && len(rest) > 0 {
 		if len(rest) != 1 {
 			return aperr.New("INVALID_FLAG", "expected one startup host", "arboveil help")
@@ -320,14 +323,15 @@ func (r *Runner) nativeStartup(ctx context.Context, host string, p hookPayload) 
 	if err != nil || !registered(wt) {
 		return nil
 	}
-	cfg, path := onboarding.ApprovedStartup(wt, r.HomeDir, host)
+	home := gitwt.NormalizePath(r.HomeDir)
+	cfg, path := onboarding.ApprovedStartup(wt, home, host)
 	if cfg == nil {
 		return nil
 	}
 	// Atomic claim covers parallel delivery as well as a later replay. A failed
 	// hydrate can already have run project commands, so retries must be explicit.
 	name := fmt.Sprintf("startup/session-%x", sha256.Sum256([]byte(wt.WorktreePath+"\x00"+host+"\x00"+p.ID)))
-	user, err := os.OpenRoot(r.HomeDir)
+	user, err := os.OpenRoot(home)
 	if err != nil {
 		return err
 	}
@@ -342,9 +346,9 @@ func (r *Runner) nativeStartup(ctx context.Context, host string, p hookPayload) 
 	if err = f.Close(); err != nil {
 		return err
 	}
-	cfg.Proxy.Port, err = config.MachinePort(r.HomeDir, cfg.Proxy.Port)
+	cfg.Proxy.Port, err = config.MachinePort(home, cfg.Proxy.Port)
 	if err == nil {
-		_, err = daemon.Hydrate(ctx, r.HomeDir, wt, cfg, path, daemon.HydrateOptions{})
+		_, err = daemon.Hydrate(ctx, home, wt, cfg, path, daemon.HydrateOptions{})
 	}
 	if err != nil {
 		return aperr.New("STARTUP_FAILED", "startup hydration failed; check the worktree explicitly", "arboveil doctor")

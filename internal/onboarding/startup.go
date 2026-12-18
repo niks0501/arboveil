@@ -136,7 +136,7 @@ func (h Startup) edit(before []byte, action string) ([]byte, string) {
 			if name == startupKey {
 				if count == 0 {
 					if action == "remove" {
-						return before, "missing"
+						continue
 					}
 					return before, "conflict"
 				}
@@ -151,7 +151,7 @@ func (h Startup) edit(before []byte, action string) ([]byte, string) {
 				}
 				if len(keep) == 0 {
 					delete(def, "SessionStart")
-					if len(def) == 0 {
+					if len(def) == 0 || len(def) == 1 && def["enabled"] != nil {
 						delete(cfg, name)
 					}
 				} else {
@@ -224,7 +224,17 @@ func (h Startup) edit(before []byte, action string) ([]byte, string) {
 		} else {
 			hooks["SessionStart"] = kept
 		}
-		disabled = h.Host == "claude" && cfg["disableAllHooks"] == true || h.Host == "gemini" && hooks["enabled"] == false
+		disabled = h.Host == "claude" && cfg["disableAllHooks"] == true
+		if h.Host == "gemini" {
+			options, _ := cfg["hooksConfig"].(map[string]any)
+			disabled = options["enabled"] == false
+			commands, _ := options["disabled"].([]any)
+			for _, command := range commands {
+				if command == h.handler()["command"] {
+					disabled = true
+				}
+			}
+		}
 	}
 	state := "missing"
 	switch {
@@ -297,6 +307,7 @@ func startupStatus(wt *gitwt.Info, home string, cfg *config.Config, path string)
 		return list
 	}
 	defer root.Close()
+	home = gitwt.NormalizePath(home)
 	user, _ := openScope(home)
 	if user != nil {
 		defer user.Close()
@@ -322,6 +333,7 @@ func ManageStartup(wt *gitwt.Info, home, action, selection string) (*IntegrateRe
 	if action != "install" && action != "remove" {
 		return nil, invalid
 	}
+	home = gitwt.NormalizePath(home)
 	if !privateHome(wt, home) {
 		return nil, aperr.New("INTEGRATION_CONFLICT", "startup approval requires a private runtime home outside the checkout", "set ARBOVEIL_HOME outside the project")
 	}
