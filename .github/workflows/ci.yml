@@ -52,7 +52,8 @@ jobs:
       postgres:
         image: postgres:16
         env:
-          POSTGRES_PASSWORD: arboveil-ci
+          # Loopback-only throwaway server for this job: trust auth means no password literal in the repository.
+          POSTGRES_HOST_AUTH_METHOD: trust
         ports:
           - 5432:5432
         options: >-
@@ -87,7 +88,6 @@ jobs:
           CGO_ENABLED: "0"
           ARBOVEIL_TEST_MYSQL: 127.0.0.1:3306
           ARBOVEIL_TEST_POSTGRES: 127.0.0.1:5432
-          ARBOVEIL_TEST_POSTGRES_PASSWORD: arboveil-ci
         run: |
           set -o pipefail
           go test -p=1 -count=1 -v ./... | tee test.log

@@ -27,17 +27,16 @@ func disposablePostgres(t *testing.T) (*sql.DB, Options) {
 	t.Helper()
 	addr := os.Getenv("ARBOVEIL_TEST_POSTGRES")
 	if addr == "" {
-		t.Skip("set ARBOVEIL_TEST_POSTGRES and ARBOVEIL_TEST_POSTGRES_PASSWORD to a disposable loopback PostgreSQL server")
+		t.Skip("set ARBOVEIL_TEST_POSTGRES to a disposable loopback PostgreSQL server that trusts local connections")
 	}
 	host, port, e := net.SplitHostPort(addr)
 	if e != nil || host != "127.0.0.1" {
 		t.Fatal("expected 127.0.0.1:port")
 	}
-	password := os.Getenv("ARBOVEIL_TEST_POSTGRES_PASSWORD")
 	var id [8]byte
 	rand.Read(id[:])
 	base := fmt.Sprintf("shop_%s", hex.EncodeToString(id[:]))
-	admin, e := sql.Open("pgx", fmt.Sprintf("postgres://postgres:%s@%s/postgres?sslmode=disable", password, addr))
+	admin, e := sql.Open("pgx", fmt.Sprintf("postgres://postgres@%s/postgres?sslmode=disable", addr))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -63,8 +62,6 @@ func disposablePostgres(t *testing.T) (*sql.DB, Options) {
 			"DB_HOST":     host,
 			"DB_PORT":     port,
 			"DB_USERNAME": "postgres",
-			"DB_PASSWORD": password,
-			"PGPASSWORD":  password,
 		},
 		MainRepoRoot: repo,
 		WorktreeRoot: t.TempDir(),
@@ -78,7 +75,6 @@ func disposablePostgres(t *testing.T) (*sql.DB, Options) {
 func TestPostgresPgTemplateProvisionResetDrop(t *testing.T) {
 	admin, o := disposablePostgres(t)
 	ctx := context.Background()
-	password := o.MainEnv["DB_PASSWORD"]
 	addr := o.MainEnv["DB_HOST"] + ":" + o.MainEnv["DB_PORT"]
 	tplDB := SanitizeDBName(o.MainEnv["DB_DATABASE"], "tpl_"+widgetsMigrationHash)
 	wantClone := SanitizeDBName(o.MainEnv["DB_DATABASE"], o.Slug)
@@ -98,7 +94,7 @@ func TestPostgresPgTemplateProvisionResetDrop(t *testing.T) {
 	}
 	openDB := func(name string) *sql.DB {
 		t.Helper()
-		c, e := sql.Open("pgx", fmt.Sprintf("postgres://postgres:%s@%s/%s?sslmode=disable", password, addr, name))
+		c, e := sql.Open("pgx", fmt.Sprintf("postgres://postgres@%s/%s?sslmode=disable", addr, name))
 		if e != nil {
 			t.Fatal(e)
 		}
