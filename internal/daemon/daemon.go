@@ -74,6 +74,10 @@ type Daemon struct {
 	stopping     chan struct{}
 	gitContext   context.Context
 	cancelGit    context.CancelFunc
+
+	// backgroundGit keeps post-response Git checks to one process at a time
+	// across requests, because Windows process start-up is expensive.
+	backgroundGit sync.Mutex
 }
 
 // MetaPath returns the path to daemon.json inside homeDir.

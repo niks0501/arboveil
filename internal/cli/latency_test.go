@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -196,6 +197,7 @@ func TestWarmCommands(t *testing.T) {
 }
 
 // Phase 2 list returns the last Git flags immediately, even after they expire; --refresh waits for new flags.
+// Background Git checks start only after the response and never run more than one Git process at a time.
 func TestListExpiredGitSnapshot(t *testing.T) {
 	s := prepareStack(t)
 	runGitClean(t, s.root, "config", "status.showUntrackedFiles", "no")
@@ -224,6 +226,8 @@ func TestListExpiredGitSnapshot(t *testing.T) {
 	mustWriteFile(t, server, "// edited after explicit refresh\n")
 	// Pass the production TTL instead of changing the clock or mocking Git.
 	<-time.After(time.Until(before.Add(1100 * time.Millisecond)))
+	trace := t.TempDir()
+	t.Setenv("GIT_TRACE2_EVENT", trace)
 	start := time.Now()
 	cached, _ := want(s.run(t, "ls"))
 	elapsed := time.Since(start)
@@ -252,11 +256,90 @@ func TestListExpiredGitSnapshot(t *testing.T) {
 			t.Fatal("background Git check did not pick up the edit")
 		}
 	}
+	// Explicit refresh may run Git in parallel, so tracing ends before it.
+	if e := os.Setenv("GIT_TRACE2_EVENT", ""); e != nil {
+		t.Fatal(e)
+	}
+	if peak, argvs, count := peakGitOverlap(t, trace); count == 0 {
+		t.Error("background check traced no Git process")
+	} else if peak != 1 {
+		t.Errorf("background Git checks overlapped: %d processes at once among %d traced; overlapping argv: %v", peak, count, argvs)
+	}
 	mustWriteFile(t, server, string(original))
 	if at, dirty := want(s.run(t, "ls", "--refresh")); !at.After(checked) || dirty {
 		t.Fatalf("explicit refresh did not see the restored file: timestamp %v, dirty %v", at, dirty)
 	}
 	t.Logf("expired five-worktree list returned in %v; background check saw the edit and explicit refresh saw the restored file", elapsed)
+}
+
+// peakGitOverlap reads Git's trace2 event files, one per process, and returns
+// the largest number of top-level Git processes alive at once, the argv of
+// the processes alive at that moment, and how many processes were traced.
+// A process with no atexit event is treated as still running forever.
+func peakGitOverlap(t testing.TB, dir string) (int, [][]string, int) {
+	t.Helper()
+	type span struct {
+		start, end time.Time
+		argv       []string
+		ended      bool
+	}
+	spans := map[string]*span{}
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		data, err := os.ReadFile(filepath.Join(dir, f.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range bytes.Split(data, []byte("\n")) {
+			var ev struct {
+				Event string   `json:"event"`
+				Sid   string   `json:"sid"`
+				Time  string   `json:"time"`
+				Argv  []string `json:"argv"`
+			}
+			if json.Unmarshal(bytes.TrimSpace(line), &ev) != nil || strings.Contains(ev.Sid, "/") {
+				continue
+			}
+			at, err := time.Parse(time.RFC3339Nano, ev.Time)
+			if err != nil {
+				continue
+			}
+			sp := spans[ev.Sid]
+			if sp == nil {
+				sp = &span{}
+				spans[ev.Sid] = sp
+			}
+			switch ev.Event {
+			case "start":
+				sp.start, sp.argv = at, ev.Argv
+			case "atexit":
+				sp.end, sp.ended = at, true
+			}
+		}
+	}
+	var traced []*span
+	for _, sp := range spans {
+		if !sp.start.IsZero() {
+			traced = append(traced, sp)
+		}
+	}
+	peak := 0
+	var peakArgv [][]string
+	for _, a := range traced {
+		var alive [][]string
+		for _, b := range traced {
+			if !b.start.After(a.start) && (!b.ended || b.end.After(a.start)) {
+				alive = append(alive, b.argv)
+			}
+		}
+		if len(alive) > peak {
+			peak, peakArgv = len(alive), alive
+		}
+	}
+	return peak, peakArgv, len(traced)
 }
 
 func BenchmarkWarmCommands(b *testing.B) {

@@ -1,12 +1,14 @@
 package gitwt
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func runGitTest(t *testing.T, dir string, args ...string) string {
@@ -110,5 +112,38 @@ func TestWorktreeLifecycleAndUnpushedDetection(t *testing.T) {
 	}
 	if _, err := FindWorktree(repoDir, "feat/launcher"); err == nil {
 		t.Fatalf("expected FindWorktree to fail after RemoveWorktree")
+	}
+}
+
+// The background dirty check must not rewrite the index, because holding index.lock broke a concurrent git switch.
+func TestIsDirtyLeavesIndexUnwritten(t *testing.T) {
+	dir := t.TempDir()
+	runGitTest(t, dir, "init", "-b", "main")
+	runGitTest(t, dir, "config", "user.name", "Arboveil Test")
+	runGitTest(t, dir, "config", "user.email", "test@arboveil.local")
+	file := filepath.Join(dir, "tracked.txt")
+	if err := os.WriteFile(file, []byte("content\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, dir, "add", "tracked.txt")
+	runGitTest(t, dir, "commit", "-m", "initial")
+	earlier := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(file, earlier, earlier); err != nil {
+		t.Fatal(err)
+	}
+	index := filepath.Join(dir, ".git", "index")
+	before, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if IsDirty(context.Background(), dir) {
+		t.Fatal("unchanged content reported dirty")
+	}
+	after, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("IsDirty rewrote the git index")
 	}
 }

@@ -37,7 +37,7 @@ func TestExplicitGitRefreshCancelsBackground(t *testing.T) {
 		defer close(finished)
 		// Pause the already-claimed slot until Git would observe cancellation.
 		<-bg.Done()
-		snap.update(bg, prior)
+		snap.update(bg, prior, false)
 	}(item)
 	defer func() { cancelBackground(); <-finished }()
 
