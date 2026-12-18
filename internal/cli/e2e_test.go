@@ -60,7 +60,7 @@ func runCLI(t *testing.T, bin, cwd, homeDir string, args ...string) (int, string
 	return code, stdout.String(), stderr.String()
 }
 
-func runGitClean(t *testing.T, dir string, args ...string) string {
+func runGitClean(t testing.TB, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
@@ -86,7 +86,7 @@ func runGitClean(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func pickFreePort(t *testing.T) int {
+func pickFreePort(t testing.TB) int {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -299,9 +299,9 @@ block_live_keys = true
 		InboxURL   string `json:"inbox_url"`
 		WebhookURL string `json:"webhook_url"`
 		SMTPPort   int    `json:"smtp_port"`
-		RedisDB   int    `json:"redis_db"`
-		HydrateMS int64  `json:"hydrate_ms"`
-		Database  struct {
+		RedisDB    int    `json:"redis_db"`
+		HydrateMS  int64  `json:"hydrate_ms"`
+		Database   struct {
 			DBPath string `json:"db_path"`
 		} `json:"database"`
 		Services []struct {
@@ -438,6 +438,19 @@ block_live_keys = true
 		}
 		_ = r.Body.Close()
 	}
+	// The one-shot status contract includes captured side effects and correlated 5xx logs.
+	code, out, errOut = runCLI(t, bin, wtDirs[0], homeDir, "status", "--json")
+	var status struct {
+		Unread int `json:"inbox_unread"`
+		Recent []struct {
+			Status int
+			Stderr []string `json:"stderr_lines"`
+		} `json:"recent_5xx"`
+	}
+	if e := json.Unmarshal([]byte(out), &status); code != 0 || e != nil || status.Unread != 2 || len(status.Recent) != 1 || status.Recent[0].Status != 500 || !strings.Contains(strings.Join(status.Recent[0].Stderr, " "), "checkoutToken is not defined") {
+		t.Fatalf("incomplete status: %s / %s (%v)", out, errOut, e)
+	}
+
 	code, out, errOut = runCLI(t, bin, wtDirs[0], homeDir, "inbox", "--json")
 	if code != 0 {
 		t.Fatalf("inbox failed: %s / %s", out, errOut)
@@ -446,7 +459,40 @@ block_live_keys = true
 		t.Fatalf("expected both SMTP email and webhook in inbox JSON, got:\n%s", out)
 	}
 
-	// Clean worktrees 1..4 cleanly, then simulate an abrupt external `git worktree remove --force` on wt-5 and verify orphan GC reaps its PID!
+	code, out, errOut = runCLI(t, bin, wtDirs[0], homeDir, "status", "--json")
+	status.Unread = -1
+	if e := json.Unmarshal([]byte(out), &status); code != 0 || e != nil || status.Unread != 0 {
+		t.Fatalf("inbox listing did not mark captures read: %s / %s (%v)", out, errOut, e)
+	}
+
+	// Replace the old branch clone, as selected in review, without affecting the golden seed.
+	runGitClean(t, wtDirs[0], "switch", "--detach")
+	code, out, errOut = runCLI(t, bin, wtDirs[0], homeDir, "hydrate", "--json")
+	var replacement struct {
+		Database struct {
+			DBPath string `json:"db_path"`
+		}
+	}
+	if e := json.Unmarshal([]byte(out), &replacement); code != 0 || e != nil || replacement.Database.DBPath == "" || replacement.Database.DBPath == results[0].Database.DBPath {
+		t.Fatalf("no replacement clone: %s / %s (%v)", out, errOut, e)
+	}
+	if _, e := os.Stat(results[0].Database.DBPath); !os.IsNotExist(e) {
+		t.Fatalf("old clone was not retired: %v", e)
+	}
+	replacementDB, e := sql.Open("sqlite", replacement.Database.DBPath)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer replacementDB.Close()
+	var seed string
+	e = replacementDB.QueryRow("SELECT body FROM notes WHERE id=1").Scan(&seed)
+	replacementDB.Close()
+	if e != nil || seed != "golden-seed" {
+		t.Fatalf("replacement seed %q: %v", seed, e)
+	}
+
+	// Clean worktrees 1..4 and verify orphan GC stops the remaining process.
+
 	for i := 0; i < 4; i++ {
 		c, o, eo := runCLI(t, bin, wtDirs[i], homeDir, "clean", "--json")
 		if c != 0 {
@@ -497,7 +543,7 @@ func localhostHTTPClient() *http.Client {
 	}
 }
 
-func mustWriteFile(t *testing.T, p, content string) {
+func mustWriteFile(t testing.TB, p, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)

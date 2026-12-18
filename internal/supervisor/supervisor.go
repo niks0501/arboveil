@@ -121,14 +121,14 @@ type worktreeGroup struct {
 
 // StartOptions configures launching all services of a worktree.
 type StartOptions struct {
-	WorktreeKey    string
-	WorktreePath   string
-	Project        string
-	Slug           string
-	ProxyPort      int
-	Config         *config.Config
-	BaseEnv        map[string]string
-	Timeout        time.Duration
+	WorktreeKey  string
+	WorktreePath string
+	Project      string
+	Slug         string
+	ProxyPort    int
+	Config       *config.Config
+	BaseEnv      map[string]string
+	Timeout      time.Duration
 }
 
 // Manager supervises all worktree process trees inside the arboveil daemon.
@@ -191,12 +191,10 @@ func (m *Manager) StartWorktree(ctx context.Context, opts StartOptions) ([]Servi
 	if err != nil {
 		return nil, err
 	}
+	_ = m.StopWorktree(opts.WorktreeKey)
 	if len(order) == 0 {
 		return []ServiceStatus{}, nil
 	}
-
-	// Cleanly tear down any existing processes for this worktree before starting fresh.
-	_ = m.StopWorktree(opts.WorktreeKey)
 
 	job, err := newWorktreeJob()
 	if err != nil {
@@ -219,19 +217,41 @@ func (m *Manager) StartWorktree(ctx context.Context, opts StartOptions) ([]Servi
 		serviceOrigins[name] = fmt.Sprintf("http://%s.%s.%s.localhost:%d", name, opts.Slug, opts.Project, opts.ProxyPort)
 	}
 
-	var startedStatuses []ServiceStatus
+	// ServiceOrder guarantees that each dependency's depth is known before its consumers.
+	depth := map[string]int{}
+	var waves [][]string
 	for _, name := range order {
-		svcCfg := opts.Config.Services[name]
-		status, serr := m.startServiceWithRetry(ctx, grp, opts, name, svcCfg, origin, serviceOrigins)
-		if serr != nil {
-			// Roll back the entire worktree group on startup failure so no partial zombie services remain.
-			_ = m.StopWorktree(opts.WorktreeKey)
-			return nil, serr
+		level := 0
+		for _, dep := range opts.Config.Services[name].DependsOn {
+			level = max(level, depth[dep]+1)
 		}
-		startedStatuses = append(startedStatuses, status)
+		depth[name] = level
+		if level == len(waves) {
+			waves = append(waves, nil)
+		}
+		waves[level] = append(waves[level], name)
 	}
-
-	return startedStatuses, nil
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	for _, wave := range waves {
+		var wg sync.WaitGroup
+		var first error
+		var once sync.Once
+		for _, name := range wave {
+			wg.Go(func() {
+				_, err := m.startServiceWithRetry(ctx, grp, opts, name, opts.Config.Services[name], origin, serviceOrigins)
+				if err != nil {
+					once.Do(func() { first = err; cancel() })
+				}
+			})
+		}
+		wg.Wait()
+		if first != nil {
+			_ = m.StopWorktree(opts.WorktreeKey)
+			return nil, first
+		}
+	}
+	return m.ServiceStatuses(opts.WorktreeKey), nil
 }
 
 func (m *Manager) startServiceWithRetry(
@@ -369,7 +389,7 @@ func (m *Manager) launchAndProbe(
 			"service":   name,
 			"probe":     expandedReady,
 			"log_tail":  tailText,
-			"exit_code": proc.ExitCode(),
+			"exit_code": processExitCode(proc),
 		})
 	}
 
@@ -430,7 +450,8 @@ func waitReady(ctx context.Context, proc *managedProcess, ring *logRing, probe s
 	}
 
 	client := &http.Client{Timeout: 1500 * time.Millisecond}
-	ticker := time.NewTicker(40 * time.Millisecond)
+	delay := 5 * time.Millisecond
+	ticker := time.NewTimer(delay)
 	defer ticker.Stop()
 
 	for {
@@ -442,6 +463,8 @@ func waitReady(ctx context.Context, proc *managedProcess, ring *logRing, probe s
 		case <-probeCtx.Done():
 			return fmt.Errorf("timed out after %s waiting for readiness probe %q", timeout, probe)
 		case <-ticker.C:
+			delay = min(delay*2, 40*time.Millisecond)
+			ticker.Reset(delay)
 			switch {
 			case strings.HasPrefix(probe, "http://") || strings.HasPrefix(probe, "https://"):
 				req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, probe, nil)
@@ -603,5 +626,26 @@ func (m *Manager) StderrWindow(worktreeKey, service string, from, to time.Time) 
 func (m *Manager) RunningWorktreeCount() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return len(m.groups)
+	n := 0
+	for _, g := range m.groups {
+		for _, s := range g.services {
+			select {
+			case <-s.proc.Done():
+				continue
+			default:
+				n++
+			}
+			break
+		}
+	}
+	return n
+}
+
+func processExitCode(proc *managedProcess) int {
+	select {
+	case <-proc.Done():
+		return proc.ExitCode()
+	default:
+		return -1
+	}
 }

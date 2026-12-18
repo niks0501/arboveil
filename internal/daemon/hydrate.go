@@ -1,0 +1,260 @@
+package daemon
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/niks0501/arboveil/internal/aperr"
+	"github.com/niks0501/arboveil/internal/config"
+	"github.com/niks0501/arboveil/internal/db"
+	"github.com/niks0501/arboveil/internal/deps"
+	"github.com/niks0501/arboveil/internal/envfile"
+	"github.com/niks0501/arboveil/internal/gitwt"
+	"github.com/niks0501/arboveil/internal/proxy"
+	"github.com/niks0501/arboveil/internal/shell"
+	"github.com/niks0501/arboveil/internal/state"
+	"github.com/niks0501/arboveil/internal/supervisor"
+)
+
+type Hydration struct {
+	Reused            bool                       `json:"reused"`
+	Services          []supervisor.ServiceStatus `json:"services"`
+	Worktree          *gitwt.Info                `json:"worktree"`
+	Config            *config.Config             `json:"-"`
+	ConfigPath        string                     `json:"config_path"`
+	ProxyPort         int                        `json:"proxy_port"`
+	Origin            string                     `json:"origin"`
+	InboxURL          string                     `json:"inbox_url"`
+	WebhookURL        string                     `json:"webhook_url"`
+	SMTPPort          int                        `json:"smtp_port"`
+	RedisDB           int                        `json:"redis_db"`
+	StoragePath       string                     `json:"storage_path,omitempty"`
+	Database          *db.Result                 `json:"database"`
+	Deps              *deps.ProvisionResult      `json:"deps"`
+	EnvFiles          []*envfile.RewriteResult   `json:"env_files"`
+	DurationMS        int64                      `json:"duration_ms"`
+	MergedEnv         map[string]string          `json:"merged_env"`
+	BrowserProfileDir string                     `json:"browser_profile_dir"`
+}
+
+func (d *Daemon) provision(ctx context.Context, wt *gitwt.Info, cfg *config.Config, cfgPath string, freshDeps bool, callerEnv []string) (*Hydration, error) {
+
+	for _, pair := range callerEnv {
+		if k, v, ok := strings.Cut(pair, "="); ok {
+			d.masker.AddEnv(k, v)
+		}
+	}
+	// Read main .env early for DB credentials and register any secrets in the masker.
+	mainEnv := envfile.Load(wt.MainRepoPath, cfg.Env.Files, d.masker)
+	proxyPort := d.meta.ProxyPort
+	rec, err := d.register(ctx, wt, cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	origin, inboxURL := rec.Origin, rec.InboxURL
+	webhookURL := proxy.LoopbackWebhookURL(proxyPort, cfg.Project, wt.Slug)
+
+	serviceOrigins := make(map[string]string, len(cfg.Services))
+	for name := range cfg.Services {
+		serviceOrigins[name] = fmt.Sprintf("http://%s.%s.%s.localhost:%d", name, wt.Slug, cfg.Project, proxyPort)
+	}
+	depRes, err := d.dependencies(wt, cfg, freshDeps, callerEnv)
+	if err != nil {
+		return nil, err
+	}
+	storagePath := ""
+	if cfg.Guard.StorageIsolate {
+		storagePath = filepath.Join(wt.WorktreePath, ".arboveil", "storage")
+		_ = os.MkdirAll(storagePath, 0o755)
+	}
+	_, _, plannedDBEnv := db.ResolveTarget(db.Options{
+		MainRepoRoot: wt.MainRepoPath,
+		WorktreeRoot: wt.WorktreePath,
+		Project:      cfg.Project,
+		Slug:         wt.Slug,
+		Config:       cfg.Database,
+		MainEnv:      mainEnv,
+	})
+	rctx := envfile.RewriteContext{
+		WorktreeSlug:   wt.Slug,
+		Origin:         origin,
+		ServiceOrigins: serviceOrigins,
+		DBDatabase:     plannedDBEnv,
+		MailHost:       "127.0.0.1",
+		MailPort:       rec.SMTPPort,
+		InboxURL:       inboxURL,
+		WebhookURL:     webhookURL,
+		RedisDB:        rec.RedisDB,
+		StoragePath:    storagePath,
+	}
+	var envResults []*envfile.RewriteResult
+	for _, rel := range cfg.Env.Files {
+		if wt.IsMain {
+			envResults = append(envResults, &envfile.RewriteResult{
+				File:    rel,
+				Source:  "skipped (main checkout preserved untouched)",
+				Skipped: true,
+			})
+			continue
+		}
+		er, err := envfile.IsolateFile(wt.MainRepoPath, wt.WorktreePath, rel, cfg, rctx, d.masker)
+		if err != nil {
+			return nil, aperr.Wrap(err, "ENV_ISOLATE_FAILED", fmt.Sprintf("failed to isolate %s: %v", rel, err), "check [env] settings in arboveil.toml")
+		}
+		envResults = append(envResults, er)
+	}
+	// Migration commands read the on-disk .env, so publish the isolated target before provisioning.
+	wtEnv := envfile.Load(wt.WorktreePath, cfg.Env.Files, d.masker)
+	dbRes, err := db.Provision(ctx, db.Options{
+		MainRepoRoot: wt.MainRepoPath,
+		WorktreeRoot: wt.WorktreePath,
+		Project:      cfg.Project,
+		Slug:         wt.Slug,
+		Config:       cfg.Database,
+		MainEnv:      mainEnv,
+		WorktreeEnv:  wtEnv, CallerEnv: callerEnv,
+	}, false)
+	if err != nil {
+		return nil, err
+	}
+	if !wt.IsMain {
+		rec.DBMode = dbRes.Mode
+		rec.DBName = dbRes.DBName
+		rec.DBPath = dbRes.DBPath
+		rec.GoldenPath = dbRes.GoldenPath
+
+		endpoint, e := db.Endpoint(db.Options{Config: cfg.Database, MainEnv: mainEnv, Project: cfg.Project})
+		if e != nil {
+			return nil, e
+		}
+		rec.Source = &state.CleanupSource{Files: cfg.Env.Files, Key: cfg.Database.EnvKey, Endpoint: endpoint, ConfigPath: cfgPath, ExplicitDSN: cfg.Database.DSN != ""}
+		saved, e := d.store.UpsertWorktree(ctx, *rec)
+		rec = &saved
+		if e != nil {
+			return nil, e
+		}
+	}
+	wtEnv["ORIGIN"] = origin
+	wtEnv["ARBOVEIL_ORIGIN"] = origin
+	wtEnv["ARBOVEIL_INBOX_URL"] = inboxURL
+	wtEnv["ARBOVEIL_WEBHOOK_URL"] = webhookURL
+	wtEnv["ARBOVEIL_WORKTREE"] = wt.Slug
+	if rec.SMTPPort > 0 {
+		wtEnv["MAIL_HOST"] = "127.0.0.1"
+		wtEnv["MAIL_PORT"] = strconv.Itoa(rec.SMTPPort)
+	}
+	if rec.RedisDB > 0 {
+		wtEnv["REDIS_DB"] = strconv.Itoa(rec.RedisDB)
+	}
+	if dbRes.EnvValue != "" && cfg.Database.EnvKey != "" {
+		wtEnv[cfg.Database.EnvKey] = dbRes.EnvValue
+	}
+
+	for _, hook := range cfg.Hooks.PostHydrate {
+		if err := shell.RunWithEnv(wt.WorktreePath, hook, wtEnv, callerEnv); err != nil {
+			return nil, aperr.Wrap(err, "POST_HYDRATE_HOOK_FAILED", fmt.Sprintf("post_hydrate hook failed (%s): %v", hook, err), hook)
+		}
+	}
+
+	profile := filepath.Join(wt.WorktreePath, ".arboveil", "browser-profile")
+	if err = os.MkdirAll(profile, 0700); err != nil {
+		return nil, err
+	}
+	return &Hydration{
+		Worktree:    wt,
+		Config:      cfg,
+		ConfigPath:  cfgPath,
+		ProxyPort:   proxyPort,
+		Origin:      origin,
+		InboxURL:    inboxURL,
+		WebhookURL:  webhookURL,
+		SMTPPort:    rec.SMTPPort,
+		RedisDB:     rec.RedisDB,
+		StoragePath: storagePath,
+		Database:    dbRes,
+		Deps:        depRes,
+		EnvFiles:    envResults,
+
+		MergedEnv:         wtEnv,
+		BrowserProfileDir: profile,
+	}, nil
+}
+
+func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Config) (*state.WorktreeRecord, error) {
+	wtKey := wt.WorktreePath
+	old, err := d.store.GetWorktree(wtKey)
+	if err != nil {
+		return nil, err
+	}
+	if old != nil && old.DBName != "" {
+		if old.Project != cfg.Project || config.DatabaseMode(old.DBMode) != cfg.Database.Mode || !gitwt.PathEqual(old.MainRepoPath, wt.MainRepoPath) {
+			return nil, aperr.New("LEASE_CHANGED", "clean the previous database lease before changing repository, project or database mode", "arboveil clean --json")
+		}
+		if old.Slug != wt.Slug {
+			if err := d.supMgr.StopWorktree(wtKey); err != nil {
+				return nil, err
+			}
+			d.proxySrv.ClearServices(wtKey)
+			if err := d.store.DeleteServices(wtKey); err != nil {
+				return nil, err
+			}
+			if err := d.drop(ctx, *old); err != nil {
+				return nil, aperr.Wrap(err, "LEASE_REPLACE_FAILED", "could not safely retire the old branch database: "+err.Error(), "restore the original database settings and retry hydrate")
+			}
+		}
+	}
+	smtpPort, err := d.sinkMgr.EnsureSMTP(wtKey)
+	if err != nil {
+		return nil, err
+	}
+
+	origin := fmt.Sprintf("http://%s.%s.localhost:%d", wt.Slug, cfg.Project, d.meta.ProxyPort)
+	inboxURL := fmt.Sprintf("http://inbox.%s.%s.localhost:%d", wt.Slug, cfg.Project, d.meta.ProxyPort)
+	d.proxySrv.RegisterWorktree(wtKey, cfg.Project, wt.Slug)
+
+	if old != nil && old.Slug == wt.Slug && old.Project == cfg.Project && old.SMTPPort == smtpPort && old.Origin == origin {
+		return old, nil
+	}
+	rec, err := d.store.UpsertWorktree(ctx, state.WorktreeRecord{
+		WorktreePath: wtKey,
+		MainRepoPath: wt.MainRepoPath,
+		Project:      cfg.Project,
+		Slug:         wt.Slug,
+		Branch:       wt.Branch,
+		Origin:       origin,
+		InboxURL:     inboxURL,
+		SMTPPort:     smtpPort,
+		DBMode:       cfg.Database.Mode,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return &rec, nil
+}
+
+// Keep publication and pinning atomic with respect to eviction, not migrations or readiness.
+func (d *Daemon) dependencies(wt *gitwt.Info, cfg *config.Config, freshDeps bool, callerEnv []string) (*deps.ProvisionResult, error) {
+	d.pools.RLock()
+	defer d.pools.RUnlock()
+	depRes, err := deps.ProvisionWithEnv(d.opts.HomeDir, wt.MainRepoPath, wt.WorktreePath, cfg, freshDeps, callerEnv)
+	if err != nil {
+		return nil, err
+	}
+
+	var pools []string
+	for _, p := range depRes.Paths {
+		if p.PoolPath != "" {
+			pools = append(pools, filepath.Base(filepath.Dir(p.PoolPath)))
+		}
+	}
+	if e := d.store.TrackPools(wt.WorktreePath, pools); e != nil {
+		return nil, e
+	}
+	return depRes, nil
+}

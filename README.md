@@ -75,6 +75,7 @@ arboveil doctor --json
 
 # Hydrate and start services inside a git worktree
 arboveil up --json
+arboveil status --json
 
 # Inspect logs, 5xx traces, captured emails/webhooks, and reset DB
 arboveil logs --json
@@ -92,9 +93,6 @@ arboveil clean --json
 ```toml
 version = 2
 project = "myapp"
-
-[proxy]
-port = 1355
 
 [env]
 files = [".env"]
@@ -119,7 +117,7 @@ paths = ["node_modules", "vendor"]
 lockfiles = ["package-lock.json", "composer.lock"]
 
 [database]
-mode = "mysql-pool" # none | sqlite-backup | pg-template | mysql-pool
+mode = "mysql" # none | sqlite-backup | pg-template | mysql
 env_key = "DB_DATABASE"
 migrate_cmd = "php artisan migrate --seed --force"
 
@@ -130,3 +128,22 @@ redis_isolate = true
 storage_isolate = true
 block_live_keys = true
 ```
+
+## Repeated commands and cleanup
+
+- `hydrate --json` and `up --json` each use one authenticated daemon request when warm. Hydration checks file sizes and nanosecond modification times, including the source and generated env files, dependency lockfiles and manifest. Use `--fresh-deps` to bypass reuse after changes that preserve timestamps. Explicit hydration still runs configured hooks. Hooks, migrations and installs inherit the invoking shell’s environment, passed over the authenticated local connection.
+- `up --json` reports `reused: true` when it reuses a running stack with the same configuration and environment. Use `up --restart` after changing application code that does not hot-reload. Independent services start together; each dependency wave waits for readiness. Windows launches plain executables directly, retaining the shell for scripts and shell operators.
+- `status --json` returns the current lease, services, origins, database, up to five recent 5xx traces with matching stderr, unread inbox count and `browser_profile_dir` without starting application services. Pass this directory to the browser as its user data directory. Close the browser before `clean`: the profile is temporary and lives under `.arboveil`.
+- `ls --json` reconciles orphaned worktrees and fetches service status in one request. It returns the last completed Git dirty and merged checks immediately and refreshes snapshots older than one second in the background. If a branch has not been checked, `git_checked_at` is absent and the flags are not yet known. Use `ls --refresh` to wait for a new check before acting on branch state.
+- `gc --deps --keep 3` retains the three most recently used **unused** pools and all live pools. Without `--keep`, it removes all unused pools. Background cleanup removes unused pools after 30 days and evicts the oldest unused pools when total size exceeds 5 GB. `clean` removes only the current lease and its managed resources. The daemon alone writes `state.db`, restores SMTP port reservations on startup (or assigns a new port if occupied) and can exit after inactivity when no services or exec children are active and no unread captures remain. Captures reset the idle timer; listing the inbox marks its messages read, allowing it to exit after inactivity.
+- Switching branches in a database-backed worktree replaces its old isolated copy after verifying the original target. Local changes in that old copy do not carry over.
+- Keep database credentials in the main checkout's env files. Cleanup records the server identity and env source, not passwords. If an explicit DSN disappears with the configuration or the server no longer matches, restore the original settings so cleanup can retry safely.
+- `doctor --json` exits 1 for failures, including invalid hook JSON, broken junction writes and unreachable configured databases. Wildcard DNS can differ between the browser and OS, so a failed OS lookup is a warning.
+
+### Shared proxy settings
+
+Set `ARBOVEIL_PROXY_PORT` or put `[proxy]` and `port = 1355` on separate lines in `~/.arboveil/config.toml` (under `ARBOVEIL_HOME` if set). The environment takes precedence. Legacy project ports are only a fallback when starting the daemon. Restart the daemon after changing the port. `[env].ports` is deprecated and ignored; use `${PORT}` in service commands and `${ORIGIN}` in env rewrites.
+
+### Measuring warm paths
+
+Run `go test -bench . -run '^$' ./internal/cli ./internal/proxy` for benchmarks. On an idle development machine with Git and Node, set `ARBOVEIL_LATENCY=1` and run `go test -v -count=1 -run 'TestWarmCommands|TestLoopbackOverhead' ./internal/cli ./internal/proxy` to enforce timing budgets. The CI gate runs packages serially and enforces relaxed timing budgets: 2 ms detection, 25 ms hydration and reuse, 50 ms list, and 1 ms proxy overhead. The warm test measures the Go command runner, including JSON and loopback RPC, without OS process launch. It targets medians below 0.5 ms for cached detection, 12 ms for hydration, 15 ms for service reuse and 40 ms for a five-worktree list with current or expired Git snapshots (not `ls --refresh`). The proxy test reports the direct and routed p99 for each of five fixed sample windows and budgets their median delta in CI. The strict run instead budgets the aggregate p99 delta at 0.5 ms.

@@ -19,33 +19,35 @@ const maxMessagesPerWorktree = 200
 
 // Message represents a captured outbound email or HTTP webhook for a worktree.
 type Message struct {
-	ID         string            `json:"id"`
-	Kind       string            `json:"kind"` // "email" | "webhook"
-	Worktree   string            `json:"worktree"`
-	Timestamp  string            `json:"timestamp"`
-	From       string            `json:"from,omitempty"`
-	To         []string          `json:"to,omitempty"`
-	Subject    string            `json:"subject,omitempty"`
-	Method     string            `json:"method,omitempty"`
-	Path       string            `json:"path,omitempty"`
-	Headers    map[string]string `json:"headers,omitempty"`
-	Body       string            `json:"body"`
-	SizeBytes  int               `json:"size_bytes"`
+	ID        string            `json:"id"`
+	Kind      string            `json:"kind"` // "email" | "webhook"
+	Worktree  string            `json:"worktree"`
+	Timestamp string            `json:"timestamp"`
+	From      string            `json:"from,omitempty"`
+	To        []string          `json:"to,omitempty"`
+	Subject   string            `json:"subject,omitempty"`
+	Method    string            `json:"method,omitempty"`
+	Path      string            `json:"path,omitempty"`
+	Headers   map[string]string `json:"headers,omitempty"`
+	Body      string            `json:"body"`
+	SizeBytes int               `json:"size_bytes"`
 }
 
 type worktreeInbox struct {
-	mu       sync.Mutex
-	listener net.Listener
-	port     int
-	messages []Message
-	seq      int64
+	mu          sync.Mutex
+	listener    net.Listener
+	port        int
+	messages    []Message
+	seq         int64
+	readThrough int64
 }
 
 // Manager hosts embedded local SMTP servers and HTTP webhook catchers scoped per worktree.
 type Manager struct {
-	mu      sync.Mutex
-	inboxes map[string]*worktreeInbox // worktreeKey -> inbox
-	masker  *redact.Masker
+	BeginCapture func() func()
+	mu           sync.Mutex
+	inboxes      map[string]*worktreeInbox // worktreeKey -> inbox
+	masker       *redact.Masker
 }
 
 // NewManager creates a new side-effect sink manager.
@@ -60,7 +62,8 @@ func NewManager(masker *redact.Masker) *Manager {
 }
 
 // EnsureSMTP ensures a worktree has a dedicated loopback SMTP listener and returns its port.
-func (m *Manager) EnsureSMTP(worktreeKey string) (int, error) {
+func (m *Manager) EnsureSMTP(worktreeKey string) (int, error) { return m.BindSMTP(worktreeKey, 0) }
+func (m *Manager) BindSMTP(worktreeKey string, preferred int) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -68,7 +71,10 @@ func (m *Manager) EnsureSMTP(worktreeKey string) (int, error) {
 		return ib.port, nil
 	}
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", preferred))
+	if err != nil && preferred != 0 {
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
+	}
 	if err != nil {
 		return 0, fmt.Errorf("failed to bind local SMTP sink: %w", err)
 	}
@@ -123,8 +129,8 @@ func (m *Manager) Close() {
 	}
 }
 
-// Messages returns captured messages for worktreeKey (newest first).
-func (m *Manager) Messages(worktreeKey string) []Message {
+// ReadMessages marks the returned snapshot read without deleting it.
+func (m *Manager) ReadMessages(worktreeKey string) []Message {
 	m.mu.Lock()
 	ib, ok := m.inboxes[worktreeKey]
 	m.mu.Unlock()
@@ -133,6 +139,7 @@ func (m *Manager) Messages(worktreeKey string) []Message {
 	}
 	ib.mu.Lock()
 	defer ib.mu.Unlock()
+	ib.readThrough = ib.seq
 	out := make([]Message, len(ib.messages))
 	for i := range ib.messages {
 		out[len(ib.messages)-1-i] = ib.messages[i]
@@ -150,10 +157,32 @@ func (m *Manager) Clear(worktreeKey string) {
 	}
 	ib.mu.Lock()
 	ib.messages = nil
+	ib.readThrough = ib.seq
 	ib.mu.Unlock()
 }
 
-func (m *Manager) appendMessage(worktreeKey string, msg Message) {
+func (m *Manager) HasUnread() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, ib := range m.inboxes {
+		ib.mu.Lock()
+		unread := ib.unread() > 0
+		ib.mu.Unlock()
+		if unread {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Manager) appendMessage(worktreeKey string, msg Message) bool {
+	if m.BeginCapture != nil {
+		done := m.BeginCapture()
+		if done == nil {
+			return false
+		}
+		defer done()
+	}
 	m.mu.Lock()
 	ib, ok := m.inboxes[worktreeKey]
 	if !ok {
@@ -177,6 +206,7 @@ func (m *Manager) appendMessage(worktreeKey string, msg Message) {
 	} else {
 		ib.messages = append(ib.messages, msg)
 	}
+	return true
 }
 
 func (m *Manager) acceptSMTP(worktreeKey string, ln net.Listener) {
@@ -218,7 +248,7 @@ func (m *Manager) handleSMTPConn(worktreeKey string, conn net.Conn) {
 				rawBody := strings.Join(dataLines, "\n")
 				headers, body := splitMailHeaders(rawBody)
 				subject := headers["Subject"]
-				m.appendMessage(worktreeKey, Message{
+				accepted := m.appendMessage(worktreeKey, Message{
 					Kind:      "email",
 					From:      from,
 					To:        append([]string(nil), to...),
@@ -231,6 +261,10 @@ func (m *Manager) handleSMTPConn(worktreeKey string, conn net.Conn) {
 				to = nil
 				dataLines = nil
 				inData = false
+				if !accepted {
+					writeLine("451 4.3.2 sink shutting down")
+					return
+				}
 				writeLine("250 2.0.0 OK captured by arboveil sink")
 				continue
 			}
@@ -342,7 +376,7 @@ func (m *Manager) ServeHTTP(worktreeKey, displaySlug, project string, w http.Res
 		for k, vals := range r.Header {
 			hdrs[k] = strings.Join(vals, ", ")
 		}
-		m.appendMessage(worktreeKey, Message{
+		accepted := m.appendMessage(worktreeKey, Message{
 			Kind:      "webhook",
 			Method:    r.Method,
 			Path:      r.URL.RequestURI(),
@@ -351,6 +385,10 @@ func (m *Manager) ServeHTTP(worktreeKey, displaySlug, project string, w http.Res
 			SizeBytes: len(bodyBytes),
 		})
 		w.Header().Set("Content-Type", "application/json")
+		if !accepted {
+			http.Error(w, "sink shutting down", http.StatusServiceUnavailable)
+			return
+		}
 		w.WriteHeader(http.StatusAccepted)
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"ok":       true,
@@ -368,7 +406,7 @@ func (m *Manager) ServeHTTP(worktreeKey, displaySlug, project string, w http.Res
 			"worktree":  displaySlug,
 			"project":   project,
 			"smtp_port": m.SMTPPort(worktreeKey),
-			"messages":  m.Messages(worktreeKey),
+			"messages":  m.ReadMessages(worktreeKey),
 		})
 		return
 	}
@@ -381,7 +419,7 @@ func (m *Manager) ServeHTTP(worktreeKey, displaySlug, project string, w http.Res
 	}
 
 	// Render the clean local Inbox HTML UI
-	msgs := m.Messages(worktreeKey)
+	msgs := m.ReadMessages(worktreeKey)
 	emailCount := 0
 	webhookCount := 0
 	for _, msg := range msgs {
@@ -491,3 +529,19 @@ var inboxTemplate = template.Must(template.New("inbox").Parse(`<!doctype html>
 </body>
 </html>
 `))
+
+func (ib *worktreeInbox) unread() int {
+	return int(min(ib.seq-ib.readThrough, int64(len(ib.messages))))
+}
+
+func (m *Manager) Unread(key string) int {
+	m.mu.Lock()
+	ib := m.inboxes[key]
+	m.mu.Unlock()
+	if ib == nil {
+		return 0
+	}
+	ib.mu.Lock()
+	defer ib.mu.Unlock()
+	return ib.unread()
+}

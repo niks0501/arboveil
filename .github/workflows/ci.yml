@@ -23,6 +23,7 @@ jobs:
           CGO_ENABLED: "0"
         run: go build ./cmd/arboveil
       - name: Test
+        # Avoid cross-package contention during the loopback latency measurement.
         env:
           CGO_ENABLED: "0"
-        run: go test -count=1 ./...
+        run: go test -p=1 -count=1 ./...

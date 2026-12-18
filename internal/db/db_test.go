@@ -20,6 +20,10 @@ func TestSQLiteOnlineBackupUnderActiveWALWritesAndReset(t *testing.T) {
 	mainDir := t.TempDir()
 	wt1 := t.TempDir()
 	wt2 := t.TempDir()
+	// A Windows runner can supply a lowercase drive while Git metadata uses uppercase.
+	if v := filepath.VolumeName(wt1); len(v) == 2 && v[1] == ':' {
+		wt1 = strings.ToLower(v) + wt1[len(v):]
+	}
 
 	goldenPath := filepath.Join(mainDir, "database.sqlite")
 	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)", filepath.ToSlash(goldenPath))
@@ -120,8 +124,12 @@ func TestSQLiteOnlineBackupUnderActiveWALWritesAndReset(t *testing.T) {
 		t.Fatalf("expected reset DB to drop wt1 mutation and keep >=20 golden rows, got cnt=%d total=%d", cnt, total)
 	}
 
-	// Verify Drop removes wt1 DB file without affecting goldenPath.
-	if err := Drop(ctx, Options{MainRepoRoot: mainDir, WorktreeRoot: wt1, Project: "demo", Slug: "wt-alpha", Config: cfg}, res1.DBName, res1.DBPath); err != nil {
+	opts := Options{MainRepoRoot: mainDir, WorktreeRoot: wt1, Project: "demo", Slug: "wt-alpha", Config: cfg}
+	if err := Drop(ctx, opts, res2.DBName, res2.DBPath); err == nil {
+		t.Fatal("Drop accepted a clone belonging to another worktree")
+	}
+	assertSQLiteIntegrityOK(t, "wt2-after-refusal", res2.DBPath)
+	if err := Drop(ctx, opts, res1.DBName, res1.DBPath); err != nil {
 		t.Fatalf("Drop failed: %v", err)
 	}
 	if _, err := os.Stat(res1.DBPath); !os.IsNotExist(err) {

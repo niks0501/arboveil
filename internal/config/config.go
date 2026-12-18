@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -64,7 +65,7 @@ type DepsConfig struct {
 }
 
 type DatabaseConfig struct {
-	Mode       string `toml:"mode" json:"mode"` // none | sqlite-backup | pg-template | mysql-pool | mysql-schema
+	Mode       string `toml:"mode" json:"mode"` // none | sqlite-backup | pg-template | mysql
 	EnvKey     string `toml:"env_key,omitempty" json:"env_key,omitempty"`
 	GoldenPath string `toml:"golden_path,omitempty" json:"golden_path,omitempty"` // for sqlite-backup
 	DSN        string `toml:"dsn,omitempty" json:"dsn,omitempty"`                 // optional override; otherwise read from .env
@@ -105,7 +106,7 @@ func Load(worktreePath, mainRepoPath, explicitPath string) (*Config, string, err
 		if worktreePath != "" {
 			candidates = append(candidates, filepath.Join(worktreePath, ConfigFileName))
 		}
-		if mainRepoPath != "" && !gitwt.PathEqual(worktreePath, mainRepoPath) {
+		if mainRepoPath != "" && worktreePath != mainRepoPath {
 			candidates = append(candidates, filepath.Join(mainRepoPath, ConfigFileName))
 		}
 	}
@@ -168,6 +169,7 @@ func (c *Config) ApplyDefaults(defaultProject string) {
 	if c.Deps.Strategy == "" {
 		c.Deps.Strategy = "auto"
 	}
+	c.Database.Mode = DatabaseMode(c.Database.Mode)
 	if c.Database.Mode == "" {
 		c.Database.Mode = "none"
 	}
@@ -206,10 +208,10 @@ func (c *Config) Validate() error {
 			"set strategy = \"auto\" in arboveil.toml")
 	}
 	switch c.Database.Mode {
-	case "none", "sqlite-backup", "pg-template", "mysql-pool", "mysql-schema":
+	case "none", "sqlite-backup", "pg-template", "mysql", "mysql-pool", "mysql-schema":
 	default:
 		return aperr.New("CONFIG_INVALID_DB_MODE",
-			fmt.Sprintf("invalid database.mode %q (must be none, sqlite-backup, pg-template, mysql-pool, or mysql-schema)", c.Database.Mode),
+			fmt.Sprintf("invalid database.mode %q (must be none, sqlite-backup, pg-template, or mysql)", c.Database.Mode),
 			"set mode = \"sqlite-backup\" or \"none\" in arboveil.toml")
 	}
 	for name, svc := range c.Services {
@@ -277,4 +279,35 @@ func (c *Config) EncodeTOML() ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// MachinePort keeps legacy project ports as a bootstrap fallback only.
+func MachinePort(home string, fallback int) (int, error) {
+	var machine struct {
+		Proxy ProxyConfig `toml:"proxy"`
+	}
+	if raw, ok := os.LookupEnv("ARBOVEIL_PROXY_PORT"); ok {
+		p, err := strconv.Atoi(raw)
+		if err != nil || p < 1 || p > 65535 {
+			return 0, fmt.Errorf("ARBOVEIL_PROXY_PORT must be 1..65535")
+		}
+		return p, nil
+	}
+	if _, err := toml.DecodeFile(filepath.Join(home, "config.toml"), &machine); err != nil && !os.IsNotExist(err) {
+		return 0, err
+	}
+	if machine.Proxy.Port != 0 {
+		fallback = machine.Proxy.Port
+	}
+	if fallback < 1 || fallback > 65535 {
+		return 0, fmt.Errorf("machine proxy port must be 1..65535")
+	}
+	return fallback, nil
+}
+
+func DatabaseMode(mode string) string {
+	if mode == "mysql-pool" || mode == "mysql-schema" {
+		return "mysql"
+	}
+	return mode
 }

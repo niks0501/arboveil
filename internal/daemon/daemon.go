@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
@@ -20,9 +21,6 @@ import (
 
 	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/config"
-	"github.com/niks0501/arboveil/internal/db"
-	"github.com/niks0501/arboveil/internal/deps"
-	"github.com/niks0501/arboveil/internal/envfile"
 	"github.com/niks0501/arboveil/internal/gitwt"
 	"github.com/niks0501/arboveil/internal/proxy"
 	"github.com/niks0501/arboveil/internal/redact"
@@ -50,6 +48,11 @@ type Options struct {
 
 // Daemon hosts the *.localhost reverse proxy, Flight Recorder, process supervisor, SMTP/webhook sink, SQLite WAL state, and orphan GC.
 type Daemon struct {
+	writer     *os.File
+	active     int
+	closing    bool
+	sessions   sync.Map
+	pools      sync.RWMutex
 	opts       Options
 	store      *state.Store
 	masker     *redact.Masker
@@ -64,6 +67,9 @@ type Daemon struct {
 	lastActivity time.Time
 	stopOnce     sync.Once
 	stopCh       chan struct{}
+	stopping     chan struct{}
+	gitContext   context.Context
+	cancelGit    context.CancelFunc
 }
 
 // MetaPath returns the path to daemon.json inside homeDir.
@@ -87,6 +93,23 @@ func Start(opts Options) (*Daemon, error) {
 		opts.GCInterval = 30 * time.Second
 	}
 
+	// Keep ownership until shutdown, even when two foreground daemons choose different proxy ports.
+	if e := os.MkdirAll(opts.HomeDir, 0700); e != nil {
+		return nil, e
+	}
+	writer, e := os.OpenFile(filepath.Join(opts.HomeDir, "writer.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if e != nil {
+		return nil, e
+	}
+	owned := false
+	defer func() {
+		if !owned {
+			writer.Close()
+		}
+	}()
+	if e = lockWriter(writer); e != nil {
+		return nil, fmt.Errorf("cannot acquire exclusive daemon ownership: %w", e)
+	}
 	store, err := state.Open(opts.HomeDir)
 	if err != nil {
 		return nil, err
@@ -102,7 +125,7 @@ func Start(opts Options) (*Daemon, error) {
 		_ = store.Close()
 		return nil, aperr.Wrap(err, "PROXY_BIND_FAILED",
 			fmt.Sprintf("failed to bind *.localhost reverse proxy on port %d: %v", opts.ProxyPort, err),
-			fmt.Sprintf("stop the process using port %d or set [proxy] port in arboveil.toml", opts.ProxyPort))
+			fmt.Sprintf("stop the process using port %d or set ARBOVEIL_PROXY_PORT", opts.ProxyPort))
 	}
 
 	controlLn, err := net.Listen("tcp", "127.0.0.1:0")
@@ -116,7 +139,9 @@ func Start(opts Options) (*Daemon, error) {
 	_, _ = rand.Read(tokBytes[:])
 	token := hex.EncodeToString(tokBytes[:])
 
-	d := &Daemon{
+	gitCtx, cancelGit := context.WithCancel(context.Background())
+	owned = true
+	d := &Daemon{writer: writer,
 		opts:         opts,
 		store:        store,
 		masker:       masker,
@@ -126,6 +151,9 @@ func Start(opts Options) (*Daemon, error) {
 		controlLn:    controlLn,
 		lastActivity: time.Now(),
 		stopCh:       make(chan struct{}),
+		stopping:     make(chan struct{}),
+		gitContext:   gitCtx,
+		cancelGit:    cancelGit,
 		meta: Meta{
 			PID:         os.Getpid(),
 			ControlAddr: controlLn.Addr().String(),
@@ -135,10 +163,19 @@ func Start(opts Options) (*Daemon, error) {
 		},
 	}
 
+	sinkMgr.BeginCapture = d.beginActivity
 	mux := http.NewServeMux()
+	mux.HandleFunc("/exec/hold", d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if http.NewResponseController(w).Flush() != nil {
+			return
+		}
+		select {
+		case <-r.Context().Done():
+		case <-d.stopping:
+		}
+	}))
 	mux.HandleFunc("/health", d.handleHealth)
-	mux.HandleFunc("/worktree/register", d.requireAuth(d.handleRegisterWorktree))
-	mux.HandleFunc("/worktree/up", d.requireAuth(d.handleUp))
+	mux.HandleFunc("/hydrate", d.requireAuth(d.handleHydrate))
 	mux.HandleFunc("/worktree/down", d.requireAuth(d.handleDown))
 	mux.HandleFunc("/worktree/clean", d.requireAuth(d.handleClean))
 	mux.HandleFunc("/worktree/logs", d.requireAuth(d.handleLogs))
@@ -146,6 +183,8 @@ func Start(opts Options) (*Daemon, error) {
 	mux.HandleFunc("/worktree/inbox", d.requireAuth(d.handleInbox))
 	mux.HandleFunc("/worktree/inbox/clear", d.requireAuth(d.handleInboxClear))
 	mux.HandleFunc("/worktree/services", d.requireAuth(d.handleServices))
+	mux.HandleFunc("/worktrees", d.requireAuth(d.handleWorktrees))
+	mux.HandleFunc("/deps/gc", d.requireAuth(d.handleDepsGC))
 	mux.HandleFunc("/gc", d.requireAuth(d.handleGC))
 	mux.HandleFunc("/shutdown", d.requireAuth(d.handleShutdown))
 
@@ -155,17 +194,37 @@ func Start(opts Options) (*Daemon, error) {
 	}
 
 	// Re-register existing worktrees from state.db so inbox routes work immediately after a daemon restart.
-	if existing, lerr := store.ListWorktrees(""); lerr == nil {
+	if existing, lerr := store.ListWorktrees(""); lerr != nil {
+		_ = controlLn.Close()
+		d.Shutdown()
+		return nil, lerr
+	} else {
 		for _, wt := range existing {
 			proxySrv.RegisterWorktree(wt.WorktreePath, wt.Project, wt.Slug)
-			if p, serr := sinkMgr.EnsureSMTP(wt.WorktreePath); serr == nil {
+			if p, serr := sinkMgr.BindSMTP(wt.WorktreePath, wt.SMTPPort); serr == nil {
 				wt.SMTPPort = p
-				_, _ = store.UpsertWorktree(context.Background(), wt)
+				wt.Origin = fmt.Sprintf("http://%s.%s.localhost:%d", wt.Slug, wt.Project, actualProxyPort)
+				wt.InboxURL = fmt.Sprintf("http://inbox.%s.%s.localhost:%d", wt.Slug, wt.Project, actualProxyPort)
+				if _, e := store.UpsertWorktree(context.Background(), wt); e != nil {
+					_ = controlLn.Close()
+					d.Shutdown()
+					return nil, e
+				}
+				if e := store.DeleteServices(wt.WorktreePath); e != nil {
+					_ = controlLn.Close()
+					d.Shutdown()
+					return nil, e
+				}
+			} else {
+				_ = controlLn.Close()
+				d.Shutdown()
+				return nil, serr
 			}
 		}
 	}
 
 	if err := d.writeMeta(); err != nil {
+		_ = controlLn.Close()
 		d.Shutdown()
 		return nil, err
 	}
@@ -202,27 +261,27 @@ func (d *Daemon) Meta() Meta {
 // Shutdown stops all supervised process trees, proxy, SMTP sinks, control server, and removes daemon.json.
 func (d *Daemon) Shutdown() {
 	d.stopOnce.Do(func() {
-		close(d.stopCh)
-		d.supMgr.StopAll()
-		d.sinkMgr.Close()
+		defer close(d.stopCh)
+		defer d.writer.Close()
+		d.mu.Lock()
+		d.closing = true
+		close(d.stopping)
+		d.mu.Unlock()
+		d.cancelGit()
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_ = d.proxySrv.Shutdown(ctx)
 		if d.controlSrv != nil {
 			_ = d.controlSrv.Shutdown(ctx)
 		}
+		d.supMgr.StopAll()
+		d.sinkMgr.Close()
 		_ = d.store.Close()
 		// Remove daemon.json only if it still points to our own PID.
 		if cur, err := ReadMeta(d.opts.HomeDir); err == nil && cur.PID == d.meta.PID {
 			_ = os.Remove(MetaPath(d.opts.HomeDir))
 		}
 	})
-}
-
-func (d *Daemon) touch() {
-	d.mu.Lock()
-	d.lastActivity = time.Now()
-	d.mu.Unlock()
 }
 
 func (d *Daemon) writeMeta() error {
@@ -255,14 +314,46 @@ func ReadMeta(homeDir string) (*Meta, error) {
 
 func (d *Daemon) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		d.touch()
+
 		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if subtle.ConstantTimeCompare([]byte(got), []byte(d.meta.Token)) != 1 {
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "code": "UNAUTHORIZED", "reason": "invalid daemon token"})
 			return
 		}
+		done := d.beginActivity()
+		if done == nil {
+			http.Error(w, "daemon shutting down", 503)
+			return
+		}
+		defer done()
+		if cleanupRPC(r.URL.Path) {
+			// Finish destructive work even if the caller disconnects before the reply.
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), cleanupTimeout)
+			defer cancel()
+			r = r.WithContext(ctx)
+		}
 		next(w, r)
 	}
+}
+
+func (d *Daemon) beginActivity() func() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closing {
+		return nil
+	}
+	d.active++
+	return func() { d.mu.Lock(); d.active--; d.lastActivity = time.Now(); d.mu.Unlock() }
+}
+
+const cleanupTimeout = 10 * time.Minute
+
+func cleanupRPC(path string) bool {
+	switch path {
+	case "/gc", "/worktree/clean", "/worktrees", "/deps/gc":
+		return true
+	}
+	return false
 }
 
 func (d *Daemon) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -277,115 +368,51 @@ func (d *Daemon) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-type registerWorktreeReq struct {
-	WorktreePath string   `json:"worktree_path"`
-	MainRepoPath string   `json:"main_repo_path"`
-	Project      string   `json:"project"`
-	Slug         string   `json:"slug"`
-	Branch       string   `json:"branch"`
-	DBMode       string   `json:"db_mode"`
-	DBName       string   `json:"db_name"`
-	DBPath       string   `json:"db_path"`
-	GoldenPath   string   `json:"golden_path"`
-	Secrets      []string `json:"secrets,omitempty"`
-}
-
-func (d *Daemon) handleRegisterWorktree(w http.ResponseWriter, r *http.Request) {
-	var req registerWorktreeReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "code": "BAD_REQUEST", "reason": err.Error()})
-		return
+// The worktree session stays locked from hydration through readiness and route publication.
+func (d *Daemon) start(ctx context.Context, session *session, h *Hydration, opts HydrateOptions) ([]supervisor.ServiceStatus, bool, error) {
+	wtKey := h.Worktree.WorktreePath
+	signature, _ := json.Marshal([]any{h.Config, h.MergedEnv, h.Worktree.Slug})
+	key := sha256.Sum256(signature)
+	if !opts.Restart && session.running == key {
+		statuses := d.supMgr.ServiceStatuses(wtKey)
+		ready := len(statuses) == len(h.Config.Services)
+		for _, st := range statuses {
+			ready = ready && st.Status == "running"
+		}
+		if ready {
+			return statuses, true, nil
+		}
 	}
-	for _, s := range req.Secrets {
-		d.masker.Add(s)
+	session.running = [32]byte{}
+	d.proxySrv.ClearServices(wtKey)
+	if e := d.store.DeleteServices(wtKey); e != nil {
+		return nil, false, e
 	}
-	wtKey := gitwt.NormalizePath(req.WorktreePath)
-	smtpPort, err := d.sinkMgr.EnsureSMTP(wtKey)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "code": "SMTP_BIND_FAILED", "reason": err.Error()})
-		return
-	}
-
-	origin := fmt.Sprintf("http://%s.%s.localhost:%d", req.Slug, req.Project, d.meta.ProxyPort)
-	inboxURL := fmt.Sprintf("http://inbox.%s.%s.localhost:%d", req.Slug, req.Project, d.meta.ProxyPort)
-	d.proxySrv.RegisterWorktree(wtKey, req.Project, req.Slug)
-
-	rec, err := d.store.UpsertWorktree(r.Context(), state.WorktreeRecord{
-		WorktreePath: wtKey,
-		MainRepoPath: gitwt.NormalizePath(req.MainRepoPath),
-		Project:      req.Project,
-		Slug:         req.Slug,
-		Branch:       req.Branch,
-		Origin:       origin,
-		InboxURL:     inboxURL,
-		SMTPPort:     smtpPort,
-		DBMode:       req.DBMode,
-		DBName:       req.DBName,
-		DBPath:       req.DBPath,
-		GoldenPath:   req.GoldenPath,
-	})
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "code": "STATE_WRITE_FAILED", "reason": err.Error()})
-		return
-	}
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":       true,
-		"worktree": rec,
-	})
-}
-
-type upReq struct {
-	WorktreePath string            `json:"worktree_path"`
-	Project      string            `json:"project"`
-	Slug         string            `json:"slug"`
-	Config       config.Config     `json:"config"`
-	BaseEnv      map[string]string `json:"base_env"`
-	TimeoutSec   int               `json:"timeout_sec"`
-}
-
-func (d *Daemon) handleUp(w http.ResponseWriter, r *http.Request) {
-	var req upReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "code": "BAD_REQUEST", "reason": err.Error()})
-		return
-	}
-	wtKey := gitwt.NormalizePath(req.WorktreePath)
-	for k, v := range req.BaseEnv {
+	for k, v := range h.MergedEnv {
 		d.masker.AddEnv(k, v)
 	}
-	timeout := time.Duration(req.TimeoutSec) * time.Second
+	timeout := time.Duration(opts.TimeoutSec) * time.Second
 	if timeout <= 0 {
 		timeout = 30 * time.Second
 	}
 
-	statuses, err := d.supMgr.StartWorktree(r.Context(), supervisor.StartOptions{
+	statuses, err := d.supMgr.StartWorktree(ctx, supervisor.StartOptions{
 		WorktreeKey:  wtKey,
 		WorktreePath: wtKey,
-		Project:      req.Project,
-		Slug:         req.Slug,
+		Project:      h.Config.Project,
+		Slug:         h.Worktree.Slug,
 		ProxyPort:    d.meta.ProxyPort,
-		Config:       &req.Config,
-		BaseEnv:      req.BaseEnv,
+		Config:       h.Config,
+		BaseEnv:      h.MergedEnv,
 		Timeout:      timeout,
 	})
 	if err != nil {
-		ae := aperr.From(err)
-		writeJSON(w, http.StatusInternalServerError, map[string]any{
-			"ok":          false,
-			"code":        ae.Code,
-			"reason":      d.masker.Scrub(ae.Reason),
-			"fix_command": ae.FixCommand,
-			"details":     ae.Details,
-		})
-		return
+		return nil, false, err
 	}
-
-	d.proxySrv.ClearServices(wtKey)
-	_ = d.store.DeleteServices(wtKey)
+	session.running = key
 	for _, st := range statuses {
-		d.proxySrv.SetServiceRoute(wtKey, req.Project, req.Slug, st.Name, st.Port, st.Route, st.HMR)
-		_ = d.store.UpsertService(state.ServiceRecord{
+		d.proxySrv.SetServiceRoute(wtKey, h.Config.Project, h.Worktree.Slug, st.Name, st.Port, st.Route, st.HMR)
+		if e := d.store.UpsertService(state.ServiceRecord{
 			WorktreePath: wtKey,
 			Name:         st.Name,
 			PID:          st.PID,
@@ -396,13 +423,15 @@ func (d *Daemon) handleUp(w http.ResponseWriter, r *http.Request) {
 			ReadyURL:     st.ReadyURL,
 			Status:       st.Status,
 			StartedAt:    st.StartedAt,
-		})
+		}); e != nil {
+			session.running = [32]byte{}
+			_ = d.supMgr.StopWorktree(wtKey)
+			d.proxySrv.ClearServices(wtKey)
+			_ = d.store.DeleteServices(wtKey)
+			return nil, false, e
+		}
 	}
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":       true,
-		"services": statuses,
-	})
+	return statuses, false, nil
 }
 
 type worktreeOnlyReq struct {
@@ -416,8 +445,12 @@ func (d *Daemon) handleDown(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wtKey := gitwt.NormalizePath(req.WorktreePath)
-	_ = d.supMgr.StopWorktree(wtKey)
+	session := d.session(wtKey)
+	session.Lock()
+	defer session.Unlock()
+	session.running = [32]byte{}
 	d.proxySrv.ClearServices(wtKey)
+	_ = d.supMgr.StopWorktree(wtKey)
 	_ = d.store.DeleteServices(wtKey)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "worktree": wtKey, "stopped": true})
 }
@@ -429,11 +462,22 @@ func (d *Daemon) handleClean(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wtKey := gitwt.NormalizePath(req.WorktreePath)
-	_ = d.supMgr.StopWorktree(wtKey)
-	d.sinkMgr.RemoveWorktree(wtKey)
-	d.proxySrv.RemoveWorktree(wtKey)
-	_ = d.store.DeleteWorktree(wtKey)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "worktree": wtKey, "cleaned": true})
+	wt, e := d.store.GetWorktree(wtKey)
+	if e != nil {
+		d.failure(w, e)
+		return
+	}
+	var unlinked []string
+	var name string
+	if wt != nil {
+		unlinked, e = d.remove(r.Context(), *wt, false)
+		if e != nil {
+			d.failure(w, e)
+			return
+		}
+		name = wt.DBName
+	}
+	writeJSON(w, 200, CleanResult{DBName: name, Unlinked: unlinked})
 }
 
 func (d *Daemon) handleLogs(w http.ResponseWriter, r *http.Request) {
@@ -461,7 +505,7 @@ func (d *Daemon) handleTrace(w http.ResponseWriter, r *http.Request) {
 
 func (d *Daemon) handleInbox(w http.ResponseWriter, r *http.Request) {
 	wtKey := gitwt.NormalizePath(r.URL.Query().Get("worktree"))
-	msgs := d.sinkMgr.Messages(wtKey)
+	msgs := d.sinkMgr.ReadMessages(wtKey)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":        true,
 		"smtp_port": d.sinkMgr.SMTPPort(wtKey),
@@ -495,10 +539,7 @@ func (d *Daemon) handleGC(w http.ResponseWriter, r *http.Request) {
 
 func (d *Daemon) handleShutdown(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "stopping": true})
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		d.Shutdown()
-	}()
+	go d.Shutdown()
 }
 
 // ReapedWorktree records an orphaned worktree cleaned up by GC reconciliation.
@@ -509,7 +550,7 @@ type ReapedWorktree struct {
 	Reason       string `json:"reason"`
 }
 
-// RunGC reconciles registered worktrees in state.db against `git worktree list --porcelain`
+// RunGC reconciles registered worktrees in state.db against Git metadata
 // and filesystem existence, terminating orphaned Win32 Job Objects / POSIX groups, dropping ephemeral DBs, and evicting routes.
 func (d *Daemon) RunGC(ctx context.Context) []ReapedWorktree {
 	all, err := d.store.ListWorktrees("")
@@ -517,7 +558,7 @@ func (d *Daemon) RunGC(ctx context.Context) []ReapedWorktree {
 		return []ReapedWorktree{}
 	}
 
-	// Cache `git worktree list --porcelain` per main repo root.
+	// Cache Git metadata per main repo root.
 	repoSets := make(map[string][]gitwt.WorktreeEntry)
 	repoChecked := make(map[string]bool)
 
@@ -536,13 +577,13 @@ func (d *Daemon) RunGC(ctx context.Context) []ReapedWorktree {
 			if entries, ok := repoSets[wt.MainRepoPath]; ok {
 				found := false
 				for _, e := range entries {
-					if gitwt.PathEqual(e.Path, wt.WorktreePath) && !e.Prunable {
+					if filepath.Clean(e.Path) == wt.WorktreePath && !e.Prunable {
 						found = true
 						break
 					}
 				}
 				if !found {
-					orphanReason = "absent from git worktree list --porcelain"
+					orphanReason = "missing Git worktree registration"
 				}
 			}
 		}
@@ -551,34 +592,9 @@ func (d *Daemon) RunGC(ctx context.Context) []ReapedWorktree {
 			continue
 		}
 
-		_ = d.supMgr.StopWorktree(wt.WorktreePath)
-		d.sinkMgr.RemoveWorktree(wt.WorktreePath)
-		d.proxySrv.RemoveWorktree(wt.WorktreePath)
-
-		// Best-effort drop of orphaned ephemeral DB and safe junction unlink if directory still partially exists.
-		if cfg, _, cerr := config.Load(wt.WorktreePath, wt.MainRepoPath, ""); cerr == nil {
-			mainEnv := map[string]string{}
-			for _, rel := range cfg.Env.Files {
-				if b, rerr := os.ReadFile(filepath.Join(wt.MainRepoPath, filepath.FromSlash(rel))); rerr == nil {
-					for k, v := range envfile.Parse(string(b)).Map() {
-						if _, ok := mainEnv[k]; !ok {
-							mainEnv[k] = v
-						}
-					}
-				}
-			}
-			_ = db.Drop(ctx, db.Options{
-				MainRepoRoot: wt.MainRepoPath,
-				WorktreeRoot: wt.WorktreePath,
-				Project:      wt.Project,
-				Slug:         wt.Slug,
-				Config:       cfg.Database,
-				MainEnv:      mainEnv,
-			}, wt.DBName, wt.DBPath)
-			_, _ = deps.CleanWorktree(wt.WorktreePath, wt.MainRepoPath, cfg)
+		if _, err := d.remove(ctx, wt, true); err != nil {
+			continue
 		}
-
-		_ = d.store.DeleteWorktree(wt.WorktreePath)
 		reaped = append(reaped, ReapedWorktree{
 			WorktreePath: wt.WorktreePath,
 			Project:      wt.Project,
@@ -590,6 +606,7 @@ func (d *Daemon) RunGC(ctx context.Context) []ReapedWorktree {
 }
 
 func (d *Daemon) gcLoop() {
+	var nextPrune time.Time
 	ticker := time.NewTicker(d.opts.GCInterval)
 	defer ticker.Stop()
 	for {
@@ -598,12 +615,18 @@ func (d *Daemon) gcLoop() {
 			return
 		case <-ticker.C:
 			d.RunGC(context.Background())
+			if time.Now().After(nextPrune) {
+				if _, e := d.collectPools(0, true); e != nil {
+					fmt.Fprintln(os.Stderr, "dependency pruning:", d.masker.Scrub(e.Error()))
+				}
+				nextPrune = time.Now().Add(time.Hour)
+			}
 		}
 	}
 }
 
 func (d *Daemon) idleLoop() {
-	ticker := time.NewTicker(10 * time.Second)
+	ticker := time.NewTicker(min(d.opts.IdleTimeout, 10*time.Second))
 	defer ticker.Stop()
 	for {
 		select {
@@ -613,14 +636,13 @@ func (d *Daemon) idleLoop() {
 			if d.supMgr.RunningWorktreeCount() > 0 {
 				continue
 			}
-			wts, err := d.store.ListWorktrees("")
-			if err == nil && len(wts) > 0 {
-				continue
-			}
 			d.mu.Lock()
-			idleFor := time.Since(d.lastActivity)
+			idle := d.active == 0 && time.Since(d.lastActivity) >= d.opts.IdleTimeout && d.supMgr.RunningWorktreeCount() == 0 && !d.sinkMgr.HasUnread()
+			if idle {
+				d.closing = true
+			}
 			d.mu.Unlock()
-			if idleFor >= d.opts.IdleTimeout {
+			if idle {
 				d.Shutdown()
 				return
 			}

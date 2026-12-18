@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,21 +22,22 @@ type Store struct {
 
 // WorktreeRecord stores persistent lease metadata for one hydrated worktree.
 type WorktreeRecord struct {
-	WorktreePath string `json:"worktree_path"`
-	MainRepoPath string `json:"main_repo_path"`
-	Project      string `json:"project"`
-	Slug         string `json:"slug"`
-	Branch       string `json:"branch"`
-	Origin       string `json:"origin"`
-	InboxURL     string `json:"inbox_url"`
-	SMTPPort     int    `json:"smtp_port"`
-	RedisDB      int    `json:"redis_db"`
-	DBMode       string `json:"db_mode"`
-	DBName       string `json:"db_name"`
-	DBPath       string `json:"db_path"`
-	GoldenPath   string `json:"golden_path"`
-	HydratedAt   string `json:"hydrated_at"`
-	UpdatedAt    string `json:"updated_at"`
+	Source       *CleanupSource `json:"-"`
+	WorktreePath string         `json:"worktree_path"`
+	MainRepoPath string         `json:"main_repo_path"`
+	Project      string         `json:"project"`
+	Slug         string         `json:"slug"`
+	Branch       string         `json:"branch"`
+	Origin       string         `json:"origin"`
+	InboxURL     string         `json:"inbox_url"`
+	SMTPPort     int            `json:"smtp_port"`
+	RedisDB      int            `json:"redis_db"`
+	DBMode       string         `json:"db_mode"`
+	DBName       string         `json:"db_name"`
+	DBPath       string         `json:"db_path"`
+	GoldenPath   string         `json:"golden_path"`
+	HydratedAt   string         `json:"hydrated_at"`
+	UpdatedAt    string         `json:"updated_at"`
 }
 
 // ServiceRecord tracks a supervised service inside a worktree.
@@ -71,6 +73,9 @@ CREATE TABLE IF NOT EXISTS worktrees (
 	updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS pool_access(name TEXT PRIMARY KEY,last_used INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS pool_links(worktree_path TEXT NOT NULL REFERENCES worktrees(worktree_path) ON DELETE CASCADE,name TEXT NOT NULL,PRIMARY KEY(worktree_path,name));
+CREATE TABLE IF NOT EXISTS cleanup_sources(worktree_path TEXT PRIMARY KEY REFERENCES worktrees(worktree_path) ON DELETE CASCADE,source TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_worktrees_project_slug ON worktrees(project, slug);
 
 CREATE TABLE IF NOT EXISTS services (
@@ -207,6 +212,15 @@ func (s *Store) UpsertWorktree(ctx context.Context, rec WorktreeRecord) (Worktre
 		return rec, err
 	}
 
+	if rec.Source != nil {
+		b, e := json.Marshal(rec.Source)
+		if e != nil {
+			return rec, e
+		}
+		if _, e = conn.ExecContext(ctx, "INSERT OR REPLACE INTO cleanup_sources(worktree_path,source) VALUES (?,?)", rec.WorktreePath, string(b)); e != nil {
+			return rec, e
+		}
+	}
 	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
 		return rec, err
 	}
@@ -353,4 +367,95 @@ func (s *Store) ListServices(worktreePath string) ([]ServiceRecord, error) {
 func (s *Store) DeleteServices(worktreePath string) error {
 	_, err := s.db.Exec(`DELETE FROM services WHERE worktree_path = ?`, gitwt.NormalizePath(worktreePath))
 	return err
+}
+
+// CleanupSource records how to reload credentials, never the credentials themselves.
+type CleanupSource struct {
+	Files                     []string
+	Key, Endpoint, ConfigPath string
+	ExplicitDSN               bool
+}
+
+func (s *Store) Source(path string) (CleanupSource, error) {
+	var src CleanupSource
+	var raw string
+	e := s.db.QueryRow(`SELECT source FROM cleanup_sources WHERE worktree_path=?`, path).Scan(&raw)
+	if e == sql.ErrNoRows {
+		return CleanupSource{Files: []string{".env"}, Key: "DB_DATABASE"}, nil
+	}
+	if e != nil {
+		return src, e
+	}
+	e = json.Unmarshal([]byte(raw), &src)
+	return src, e
+}
+
+// Keep live pins independently of worktree files, which can disappear before orphan GC.
+func (s *Store) TrackPools(path string, names []string) error {
+	tx, e := s.db.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	if _, e = tx.Exec(`DELETE FROM pool_links WHERE worktree_path=?`, path); e != nil {
+		return e
+	}
+	for _, name := range names {
+		if _, e = tx.Exec(`INSERT OR IGNORE INTO pool_links VALUES(?,?)`, path, name); e != nil {
+			return e
+		}
+		if _, e = tx.Exec(`INSERT OR REPLACE INTO pool_access VALUES(?,?)`, name, time.Now().UnixNano()); e != nil {
+			return e
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) Pools() (map[string]int64, map[string]bool, error) {
+	rows, e := s.db.Query(`SELECT name,last_used,EXISTS(SELECT 1 FROM pool_links l WHERE l.name=a.name) FROM pool_access a`)
+	if e != nil {
+		return nil, nil, e
+	}
+	defer rows.Close()
+	access := map[string]int64{}
+	pins := map[string]bool{}
+	for rows.Next() {
+		var name string
+		var at int64
+		var pinned bool
+		if e = rows.Scan(&name, &at, &pinned); e != nil {
+			return nil, nil, e
+		}
+		access[name] = at
+		pins[name] = pinned
+	}
+	return access, pins, rows.Err()
+}
+
+func (s *Store) ForgetPool(name string) error {
+	_, e := s.db.Exec(`DELETE FROM pool_access WHERE name=?`, name)
+	return e
+}
+
+// Check never initializes a second state writer when doctor runs before daemon startup.
+func Check(ctx context.Context, home string) error {
+	path := filepath.Join(home, "state.db")
+	if _, e := os.Stat(path); os.IsNotExist(e) {
+		return nil
+	} else if e != nil {
+		return e
+	}
+	db, e := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?mode=ro")
+	if e != nil {
+		return e
+	}
+	defer db.Close()
+	var mode string
+	if e = db.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode); e != nil {
+		return e
+	}
+	if mode != "wal" {
+		return fmt.Errorf("state.db is not in WAL mode")
+	}
+	return nil
 }
