@@ -1,0 +1,38 @@
+version = 2
+project = "laravel-fixture"
+
+[proxy]
+port = 1355
+
+[env]
+files = [".env"]
+default_policy = "copy-safe"
+rewrite = { APP_URL = "${ORIGIN}" }
+suffix = ["CACHE_PREFIX", "SESSION_COOKIE"]
+
+[services.api]
+cmd = "php artisan serve --host=127.0.0.1 --port=${PORT}"
+ready = "http://127.0.0.1:${PORT}/up"
+route = "/"
+
+[services.vite]
+cmd = "node vite-hmr-server.mjs"
+ready = "tcp://127.0.0.1:${PORT}"
+hmr = true
+
+[deps]
+strategy = "auto"
+paths = ["node_modules", "vendor"]
+lockfiles = ["package-lock.json", "composer.lock"]
+
+[database]
+mode = "mysql-pool"
+env_key = "DB_DATABASE"
+migrate_cmd = "php artisan migrate --seed --force"
+
+[guard]
+mail_sink = true
+webhook_sink = true
+redis_isolate = true
+storage_isolate = true
+block_live_keys = true

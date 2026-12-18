@@ -1,0 +1,627 @@
+package envfile
+
+import (
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/niks0501/arboveil/internal/config"
+	"github.com/niks0501/arboveil/internal/gitwt"
+	"github.com/niks0501/arboveil/internal/redact"
+)
+
+type lineKind int
+
+const (
+	lineRaw lineKind = iota
+	lineKV
+)
+
+type envLine struct {
+	kind          lineKind
+	raw           string
+	leadingSpace  string
+	exportPrefix  string
+	key           string
+	sep           string // "=" with surrounding whitespace
+	quote         byte   // 0, '\'', or '"'
+	value         string
+	inlineComment string
+}
+
+// Document represents a parsed .env file preserving comments, blank lines, quotes, multi-line quoted values, and line endings.
+type Document struct {
+	lines  []envLine
+	crlf   bool
+	index  map[string]int // key -> last line index
+	hasEOF bool           // whether original content ended with a newline
+}
+
+// Parse parses a .env file losslessly, including multi-line quoted values such as PEM private keys.
+func Parse(content string) *Document {
+	doc := &Document{
+		crlf:   strings.Contains(content, "\r\n"),
+		index:  make(map[string]int),
+		hasEOF: strings.HasSuffix(content, "\n"),
+	}
+	if content == "" {
+		return doc
+	}
+	eol := "\n"
+	if doc.crlf {
+		eol = "\r\n"
+	}
+	normalized := strings.ReplaceAll(content, "\r\n", "\n")
+	rawLines := strings.Split(normalized, "\n")
+	if doc.hasEOF && len(rawLines) > 0 && rawLines[len(rawLines)-1] == "" {
+		rawLines = rawLines[:len(rawLines)-1]
+	}
+
+	for i := 0; i < len(rawLines); i++ {
+		el, nextIdx := parseLineBlock(rawLines, i, eol)
+		i = nextIdx
+		if el.kind == lineKV {
+			doc.index[el.key] = len(doc.lines)
+		}
+		doc.lines = append(doc.lines, el)
+	}
+	return doc
+}
+
+func parseLineBlock(rawLines []string, start int, eol string) (envLine, int) {
+	raw := rawLines[start]
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+		return envLine{kind: lineRaw, raw: raw}, start
+	}
+
+	leadLen := len(raw) - len(strings.TrimLeft(raw, " \t"))
+	lead := raw[:leadLen]
+	rest := raw[leadLen:]
+
+	exportPrefix := ""
+	if strings.HasPrefix(rest, "export ") || strings.HasPrefix(rest, "export\t") {
+		idx := len("export")
+		for idx < len(rest) && (rest[idx] == ' ' || rest[idx] == '\t') {
+			idx++
+		}
+		exportPrefix = rest[:idx]
+		rest = rest[idx:]
+	}
+
+	eqIdx := strings.IndexByte(rest, '=')
+	if eqIdx <= 0 {
+		return envLine{kind: lineRaw, raw: raw}, start
+	}
+
+	keyPart := rest[:eqIdx]
+	key := strings.TrimSpace(keyPart)
+	if key == "" || strings.ContainsAny(key, " \t#") {
+		return envLine{kind: lineRaw, raw: raw}, start
+	}
+
+	afterEq := rest[eqIdx+1:]
+	valLeadLen := len(afterEq) - len(strings.TrimLeft(afterEq, " \t"))
+	sep := keyPart[len(key):] + "=" + afterEq[:valLeadLen]
+	valPart := afterEq[valLeadLen:]
+
+	val, quote, comment, closed := parseValueAndComment(valPart)
+	endIdx := start
+
+	// Accumulate continuation lines for multi-line quoted values until the matching unescaped closing quote.
+	if quote != 0 && !closed {
+		var buf strings.Builder
+		buf.WriteString(val)
+		foundClose := false
+		for j := start + 1; j < len(rawLines); j++ {
+			buf.WriteString(eol)
+			line := rawLines[j]
+			if closePos := findClosingQuote(line, quote); closePos >= 0 {
+				buf.WriteString(line[:closePos])
+				comment = line[closePos+1:]
+				endIdx = j
+				foundClose = true
+				break
+			}
+			buf.WriteString(line)
+			endIdx = j
+		}
+		if foundClose {
+			val = buf.String()
+		} else {
+			// Unterminated quote reaching EOF: preserve raw block verbatim so Render never fabricates a quote.
+			rawBlock := strings.Join(rawLines[start:endIdx+1], eol)
+			return envLine{kind: lineRaw, raw: rawBlock}, endIdx
+		}
+	}
+
+	return envLine{
+		kind:          lineKV,
+		raw:           raw,
+		leadingSpace:  lead,
+		exportPrefix:  exportPrefix,
+		key:           key,
+		sep:           sep,
+		quote:         quote,
+		value:         val,
+		inlineComment: comment,
+	}, endIdx
+}
+
+func findClosingQuote(s string, q byte) int {
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		if q == '"' && s[i] == '\\' && !escaped {
+			escaped = true
+			continue
+		}
+		if s[i] == q && !escaped {
+			return i
+		}
+		escaped = false
+	}
+	return -1
+}
+
+func parseValueAndComment(s string) (val string, quote byte, comment string, closed bool) {
+	if s == "" {
+		return "", 0, "", true
+	}
+	if s[0] == '"' || s[0] == '\'' {
+		q := s[0]
+		if closePos := findClosingQuote(s[1:], q); closePos >= 0 {
+			return s[1 : 1+closePos], q, s[2+closePos:], true
+		}
+		return s[1:], q, "", false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] == '#' && i > 0 && (s[i-1] == ' ' || s[i-1] == '\t') {
+			j := i
+			for j > 0 && (s[j-1] == ' ' || s[j-1] == '\t') {
+				j--
+			}
+			return s[:j], 0, s[j:], true
+		}
+	}
+	return strings.TrimRight(s, " \t"), 0, "", true
+}
+
+// Get returns the value for key if present.
+func (d *Document) Get(key string) (string, bool) {
+	idx, ok := d.index[key]
+	if !ok {
+		return "", false
+	}
+	return d.lines[idx].value, true
+}
+
+// Keys returns all unique keys in file order.
+func (d *Document) Keys() []string {
+	seen := make(map[string]struct{}, len(d.index))
+	keys := make([]string, 0, len(d.index))
+	for _, l := range d.lines {
+		if l.kind == lineKV {
+			if _, ok := seen[l.key]; !ok {
+				seen[l.key] = struct{}{}
+				keys = append(keys, l.key)
+			}
+		}
+	}
+	return keys
+}
+
+// Map returns a snapshot map of all key-value pairs.
+func (d *Document) Map() map[string]string {
+	m := make(map[string]string, len(d.index))
+	for k, idx := range d.index {
+		m[k] = d.lines[idx].value
+	}
+	return m
+}
+
+// Set updates an existing key in place (preserving comments, export prefix, and quoting) or appends a new line.
+func (d *Document) Set(key, val string) {
+	if idx, ok := d.index[key]; ok {
+		d.lines[idx].value = val
+		if d.lines[idx].quote == 0 && needsQuoting(val) {
+			d.lines[idx].quote = '"'
+		}
+		return
+	}
+	q := byte(0)
+	if needsQuoting(val) {
+		q = '"'
+	}
+	d.index[key] = len(d.lines)
+	d.lines = append(d.lines, envLine{
+		kind:  lineKV,
+		key:   key,
+		sep:   "=",
+		quote: q,
+		value: val,
+	})
+}
+
+// Delete removes all occurrences of key from the document.
+func (d *Document) Delete(key string) {
+	if _, ok := d.index[key]; !ok {
+		return
+	}
+	filtered := make([]envLine, 0, len(d.lines))
+	newIdx := make(map[string]int, len(d.index))
+	for _, l := range d.lines {
+		if l.kind == lineKV && l.key == key {
+			continue
+		}
+		if l.kind == lineKV {
+			newIdx[l.key] = len(filtered)
+		}
+		filtered = append(filtered, l)
+	}
+	d.lines = filtered
+	d.index = newIdx
+}
+
+func needsQuoting(val string) bool {
+	return strings.ContainsAny(val, " \t#\"'\r\n")
+}
+
+// Render formats the document back to text losslessly.
+func (d *Document) Render() string {
+	eol := "\n"
+	if d.crlf {
+		eol = "\r\n"
+	}
+	var b strings.Builder
+	for i, l := range d.lines {
+		if i > 0 {
+			b.WriteString(eol)
+		}
+		if l.kind == lineRaw {
+			b.WriteString(l.raw)
+			continue
+		}
+		b.WriteString(l.leadingSpace)
+		b.WriteString(l.exportPrefix)
+		b.WriteString(l.key)
+		b.WriteString(l.sep)
+		if l.quote != 0 {
+			b.WriteByte(l.quote)
+			b.WriteString(l.value)
+			b.WriteByte(l.quote)
+		} else {
+			b.WriteString(l.value)
+		}
+		b.WriteString(l.inlineComment)
+	}
+	if len(d.lines) > 0 && d.hasEOF {
+		b.WriteString(eol)
+	}
+	return b.String()
+}
+
+// RewriteDatabaseURL replaces only the database name segment in a URL-shaped DSN
+// (postgres://, postgresql://, mysql://, mysql2://, mariadb://) while preserving credentials, host, port, and query params.
+func RewriteDatabaseURL(raw, newDBName string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || newDBName == "" || !strings.Contains(trimmed, "://") {
+		return raw, false
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return raw, false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "postgres", "postgresql", "mysql", "mysql2", "mariadb":
+		u.Path = "/" + strings.TrimPrefix(newDBName, "/")
+		return u.String(), true
+	default:
+		return raw, false
+	}
+}
+
+func urlMatchesDBMode(raw, mode string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	switch mode {
+	case "pg-template":
+		return scheme == "postgres" || scheme == "postgresql"
+	case "mysql-pool", "mysql-schema":
+		return scheme == "mysql" || scheme == "mysql2" || scheme == "mariadb"
+	default:
+		return false
+	}
+}
+
+// RewriteContext provides all dynamic values interpolated during lossless .env isolation.
+type RewriteContext struct {
+	WorktreeSlug   string
+	Origin         string
+	ServiceOrigins map[string]string
+	Ports          map[string]int
+	DBDatabase     string
+	MailHost       string
+	MailPort       int
+	InboxURL       string
+	WebhookURL     string
+	RedisDB        int
+	StoragePath    string
+}
+
+// RewriteResult summarizes what happened while isolating a single .env file.
+type RewriteResult struct {
+	File            string                  `json:"file"`
+	Source          string                  `json:"source"`
+	Skipped         bool                    `json:"skipped,omitempty"`
+	KeysWritten     int                     `json:"keys_written"`
+	RewrittenKeys   []string                `json:"rewritten_keys"`
+	SuffixedKeys    []string                `json:"suffixed_keys"`
+	BlockedLiveKeys []redact.LiveKeyFinding `json:"blocked_live_keys,omitempty"`
+}
+
+var varRefRe = regexp.MustCompile(`\$\{([A-Za-z0-9_.-]+)\}`)
+
+// Interpolate expands ${VAR} references using vars and existing doc values.
+func Interpolate(tmpl string, vars map[string]string, fallback map[string]string) string {
+	return varRefRe.ReplaceAllStringFunc(tmpl, func(match string) string {
+		m := varRefRe.FindStringSubmatch(match)
+		if len(m) != 2 {
+			return match
+		}
+		name := m[1]
+		if v, ok := vars[name]; ok {
+			return v
+		}
+		if v, ok := fallback[name]; ok {
+			return v
+		}
+		return match
+	})
+}
+
+// IsolateFile generates an isolated .env file in worktreeRoot from mainRepoRoot according to cfg.
+// It refuses to overwrite files in place when worktreeRoot equals mainRepoRoot.
+func IsolateFile(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Config, rctx RewriteContext, masker *redact.Masker) (*RewriteResult, error) {
+	mainEnvPath := filepath.Join(mainRepoRoot, filepath.FromSlash(relPath))
+
+	// Never rewrite the main repository's .env in place (protects live keys and developer config).
+	if gitwt.PathEqual(mainRepoRoot, worktreeRoot) {
+		if masker != nil {
+			if b, err := os.ReadFile(mainEnvPath); err == nil {
+				for k, v := range Parse(string(b)).Map() {
+					masker.AddEnv(k, v)
+				}
+			}
+		}
+		return &RewriteResult{
+			File:    relPath,
+			Source:  "skipped (main checkout preserved untouched)",
+			Skipped: true,
+		}, nil
+	}
+
+	exampleCandidates := []string{
+		mainEnvPath + ".example",
+		filepath.Join(worktreeRoot, filepath.FromSlash(relPath)+".example"),
+		mainEnvPath + ".template",
+	}
+
+	var mainDoc *Document
+	if b, err := os.ReadFile(mainEnvPath); err == nil {
+		mainDoc = Parse(string(b))
+	}
+	var exampleDoc *Document
+	exampleSrc := ""
+	for _, cand := range exampleCandidates {
+		if b, err := os.ReadFile(cand); err == nil {
+			exampleDoc = Parse(string(b))
+			exampleSrc = cand
+			break
+		}
+	}
+
+	if masker != nil && mainDoc != nil {
+		for k, v := range mainDoc.Map() {
+			masker.AddEnv(k, v)
+		}
+	}
+
+	shareSet := make(map[string]struct{}, len(cfg.Env.Share))
+	for _, k := range cfg.Env.Share {
+		shareSet[k] = struct{}{}
+	}
+	suffixSet := make(map[string]struct{}, len(cfg.Env.Suffix))
+	for _, k := range cfg.Env.Suffix {
+		suffixSet[k] = struct{}{}
+	}
+
+	var doc *Document
+	sourceUsed := ""
+	switch cfg.Env.DefaultPolicy {
+	case "template-only":
+		if exampleDoc != nil {
+			doc = exampleDoc
+			sourceUsed = exampleSrc
+		} else {
+			doc = Parse("")
+			doc.hasEOF = true
+			sourceUsed = "empty"
+		}
+		if mainDoc != nil {
+			for _, k := range cfg.Env.Share {
+				if v, ok := mainDoc.Get(k); ok {
+					doc.Set(k, v)
+				}
+			}
+		}
+	case "strict":
+		doc = Parse("")
+		doc.hasEOF = true
+		sourceUsed = "strict"
+		if mainDoc != nil {
+			for _, k := range cfg.Env.Share {
+				if v, ok := mainDoc.Get(k); ok {
+					doc.Set(k, v)
+				}
+			}
+			for _, k := range cfg.Env.Suffix {
+				if v, ok := mainDoc.Get(k); ok {
+					doc.Set(k, v)
+				}
+			}
+		}
+	default: // copy-safe
+		if mainDoc != nil {
+			doc = mainDoc
+			sourceUsed = mainEnvPath
+		} else if exampleDoc != nil {
+			doc = exampleDoc
+			sourceUsed = exampleSrc
+		} else {
+			doc = Parse("")
+			doc.hasEOF = true
+			sourceUsed = "empty"
+		}
+	}
+
+	res := &RewriteResult{
+		File:   relPath,
+		Source: sourceUsed,
+	}
+
+	if cfg.Guard.BlockLiveKeys {
+		for _, k := range doc.Keys() {
+			v, _ := doc.Get(k)
+			pattern, isLive := redact.DetectLiveKey(v)
+			if !isLive {
+				continue
+			}
+			_, explicitlyShared := shareSet[k]
+			if cfg.Env.DefaultPolicy == "strict" || !explicitlyShared {
+				res.BlockedLiveKeys = append(res.BlockedLiveKeys, redact.LiveKeyFinding{
+					File:    relPath,
+					Key:     k,
+					Pattern: pattern,
+					Masked:  redact.MaskValue(v),
+				})
+				doc.Set(k, "")
+			}
+		}
+	}
+
+	vars := map[string]string{
+		"ORIGIN":        rctx.Origin,
+		"WORKTREE_SLUG": rctx.WorktreeSlug,
+		"SLUG":          rctx.WorktreeSlug,
+		"DB_DATABASE":   rctx.DBDatabase,
+		"MAIL_HOST":     rctx.MailHost,
+		"INBOX_URL":     rctx.InboxURL,
+		"WEBHOOK_URL":   rctx.WebhookURL,
+		"STORAGE_PATH":  rctx.StoragePath,
+	}
+	if rctx.MailPort > 0 {
+		vars["MAIL_PORT"] = fmt.Sprintf("%d", rctx.MailPort)
+	}
+	if rctx.RedisDB > 0 {
+		vars["REDIS_DB"] = fmt.Sprintf("%d", rctx.RedisDB)
+	}
+	for name, origin := range rctx.ServiceOrigins {
+		vars["SERVICE_ORIGIN_"+strings.ToUpper(strings.ReplaceAll(name, "-", "_"))] = origin
+		vars["SERVICE_ORIGIN."+name] = origin
+	}
+	for k, p := range rctx.Ports {
+		vars[k] = fmt.Sprintf("%d", p)
+		doc.Set(k, fmt.Sprintf("%d", p))
+	}
+
+	slugSuffix := "_" + strings.ReplaceAll(rctx.WorktreeSlug, "-", "_")
+	for _, k := range cfg.Env.Suffix {
+		baseVal, ok := doc.Get(k)
+		if !ok || baseVal == "" {
+			baseVal = strings.ToLower(k)
+		}
+		if !strings.HasSuffix(baseVal, slugSuffix) {
+			doc.Set(k, baseVal+slugSuffix)
+		}
+		res.SuffixedKeys = append(res.SuffixedKeys, k)
+	}
+
+	// Apply DB isolation env key, rewriting URL-shaped DSNs (e.g. DATABASE_URL) instead of replacing them with a bare DB name.
+	if cfg.Database.Mode != "none" && cfg.Database.EnvKey != "" && rctx.DBDatabase != "" {
+		existingVal, hasExisting := doc.Get(cfg.Database.EnvKey)
+		if hasExisting {
+			if rewritten, ok := RewriteDatabaseURL(existingVal, rctx.DBDatabase); ok {
+				doc.Set(cfg.Database.EnvKey, rewritten)
+			} else {
+				doc.Set(cfg.Database.EnvKey, rctx.DBDatabase)
+			}
+		} else {
+			doc.Set(cfg.Database.EnvKey, rctx.DBDatabase)
+		}
+		res.RewrittenKeys = append(res.RewrittenKeys, cfg.Database.EnvKey)
+
+		// Also isolate DATABASE_URL when it co-exists alongside DB_DATABASE and matches the configured DB mode.
+		if cfg.Database.EnvKey != "DATABASE_URL" {
+			if dbURL, ok := doc.Get("DATABASE_URL"); ok && urlMatchesDBMode(dbURL, cfg.Database.Mode) {
+				if rewritten, rok := RewriteDatabaseURL(dbURL, rctx.DBDatabase); rok {
+					doc.Set("DATABASE_URL", rewritten)
+					res.RewrittenKeys = append(res.RewrittenKeys, "DATABASE_URL")
+				}
+			}
+		}
+	}
+
+	if cfg.Guard.MailSink && rctx.MailPort > 0 {
+		doc.Set("MAIL_MAILER", "smtp")
+		doc.Set("MAIL_HOST", rctx.MailHost)
+		doc.Set("MAIL_PORT", fmt.Sprintf("%d", rctx.MailPort))
+		doc.Set("MAIL_ENCRYPTION", "null")
+		res.RewrittenKeys = append(res.RewrittenKeys, "MAIL_HOST", "MAIL_PORT")
+	}
+	if cfg.Guard.WebhookSink && rctx.WebhookURL != "" {
+		doc.Set("ARBOVEIL_INBOX_URL", rctx.InboxURL)
+		doc.Set("ARBOVEIL_WEBHOOK_URL", rctx.WebhookURL)
+	}
+	if cfg.Guard.RedisIsolate && rctx.RedisDB > 0 {
+		doc.Set("REDIS_DB", fmt.Sprintf("%d", rctx.RedisDB))
+		doc.Set("REDIS_CACHE_DB", fmt.Sprintf("%d", rctx.RedisDB))
+		if _, hasPrefix := suffixSet["CACHE_PREFIX"]; !hasPrefix {
+			prefix := "av_" + strings.ReplaceAll(rctx.WorktreeSlug, "-", "_") + "_"
+			doc.Set("CACHE_PREFIX", prefix)
+		}
+		res.RewrittenKeys = append(res.RewrittenKeys, "REDIS_DB")
+	}
+	if cfg.Guard.StorageIsolate && rctx.StoragePath != "" {
+		doc.Set("ARBOVEIL_STORAGE_PATH", rctx.StoragePath)
+	}
+
+	rewriteKeys := make([]string, 0, len(cfg.Env.Rewrite))
+	for k := range cfg.Env.Rewrite {
+		rewriteKeys = append(rewriteKeys, k)
+	}
+	sort.Strings(rewriteKeys)
+	currentMap := doc.Map()
+	for _, k := range rewriteKeys {
+		rendered := Interpolate(cfg.Env.Rewrite[k], vars, currentMap)
+		doc.Set(k, rendered)
+		currentMap[k] = rendered
+		res.RewrittenKeys = append(res.RewrittenKeys, k)
+	}
+
+	destPath := filepath.Join(worktreeRoot, filepath.FromSlash(relPath))
+	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(destPath, []byte(doc.Render()), 0o600); err != nil {
+		return nil, err
+	}
+	res.KeysWritten = len(doc.Keys())
+	return res, nil
+}

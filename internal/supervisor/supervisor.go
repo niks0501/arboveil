@@ -1,0 +1,607 @@
+package supervisor
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/niks0501/arboveil/internal/aperr"
+	"github.com/niks0501/arboveil/internal/config"
+	"github.com/niks0501/arboveil/internal/envfile"
+	"github.com/niks0501/arboveil/internal/redact"
+)
+
+const maxLogLinesPerService = 1000
+
+// LogLine is one timestamped stdout or stderr line captured from a supervised service.
+type LogLine struct {
+	Timestamp time.Time `json:"timestamp"`
+	Stream    string    `json:"stream"` // "stdout" | "stderr"
+	Service   string    `json:"service"`
+	Line      string    `json:"line"`
+}
+
+type logRing struct {
+	mu    sync.RWMutex
+	lines []LogLine
+}
+
+func (r *logRing) append(ll LogLine) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.lines) >= maxLogLinesPerService {
+		r.lines = append(r.lines[1:], ll)
+	} else {
+		r.lines = append(r.lines, ll)
+	}
+}
+
+func (r *logRing) tail(n int, stderrOnly bool) []LogLine {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var filtered []LogLine
+	for _, l := range r.lines {
+		if stderrOnly && l.Stream != "stderr" {
+			continue
+		}
+		filtered = append(filtered, l)
+	}
+	if n > 0 && len(filtered) > n {
+		filtered = filtered[len(filtered)-n:]
+	}
+	return filtered
+}
+
+func (r *logRing) stderrWindow(from, to time.Time) []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var out []string
+	for _, l := range r.lines {
+		if l.Stream != "stderr" {
+			continue
+		}
+		if !l.Timestamp.Before(from) && !l.Timestamp.After(to) {
+			out = append(out, l.Line)
+		}
+	}
+	return out
+}
+
+func (r *logRing) matchesRegex(re *regexp.Regexp) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, l := range r.lines {
+		if re.MatchString(l.Line) {
+			return true
+		}
+	}
+	return false
+}
+
+// ServiceStatus describes one running or exited supervised service.
+type ServiceStatus struct {
+	Name      string `json:"name"`
+	PID       int    `json:"pid"`
+	Port      int    `json:"port"`
+	Route     string `json:"route"`
+	HMR       bool   `json:"hmr"`
+	Origin    string `json:"origin"`
+	ReadyURL  string `json:"ready_url"`
+	Status    string `json:"status"` // "running" | "exited"
+	ExitCode  int    `json:"exit_code,omitempty"`
+	StartedAt string `json:"started_at"`
+}
+
+type runningService struct {
+	name      string
+	cfg       config.ServiceConfig
+	proc      *managedProcess
+	port      int
+	origin    string
+	readyURL  string
+	startedAt time.Time
+	logs      *logRing
+}
+
+type worktreeGroup struct {
+	worktreeKey string
+	job         *WorktreeJob
+	services    map[string]*runningService
+}
+
+// StartOptions configures launching all services of a worktree.
+type StartOptions struct {
+	WorktreeKey    string
+	WorktreePath   string
+	Project        string
+	Slug           string
+	ProxyPort      int
+	Config         *config.Config
+	BaseEnv        map[string]string
+	Timeout        time.Duration
+}
+
+// Manager supervises all worktree process trees inside the arboveil daemon.
+type Manager struct {
+	mu            sync.Mutex
+	groups        map[string]*worktreeGroup
+	reservedPorts map[int]struct{}
+	masker        *redact.Masker
+}
+
+// NewManager creates a process supervisor manager.
+func NewManager(masker *redact.Masker) *Manager {
+	if masker == nil {
+		masker = redact.NewMasker()
+	}
+	return &Manager{
+		groups:        make(map[string]*worktreeGroup),
+		reservedPorts: make(map[int]struct{}),
+		masker:        masker,
+	}
+}
+
+// allocateEphemeralPort asks the OS for an unused loopback port right before process launch,
+// preventing hydrate-to-boot TOCTOU collisions across concurrent worktrees.
+func (m *Manager) allocateEphemeralPort() (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	for attempt := 0; attempt < 32; attempt++ {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return 0, err
+		}
+		port := ln.Addr().(*net.TCPAddr).Port
+		_ = ln.Close()
+		if _, taken := m.reservedPorts[port]; !taken {
+			m.reservedPorts[port] = struct{}{}
+			return port, nil
+		}
+	}
+	return 0, fmt.Errorf("failed to allocate unique ephemeral port after 32 attempts")
+}
+
+func (m *Manager) releasePort(port int) {
+	if port <= 0 {
+		return
+	}
+	m.mu.Lock()
+	delete(m.reservedPorts, port)
+	m.mu.Unlock()
+}
+
+// StartWorktree stops any prior services for the worktree, then launches all configured services
+// in topological dependency order inside a single Win32 Job Object / POSIX group set, waiting for readiness.
+func (m *Manager) StartWorktree(ctx context.Context, opts StartOptions) ([]ServiceStatus, error) {
+	if opts.Timeout <= 0 {
+		opts.Timeout = 30 * time.Second
+	}
+	order, err := opts.Config.ServiceOrder()
+	if err != nil {
+		return nil, err
+	}
+	if len(order) == 0 {
+		return []ServiceStatus{}, nil
+	}
+
+	// Cleanly tear down any existing processes for this worktree before starting fresh.
+	_ = m.StopWorktree(opts.WorktreeKey)
+
+	job, err := newWorktreeJob()
+	if err != nil {
+		return nil, aperr.Wrap(err, "SUPERVISOR_JOB_FAILED", "failed to create OS process job object", "arboveil doctor --json")
+	}
+
+	grp := &worktreeGroup{
+		worktreeKey: opts.WorktreeKey,
+		job:         job,
+		services:    make(map[string]*runningService, len(order)),
+	}
+
+	m.mu.Lock()
+	m.groups[opts.WorktreeKey] = grp
+	m.mu.Unlock()
+
+	origin := fmt.Sprintf("http://%s.%s.localhost:%d", opts.Slug, opts.Project, opts.ProxyPort)
+	serviceOrigins := make(map[string]string, len(order))
+	for _, name := range order {
+		serviceOrigins[name] = fmt.Sprintf("http://%s.%s.%s.localhost:%d", name, opts.Slug, opts.Project, opts.ProxyPort)
+	}
+
+	var startedStatuses []ServiceStatus
+	for _, name := range order {
+		svcCfg := opts.Config.Services[name]
+		status, serr := m.startServiceWithRetry(ctx, grp, opts, name, svcCfg, origin, serviceOrigins)
+		if serr != nil {
+			// Roll back the entire worktree group on startup failure so no partial zombie services remain.
+			_ = m.StopWorktree(opts.WorktreeKey)
+			return nil, serr
+		}
+		startedStatuses = append(startedStatuses, status)
+	}
+
+	return startedStatuses, nil
+}
+
+func (m *Manager) startServiceWithRetry(
+	ctx context.Context,
+	grp *worktreeGroup,
+	opts StartOptions,
+	name string,
+	svcCfg config.ServiceConfig,
+	origin string,
+	serviceOrigins map[string]string,
+) (ServiceStatus, error) {
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		port, err := m.allocateEphemeralPort()
+		if err != nil {
+			return ServiceStatus{}, aperr.Wrap(err, "EPHEMERAL_PORT_FAILED", err.Error(), "retry arboveil up --json")
+		}
+		st, retryable, err := m.launchAndProbe(ctx, grp, opts, name, svcCfg, port, origin, serviceOrigins)
+		if err == nil {
+			return st, nil
+		}
+		m.releasePort(port)
+		lastErr = err
+		if !retryable {
+			return ServiceStatus{}, err
+		}
+	}
+	return ServiceStatus{}, lastErr
+}
+
+func (m *Manager) launchAndProbe(
+	ctx context.Context,
+	grp *worktreeGroup,
+	opts StartOptions,
+	name string,
+	svcCfg config.ServiceConfig,
+	port int,
+	origin string,
+	serviceOrigins map[string]string,
+) (ServiceStatus, bool, error) {
+	vars := make(map[string]string, len(opts.BaseEnv)+16)
+	for k, v := range opts.BaseEnv {
+		vars[k] = v
+	}
+	vars["PORT"] = fmt.Sprintf("%d", port)
+	vars["ORIGIN"] = origin
+	vars["WORKTREE_SLUG"] = opts.Slug
+	vars["ARBOVEIL_SERVICE"] = name
+	vars["ARBOVEIL_ORIGIN"] = origin
+	vars["ARBOVEIL_SERVICE_ORIGIN"] = serviceOrigins[name]
+	for sName, sOrig := range serviceOrigins {
+		vars["SERVICE_ORIGIN_"+strings.ToUpper(strings.ReplaceAll(sName, "-", "_"))] = sOrig
+		vars["SERVICE_ORIGIN."+sName] = sOrig
+	}
+	for k, v := range svcCfg.Env {
+		vars[k] = envfile.Interpolate(v, vars, nil)
+	}
+
+	expandedCmd := envfile.Interpolate(svcCfg.Cmd, vars, nil)
+	expandedReady := envfile.Interpolate(svcCfg.Ready, vars, nil)
+
+	workDir := opts.WorktreePath
+	if svcCfg.Cwd != "" {
+		if filepath.IsAbs(svcCfg.Cwd) {
+			workDir = svcCfg.Cwd
+		} else {
+			workDir = filepath.Join(opts.WorktreePath, filepath.FromSlash(svcCfg.Cwd))
+		}
+	}
+
+	// Build child environment: inherit current OS env, then overlay worktree .env + service vars.
+	envMap := make(map[string]string)
+	for _, kv := range os.Environ() {
+		if idx := strings.IndexByte(kv, '='); idx > 0 {
+			envMap[kv[:idx]] = kv[idx+1:]
+		}
+	}
+	for k, v := range vars {
+		envMap[k] = v
+	}
+	envSlice := make([]string, 0, len(envMap))
+	for k, v := range envMap {
+		envSlice = append(envSlice, k+"="+v)
+	}
+
+	// For Laravel/Vite HMR fixtures, isolate public/hot to the worktree's *.localhost HMR origin.
+	if svcCfg.HMR {
+		hotDir := filepath.Join(opts.WorktreePath, "public")
+		if _, err := os.Stat(hotDir); err == nil {
+			_ = os.WriteFile(filepath.Join(hotDir, "hot"), []byte(serviceOrigins[name]+"\n"), 0o644)
+		}
+	}
+
+	proc, err := startManagedProcess(grp.job, expandedCmd, workDir, envSlice)
+	if err != nil {
+		return ServiceStatus{}, false, aperr.Wrap(err, "SERVICE_SPAWN_FAILED",
+			fmt.Sprintf("failed to spawn service %q: %v", name, err),
+			fmt.Sprintf("check [services.%s].cmd in arboveil.toml", name))
+	}
+
+	ring := &logRing{}
+	rs := &runningService{
+		name:      name,
+		cfg:       svcCfg,
+		proc:      proc,
+		port:      port,
+		origin:    serviceOrigins[name],
+		readyURL:  expandedReady,
+		startedAt: time.Now().UTC(),
+		logs:      ring,
+	}
+
+	go pumpStream(proc.Stdout(), ring, name, "stdout", m.masker)
+	go pumpStream(proc.Stderr(), ring, name, "stderr", m.masker)
+
+	m.mu.Lock()
+	grp.services[name] = rs
+	m.mu.Unlock()
+
+	if err := waitReady(ctx, proc, ring, expandedReady, opts.Timeout); err != nil {
+		tailLines := ring.tail(25, false)
+		var tailText []string
+		for _, l := range tailLines {
+			tailText = append(tailText, fmt.Sprintf("[%s] %s", l.Stream, l.Line))
+		}
+		joined := strings.Join(tailText, "\n")
+		lowerJoined := strings.ToLower(joined)
+		retryable := strings.Contains(lowerJoined, "eaddrinuse") ||
+			strings.Contains(lowerJoined, "address already in use") ||
+			strings.Contains(lowerJoined, "only one usage of each socket address")
+
+		return ServiceStatus{}, retryable, aperr.Wrap(err, "SERVICE_NOT_READY",
+			fmt.Sprintf("service %q failed readiness probe (%s): %v", name, expandedReady, err),
+			fmt.Sprintf("arboveil logs %s --json", name)).WithDetails(map[string]any{
+			"service":   name,
+			"probe":     expandedReady,
+			"log_tail":  tailText,
+			"exit_code": proc.ExitCode(),
+		})
+	}
+
+	return ServiceStatus{
+		Name:      name,
+		PID:       proc.PID(),
+		Port:      port,
+		Route:     svcCfg.Route,
+		HMR:       svcCfg.HMR,
+		Origin:    serviceOrigins[name],
+		ReadyURL:  expandedReady,
+		Status:    "running",
+		StartedAt: rs.startedAt.Format(time.RFC3339Nano),
+	}, false, nil
+}
+
+func pumpStream(r io.ReadCloser, ring *logRing, svcName, stream string, masker *redact.Masker) {
+	if r == nil {
+		return
+	}
+	defer r.Close()
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for sc.Scan() {
+		line := masker.Scrub(sc.Text())
+		ring.append(LogLine{
+			Timestamp: time.Now().UTC(),
+			Stream:    stream,
+			Service:   svcName,
+			Line:      line,
+		})
+	}
+}
+
+func waitReady(ctx context.Context, proc *managedProcess, ring *logRing, probe string, timeout time.Duration) error {
+	if strings.TrimSpace(probe) == "" {
+		// Brief crash check when no explicit probe is declared.
+		select {
+		case <-proc.Done():
+			return fmt.Errorf("process exited immediately with code %d", proc.ExitCode())
+		case <-time.After(150 * time.Millisecond):
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+
+	probeCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	var regexMatcher *regexp.Regexp
+	if strings.HasPrefix(probe, "regex:") {
+		var err error
+		regexMatcher, err = regexp.Compile(strings.TrimPrefix(probe, "regex:"))
+		if err != nil {
+			return fmt.Errorf("invalid readiness regex: %w", err)
+		}
+	}
+
+	client := &http.Client{Timeout: 1500 * time.Millisecond}
+	ticker := time.NewTicker(40 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-proc.Done():
+			// Wait a short beat for stderr pipe goroutine to finish draining final crash lines.
+			time.Sleep(50 * time.Millisecond)
+			return fmt.Errorf("process exited early with exit code %d", proc.ExitCode())
+		case <-probeCtx.Done():
+			return fmt.Errorf("timed out after %s waiting for readiness probe %q", timeout, probe)
+		case <-ticker.C:
+			switch {
+			case strings.HasPrefix(probe, "http://") || strings.HasPrefix(probe, "https://"):
+				req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, probe, nil)
+				if err != nil {
+					return err
+				}
+				resp, err := client.Do(req)
+				if err == nil {
+					_, _ = io.Copy(io.Discard, resp.Body)
+					_ = resp.Body.Close()
+					if resp.StatusCode >= 200 && resp.StatusCode < 500 {
+						return nil
+					}
+				}
+			case strings.HasPrefix(probe, "tcp://"):
+				addr := strings.TrimPrefix(probe, "tcp://")
+				conn, err := net.DialTimeout("tcp", addr, 500*time.Millisecond)
+				if err == nil {
+					_ = conn.Close()
+					return nil
+				}
+			case regexMatcher != nil:
+				if ring.matchesRegex(regexMatcher) {
+					return nil
+				}
+			default:
+				return fmt.Errorf("unsupported probe scheme %q (use http://, tcp://, or regex:)", probe)
+			}
+		}
+	}
+}
+
+// StopWorktree terminates the OS Job Object / process group for a worktree and releases its ports.
+func (m *Manager) StopWorktree(worktreeKey string) error {
+	m.mu.Lock()
+	grp, ok := m.groups[worktreeKey]
+	if ok {
+		delete(m.groups, worktreeKey)
+		for _, rs := range grp.services {
+			delete(m.reservedPorts, rs.port)
+		}
+	}
+	m.mu.Unlock()
+
+	if !ok || grp == nil {
+		return nil
+	}
+	return grp.job.Terminate()
+}
+
+// StopAll terminates every supervised worktree job object cleanly (used on daemon shutdown).
+func (m *Manager) StopAll() {
+	m.mu.Lock()
+	keys := make([]string, 0, len(m.groups))
+	for k := range m.groups {
+		keys = append(keys, k)
+	}
+	m.mu.Unlock()
+	for _, k := range keys {
+		_ = m.StopWorktree(k)
+	}
+}
+
+// ServiceStatuses returns current live statuses for a worktree's services.
+func (m *Manager) ServiceStatuses(worktreeKey string) []ServiceStatus {
+	m.mu.Lock()
+	grp, ok := m.groups[worktreeKey]
+	if !ok || grp == nil {
+		m.mu.Unlock()
+		return []ServiceStatus{}
+	}
+	snapshot := make([]*runningService, 0, len(grp.services))
+	for _, rs := range grp.services {
+		snapshot = append(snapshot, rs)
+	}
+	m.mu.Unlock()
+
+	sort.Slice(snapshot, func(i, j int) bool {
+		return snapshot[i].name < snapshot[j].name
+	})
+
+	out := make([]ServiceStatus, 0, len(snapshot))
+	for _, rs := range snapshot {
+		st := "running"
+		exitCode := 0
+		select {
+		case <-rs.proc.Done():
+			st = "exited"
+			exitCode = rs.proc.ExitCode()
+		default:
+		}
+		out = append(out, ServiceStatus{
+			Name:      rs.name,
+			PID:       rs.proc.PID(),
+			Port:      rs.port,
+			Route:     rs.cfg.Route,
+			HMR:       rs.cfg.HMR,
+			Origin:    rs.origin,
+			ReadyURL:  rs.readyURL,
+			Status:    st,
+			ExitCode:  exitCode,
+			StartedAt: rs.startedAt.Format(time.RFC3339Nano),
+		})
+	}
+	return out
+}
+
+// Logs returns tail log lines for one service (or all services when service == "").
+func (m *Manager) Logs(worktreeKey, service string, tail int, stderrOnly bool) []LogLine {
+	m.mu.Lock()
+	grp, ok := m.groups[worktreeKey]
+	if !ok || grp == nil {
+		m.mu.Unlock()
+		return []LogLine{}
+	}
+	if service != "" {
+		rs, exists := grp.services[service]
+		m.mu.Unlock()
+		if !exists {
+			return []LogLine{}
+		}
+		return rs.logs.tail(tail, stderrOnly)
+	}
+	snapshot := make([]*runningService, 0, len(grp.services))
+	for _, rs := range grp.services {
+		snapshot = append(snapshot, rs)
+	}
+	m.mu.Unlock()
+
+	var all []LogLine
+	for _, rs := range snapshot {
+		all = append(all, rs.logs.tail(tail, stderrOnly)...)
+	}
+	sort.Slice(all, func(i, j int) bool {
+		return all[i].Timestamp.Before(all[j].Timestamp)
+	})
+	if tail > 0 && len(all) > tail {
+		all = all[len(all)-tail:]
+	}
+	return all
+}
+
+// StderrWindow implements proxy.StderrProvider for Flight Recorder 5xx correlation.
+func (m *Manager) StderrWindow(worktreeKey, service string, from, to time.Time) []string {
+	m.mu.Lock()
+	grp, ok := m.groups[worktreeKey]
+	var rs *runningService
+	if ok && grp != nil {
+		rs = grp.services[service]
+	}
+	m.mu.Unlock()
+	if rs == nil {
+		return nil
+	}
+	return rs.logs.stderrWindow(from, to)
+}
+
+// RunningWorktreeCount returns how many worktrees currently have supervised process groups.
+func (m *Manager) RunningWorktreeCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.groups)
+}

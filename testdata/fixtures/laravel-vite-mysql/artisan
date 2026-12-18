@@ -1,0 +1,61 @@
+#!/usr/bin/env php
+<?php
+// Minimal Laravel-shaped artisan CLI supporting `serve` and `migrate --seed --force` against MySQL/PDO.
+$argv = $_SERVER['argv'];
+$cmd = $argv[1] ?? '';
+
+function loadDotEnv($path) {
+    $env = [];
+    if (!file_exists($path)) return $env;
+    foreach (file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {
+        $trim = trim($line);
+        if ($trim === '' || $trim[0] === '#') continue;
+        $pos = strpos($trim, '=');
+        if ($pos === false) continue;
+        $k = trim(substr($trim, 0, $pos));
+        $v = trim(substr($trim, $pos + 1), " \t\"'");
+        $env[$k] = $v;
+    }
+    return $env;
+}
+
+$dotenv = loadDotEnv(__DIR__ . '/.env');
+$get = function($k, $def = '') use ($dotenv) {
+    $v = getenv($k);
+    if ($v !== false && $v !== '') return $v;
+    return $dotenv[$k] ?? $def;
+};
+
+if ($cmd === 'migrate') {
+    $host = $get('DB_HOST', '127.0.0.1');
+    $port = $get('DB_PORT', '3306');
+    $db   = $get('DB_DATABASE', '');
+    $user = $get('DB_USERNAME', 'root');
+    $pass = $get('DB_PASSWORD', '');
+    $pdo = new PDO("mysql:host=$host;port=$port;dbname=$db;charset=utf8mb4", $user, $pass, [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+    ]);
+    $pdo->exec("CREATE TABLE IF NOT EXISTS tasks (id INT AUTO_INCREMENT PRIMARY KEY, title VARCHAR(255) NOT NULL, worktree VARCHAR(128) NOT NULL)");
+    $count = (int)$pdo->query("SELECT COUNT(*) FROM tasks")->fetchColumn();
+    if ($count === 0) {
+        $stmt = $pdo->prepare("INSERT INTO tasks (title, worktree) VALUES (?, ?)");
+        $stmt->execute(['golden-seeded-task', 'seed']);
+    }
+    echo "Migrated and seeded $db\n";
+    exit(0);
+}
+
+if ($cmd === 'serve') {
+    $host = '127.0.0.1';
+    $port = '8000';
+    foreach ($argv as $a) {
+        if (str_starts_with($a, '--host=')) $host = substr($a, 7);
+        if (str_starts_with($a, '--port=')) $port = substr($a, 7);
+    }
+    $router = __DIR__ . '/public/index.php';
+    passthru(escapeshellarg(PHP_BINARY) . " -S " . escapeshellarg("$host:$port") . " " . escapeshellarg($router), $code);
+    exit($code);
+}
+
+fwrite(STDERR, "Unknown artisan command: $cmd\n");
+exit(1);

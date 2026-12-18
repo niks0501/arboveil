@@ -1,0 +1,224 @@
+package envfile
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/niks0501/arboveil/internal/config"
+	"github.com/niks0501/arboveil/internal/redact"
+)
+
+// Verifies lossless .env parsing and rendering preserves comments, quotes, export prefixes, and CRLF line endings.
+func TestLosslessParseAndRenderPreservesCommentsQuotesAndCRLF(t *testing.T) {
+	input := "# Header comment\r\nexport APP_NAME=\"My App\" # inline note\r\nAPP_URL='http://localhost:8000'\r\n\r\nCACHE_PREFIX=myapp\r\n"
+	doc := Parse(input)
+	doc.Set("APP_URL", "http://feat-auth.myapp.localhost:1355")
+	doc.Set("MAIL_PORT", "49201")
+
+	got := doc.Render()
+	if !strings.Contains(got, "# Header comment\r\n") {
+		t.Fatalf("expected header comment and CRLF preserved, got:\n%q", got)
+	}
+	if !strings.Contains(got, "export APP_NAME=\"My App\" # inline note\r\n") {
+		t.Fatalf("expected export prefix, double quotes, and inline comment preserved, got:\n%q", got)
+	}
+	if !strings.Contains(got, "APP_URL='http://feat-auth.myapp.localhost:1355'\r\n") {
+		t.Fatalf("expected single quotes preserved on updated key, got:\n%q", got)
+	}
+	if !strings.Contains(got, "MAIL_PORT=49201\r\n") {
+		t.Fatalf("expected appended MAIL_PORT line, got:\n%q", got)
+	}
+}
+
+// Verifies default_policy (copy-safe/template-only/strict), live-key blocking, and side-effect guard overrides.
+func TestIsolateFilePoliciesAndLiveKeyBlocking(t *testing.T) {
+	mainDir := t.TempDir()
+	wtDir := t.TempDir()
+
+	mainEnv := strings.Join([]string{
+		"# Main secrets",
+		"APP_URL=http://localhost:8000",
+		"OPENAI_API_KEY=sk-test-shared-value-123456789012",
+		"STRIPE_SECRET=sk_live_danger_prod_99999999",
+		"CACHE_PREFIX=myapp",
+		"UNLISTED_KEY=keep_me",
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(mainDir, ".env"), []byte(mainEnv), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mainDir, ".env.example"), []byte("APP_URL=http://localhost\nUNLISTED_KEY=from_template\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &config.Config{
+		Version: 2,
+		Project: "demo",
+		Env: config.EnvConfig{
+			Files:         []string{".env"},
+			DefaultPolicy: "copy-safe",
+			Share:         []string{"OPENAI_API_KEY"},
+			Rewrite:       map[string]string{"APP_URL": "${ORIGIN}"},
+			Suffix:        []string{"CACHE_PREFIX"},
+		},
+		Database: config.DatabaseConfig{Mode: "sqlite-backup", EnvKey: "DB_DATABASE"},
+		Guard: config.GuardConfig{
+			MailSink:       true,
+			WebhookSink:    true,
+			RedisIsolate:   true,
+			StorageIsolate: true,
+			BlockLiveKeys:  true,
+		},
+	}
+
+	masker := redact.NewMasker()
+	rctx := RewriteContext{
+		WorktreeSlug: "fix-auth-a1b2",
+		Origin:       "http://fix-auth-a1b2.demo.localhost:1355",
+		DBDatabase:   filepath.Join(wtDir, ".arboveil", "db", "fix-auth-a1b2.sqlite"),
+		MailHost:     "127.0.0.1",
+		MailPort:     41234,
+		InboxURL:     "http://inbox.fix-auth-a1b2.demo.localhost:1355",
+		WebhookURL:   "http://inbox.fix-auth-a1b2.demo.localhost:1355/webhook",
+		RedisDB:      3,
+		StoragePath:  filepath.Join(wtDir, ".arboveil", "storage"),
+	}
+
+	res, err := IsolateFile(mainDir, wtDir, ".env", cfg, rctx, masker)
+	if err != nil {
+		t.Fatalf("IsolateFile failed: %v", err)
+	}
+	if len(res.BlockedLiveKeys) != 1 || res.BlockedLiveKeys[0].Key != "STRIPE_SECRET" {
+		t.Fatalf("expected STRIPE_SECRET blocked as live key, got %+v", res.BlockedLiveKeys)
+	}
+
+	writtenBytes, err := os.ReadFile(filepath.Join(wtDir, ".env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	outDoc := Parse(string(writtenBytes))
+
+	if v, _ := outDoc.Get("STRIPE_SECRET"); v != "" {
+		t.Fatalf("expected blocked live key to be cleared, got %q", v)
+	}
+	if v, _ := outDoc.Get("APP_URL"); v != "http://fix-auth-a1b2.demo.localhost:1355" {
+		t.Fatalf("expected APP_URL rewritten to origin, got %q", v)
+	}
+	if v, _ := outDoc.Get("MAIL_PORT"); v != "41234" {
+		t.Fatalf("expected MAIL_PORT=41234, got %q", v)
+	}
+	if v, _ := outDoc.Get("REDIS_DB"); v != "3" {
+		t.Fatalf("expected REDIS_DB=3, got %q", v)
+	}
+	if v, _ := outDoc.Get("CACHE_PREFIX"); v != "myapp_fix_auth_a1b2" {
+		t.Fatalf("expected suffixed CACHE_PREFIX, got %q", v)
+	}
+	if v, _ := outDoc.Get("UNLISTED_KEY"); v != "keep_me" {
+		t.Fatalf("expected copy-safe to retain unlisted non-live key, got %q", v)
+	}
+
+	// Verify masker scrubs the live key from any error or log string.
+	scrubbed := masker.Scrub("failed with key sk_live_danger_prod_99999999")
+	if strings.Contains(scrubbed, "sk_live_danger_prod_99999999") {
+		t.Fatalf("masker failed to scrub registered live key: %q", scrubbed)
+	}
+
+	// Verify template-only policy does not copy unlisted keys from main .env.
+	cfg.Env.DefaultPolicy = "template-only"
+	if _, err := IsolateFile(mainDir, wtDir, ".env", cfg, rctx, masker); err != nil {
+		t.Fatal(err)
+	}
+	tplDoc := Parse(mustRead(t, filepath.Join(wtDir, ".env")))
+	if v, _ := tplDoc.Get("UNLISTED_KEY"); v != "from_template" {
+		t.Fatalf("expected template-only to keep template value, got %q", v)
+	}
+	if v, _ := tplDoc.Get("OPENAI_API_KEY"); v != "sk-test-shared-value-123456789012" {
+		t.Fatalf("expected template-only to copy explicitly shared key, got %q", v)
+	}
+}
+
+func mustRead(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// Verifies lossless round-trip of multi-line quoted values (such as PEM private keys) and exact trailing-newline preservation.
+func TestMultiLineQuotedValuesAndNoTrailingNewline(t *testing.T) {
+	input := "APP_URL=http://localhost:8000\nPRIVATE_KEY=\"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEF\n-----END PRIVATE KEY-----\" # pem\nOTHER=1"
+	doc := Parse(input)
+	doc.Set("APP_URL", "http://wt.app.localhost:1355")
+
+	got := doc.Render()
+	want := "APP_URL=http://wt.app.localhost:1355\nPRIVATE_KEY=\"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEF\n-----END PRIVATE KEY-----\" # pem\nOTHER=1"
+	if got != want {
+		t.Fatalf("multi-line lossless round-trip failed:\ngot:\n%q\nwant:\n%q", got, want)
+	}
+}
+
+// Verifies main checkout .env is never overwritten or stripped of live keys.
+func TestIsolateFileSkipsMainCheckout(t *testing.T) {
+	mainDir := t.TempDir()
+	orig := "APP_URL=http://localhost:8000\nSTRIPE_SECRET=sk_live_keep_in_main_123456\n"
+	envPath := filepath.Join(mainDir, ".env")
+	if err := os.WriteFile(envPath, []byte(orig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{
+		Version: 2,
+		Project: "demo",
+		Env:     config.EnvConfig{Files: []string{".env"}, DefaultPolicy: "strict", Rewrite: map[string]string{"APP_URL": "${ORIGIN}"}},
+		Guard:   config.GuardConfig{BlockLiveKeys: true, MailSink: true, RedisIsolate: true},
+	}
+	res, err := IsolateFile(mainDir, mainDir, ".env", cfg, RewriteContext{WorktreeSlug: "main", Origin: "http://main.demo.localhost:1355", MailPort: 40001, RedisDB: 1}, redact.NewMasker())
+	if err != nil {
+		t.Fatalf("IsolateFile in main returned error: %v", err)
+	}
+	if !res.Skipped {
+		t.Fatalf("expected Skipped=true for main checkout")
+	}
+	if got := mustRead(t, envPath); got != orig {
+		t.Fatalf("main checkout .env was modified!\ngot:\n%s\nwant:\n%s", got, orig)
+	}
+}
+
+// Verifies URL-shaped DATABASE_URL isolation for pg-template and mysql-pool modes.
+func TestIsolateFileRewritesDatabaseURL(t *testing.T) {
+	mainDir := t.TempDir()
+	wtDir := t.TempDir()
+	src := "DB_DATABASE=maindb\nDATABASE_URL=postgres://user:pass@127.0.0.1:5432/maindb?sslmode=disable\n"
+	if err := os.WriteFile(filepath.Join(mainDir, ".env"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &config.Config{
+		Version:  2,
+		Project:  "demo",
+		Env:      config.EnvConfig{Files: []string{".env"}, DefaultPolicy: "copy-safe"},
+		Database: config.DatabaseConfig{Mode: "pg-template", EnvKey: "DB_DATABASE"},
+	}
+	if _, err := IsolateFile(mainDir, wtDir, ".env", cfg, RewriteContext{WorktreeSlug: "wt-1", DBDatabase: "maindb_av_wt_1"}, redact.NewMasker()); err != nil {
+		t.Fatal(err)
+	}
+	outDoc := Parse(mustRead(t, filepath.Join(wtDir, ".env")))
+	if v, _ := outDoc.Get("DB_DATABASE"); v != "maindb_av_wt_1" {
+		t.Fatalf("expected DB_DATABASE=maindb_av_wt_1, got %q", v)
+	}
+	if v, _ := outDoc.Get("DATABASE_URL"); v != "postgres://user:pass@127.0.0.1:5432/maindb_av_wt_1?sslmode=disable" {
+		t.Fatalf("expected DATABASE_URL path rewritten, got %q", v)
+	}
+
+	// Also verify when env_key is explicitly DATABASE_URL.
+	cfg.Database.EnvKey = "DATABASE_URL"
+	if _, err := IsolateFile(mainDir, wtDir, ".env", cfg, RewriteContext{WorktreeSlug: "wt-2", DBDatabase: "maindb_av_wt_2"}, redact.NewMasker()); err != nil {
+		t.Fatal(err)
+	}
+	outDoc2 := Parse(mustRead(t, filepath.Join(wtDir, ".env")))
+	if v, _ := outDoc2.Get("DATABASE_URL"); v != "postgres://user:pass@127.0.0.1:5432/maindb_av_wt_2?sslmode=disable" {
+		t.Fatalf("expected env_key=DATABASE_URL rewritten as URL, got %q", v)
+	}
+}
