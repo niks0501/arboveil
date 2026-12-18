@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -35,6 +35,62 @@ jobs:
         env:
           CGO_ENABLED: "0"
         run: go test -p=1 -count=1 ./...
+
+  test-linux:
+    # Service containers need a Linux runner, so the database-backed tests run here alone.
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "1"
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: arboveil-ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Verify tools
+        run: |
+          go version
+          git --version
+          node --version
+      - name: Vet
+        env:
+          CGO_ENABLED: "0"
+        run: go vet ./...
+      - name: Build
+        env:
+          CGO_ENABLED: "0"
+        run: go build ./cmd/arboveil
+      - name: Test
+        # Avoid cross-package contention during the loopback latency measurement.
+        env:
+          CGO_ENABLED: "0"
+          ARBOVEIL_TEST_MYSQL: 127.0.0.1:3306
+          ARBOVEIL_TEST_POSTGRES: 127.0.0.1:5432
+          ARBOVEIL_TEST_POSTGRES_PASSWORD: arboveil-ci
+        run: |
+          set -o pipefail
+          go test -p=1 -count=1 -v ./... | tee test.log
+          # A database test that skips here means its service or variable is missing, so fail the job.
+          if grep -q -- '--- SKIP: Test\(MySQL\|Postgres\)' test.log; then
+            echo "database-backed tests were skipped"
+            exit 1
+          fi
 
   cross-build:
     name: Cross-compile release targets
