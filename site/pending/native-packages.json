@@ -1,0 +1,8 @@
+{
+  "id": "native-packages", "category": "Testing", "title": "Check native installs and updates against published releases",
+  "impact": "Maintainers can test Scoop on Windows and Homebrew on Linux and macOS without publishing or changing the CLI.",
+  "example": "The upgrade check installs an earlier release, advances the local feed, updates Arboveil and repeats the update at the current version.",
+  "guide": "install/",
+  "review": {"limits": "Only the logged runner architecture and shell are tested, not stale feeds, GUI PATH, Gatekeeper or agent discovery.", "guideExemption": "Operator checks only; the workflow instructions live alongside the probe."},
+  "paths": [".github/workflows/native-packages.yml", ".github/native-packages/"]
+}
