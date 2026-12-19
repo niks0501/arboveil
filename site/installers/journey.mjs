@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 // Installation guide contract: the clipboard must contain only the requested runnable command.
 export async function checkInstall(browser, base, stable, { powershell, shell }) {
   const commands = [
-    powershell.install, powershell.update, '$env:Path = "$env:LOCALAPPDATA\Arboveil\bin;$env:Path"',
+    powershell.install, powershell.update, String.raw`$env:Path = "$env:LOCALAPPDATA\Arboveil\bin;$env:Path"`,
     shell.install, shell.update, 'export PATH="$HOME/.local/bin:$PATH"',
     'scoop bucket add arboveil https://github.com/niks0501/scoop-arboveil',
     'scoop install arboveil/arboveil', 'scoop update arboveil',

@@ -4,7 +4,7 @@ const { edition: { installers }, stable, docs, prefix } = Astro.props;
 const methods = [
   { id: 'powershell', title: 'Windows · PowerShell', direct: installers.powershell,
     needs: 'Use PowerShell with script permission and .NET ZIP support. Keep execution policy enabled.',
-    path: '$env:Path = "$env:LOCALAPPDATA\Arboveil\bin;$env:Path"' },
+    path: String.raw`$env:Path = "$env:LOCALAPPDATA\Arboveil\bin;$env:Path"` },
   { id: 'shell', title: 'Linux, servers & macOS · POSIX shell', direct: installers.shell,
     needs: 'Use sh with curl, mktemp, tar with gzip and either sha256sum or shasum.',
     path: 'export PATH="$HOME/.local/bin:$PATH"' },
