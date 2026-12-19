@@ -1,0 +1,158 @@
+---
+import { base, draft, repo, stable } from '../model.mjs';
+import { pins } from '../../catalog/index.mjs';
+import '../style.css';
+const items = [
+  [
+    'Brand and navigation',
+    '',
+    'Home · Docs · Reference · Limits · What’s new',
+    'Tab to Skip to content. Try the prism, version, mobile Menu, Light/Dark, Back, refresh and footer.',
+    'docs/assets/arboveil-logo.png',
+  ],
+  [
+    'Introduction',
+    '#intro',
+    'Run two branches side by side.',
+    'Read the docs opens the first preview. Install Arboveil opens a separate download selector.',
+    'README.md',
+  ],
+  [
+    'Before and after',
+    '?mode=shared#lab',
+    'localhost:3000 · one available port',
+    'Switch to With Arboveil. Compare the two hostnames, databases and one proxy on port 1355.',
+    'internal/proxy/proxy.go',
+  ],
+  [
+    'Worktree lab',
+    '#lab',
+    'Simulation · Pick a branch and try a request. Nothing runs on your machine.',
+    'Try auth and billing with Check health, Trigger 500 and Send test mail. Expand the sanitized capture. The peer stays healthy.',
+    'testdata/fixtures/node-sqlite/server.js',
+  ],
+  [
+    'Install and verify',
+    'docs/install/',
+    'Choose your archive',
+    'Choose Windows, macOS or Linux and amd64 or arm64. Check the archive name, SHA256SUMS, copy action, version check, package warnings and Reset.',
+    '.github/workflows/release.yml',
+  ],
+  [
+    'First preview and cleanup',
+    'docs/',
+    'Your first isolated preview',
+    'Inspect the ten sample steps, expected results, copy buttons and separate optional cleanup.',
+    'testdata/fixtures/node-sqlite',
+  ],
+  [
+    'Visual and agent guides',
+    'docs/guides/',
+    'How a preview works',
+    'Enlarge all four diagrams in either theme. Follow configuration links, then review preflight, trust, host evidence and the five fallback paths.',
+    'internal/onboarding/SKILL.md',
+  ],
+  [
+    'Search and editions',
+    'docs/search/?q=--limit',
+    'Search v0.2.0',
+    'Try preview_state, --limit, LIVE_KEY_BLOCKED and a nonsense term. Switch between pinned and stable, then open history only.',
+    'docs/schemas',
+  ],
+  [
+    'CLI, TOML and JSON',
+    'docs/reference/',
+    'Why did this request fail?',
+    'Follow the 500 replay, field anchors, required and optional types, variant examples, downloads and source links.',
+    'internal/cli/schemas_test.go',
+  ],
+  [
+    'Troubleshooting',
+    'docs/troubleshooting/',
+    'Start in the affected checkout.',
+    'Follow each symptom to the diagnostic command, recovery or safety stop.',
+    'internal/cli/doctor.go',
+  ],
+  [
+    'Limits and workarounds',
+    'docs/limits/',
+    'What Arboveil does not isolate',
+    'Filter by release, topic and text. Open evidence, first fixes and affected commands. Try no matches and Reset.',
+    'internal',
+  ],
+  [
+    'What’s new',
+    'docs/whats-new/',
+    'What’s new',
+    'Check 50 initial entries and 13 later changes. Filter by version and category, then follow upgrade advice, source links, limits and the comparison.',
+    'docs/schemas',
+  ],
+];
+const more = [
+  'docs/#cleanup',
+  'docs/agents/',
+  'docs/reference/config/',
+  'docs/reference/json/',
+  'docs/reference/json/up/',
+  'docs/reference/json/trace/',
+  'docs/whats-new/v0.1.0/',
+  'docs/whats-new/v0.2.0/',
+  'v0.2.0/docs/',
+  '404.html',
+];
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Component review · Arboveil</title>
+  </head>
+  <body>
+    <main style="max-width:780px;margin:auto;padding:5% 20px" data-pagefind-ignore="all">
+      <div class="kicker">Unpublished preview · {stable}</div>
+      <h1>Review the site</h1>
+      <p>
+        Open any route to see the full copy and controls. Use Back to return here. The lab replays saved
+        examples; it never starts a service.
+      </p>
+      <div class="links">
+        <a href={base + 'docs/limits/'}>Resume Limits</a>
+        <a href={base}>Open Home</a>
+      </div>
+      {draft &&
+        items.map(([name, path, quote, description, source], index) => (
+          <article>
+            <h2>
+              <a href={base + path}>
+                {String(index + 1).padStart(2, '0')} · {name} →
+              </a>
+            </h2>
+            <code>{base + path}</code>
+            <p>
+              <strong>{quote}</strong>
+            </p>
+            <p>{description}</p>
+            <a href={`${repo}/tree/${pins[stable]}/${source}`}>Tagged evidence ↗</a>
+          </article>
+        ))}
+      <h2>More states and routes</h2>
+      {more.map((path) => (
+        <p>
+          <a href={base + path}>{base + path}</a>
+        </p>
+      ))}
+      {['auth', 'billing'].map((branch) => (
+        <div class="links">
+          {['health', 'boom', 'mail'].map((scene) => (
+            <a href={`${base}?branch=${branch}&scene=${scene}#lab`}>
+              {branch} · {scene}
+            </a>
+          ))}
+        </div>
+      ))}
+    </main>
+  </body>
+</html>

@@ -1,0 +1,101 @@
+---
+import Layout from '../Layout.astro';
+import Home from '../Home.astro';
+import Reference from '../Reference.astro';
+import Guides from '../Guides.astro';
+import Archive from '../Archive.astro';
+import { topics, schemas, stable, base, repo } from '../model.mjs';
+import { releases } from '../../history/index.mjs';
+import { limits } from '../../limits/index.mjs';
+import { commands } from '../../catalog/index.mjs';
+import { slug } from '../model.mjs';
+export function getStaticPaths() {
+  const paths = [
+    'home',
+    ...Object.keys(topics),
+    ...Object.keys(schemas).map((n) => `reference/json/${n}/`),
+    ...releases.map((r) => `whats-new/${r.version}/`),
+  ];
+  return ['', stable + '/'].flatMap((prefix) =>
+    paths.map((topic) => ({
+      params: {
+        path: (prefix + (topic === 'home' ? '' : 'docs/' + topic)).replace(/\/$/, '') || undefined,
+      },
+      props: { prefix, topic },
+    })),
+  );
+}
+const { prefix, topic } = Astro.props;
+const root = base + prefix,
+  docs = root + 'docs/',
+  home = topic === 'home';
+const props = { root, docs, topic, prefix };
+const related = limits.filter((l) => l.version === stable && l.guides.includes(topic));
+---
+
+<Layout {...props}>
+  {home ? (
+    <Home {...props} />
+  ) : topic.startsWith('reference/') ? (
+    <Reference {...props} />
+  ) : topic === 'limits/' || topic.startsWith('whats-new/') ? (
+    <Archive {...props} />
+  ) : topic === 'search/' ? (
+    <>
+      <h1>Search {stable}</h1>
+      <p>
+        Find a guide, command, flag, field or release note. Try <code>preview_state</code>,{' '}
+        <code>--limit</code> or <code>LIVE_KEY_BLOCKED</code>.
+      </p>
+      <form id="search" class="js">
+        <label>
+          Search this edition <input name="q" type="search" autocomplete="off" />
+        </label>
+        <button>Search</button>
+      </form>
+      <div hidden>
+        {commands.flatMap((c) =>
+          c.flags.map((f) => (
+            <a data-flag={f.name} href={docs + 'reference/#' + slug(c.name + ' ' + f.name)}>
+              Exact option · {c.name} {f.name}
+            </a>
+          )),
+        )}
+      </div>
+      <p role="status" id="feedback"></p>
+      <div id="results"></div>
+      <h2 id="browse">Browse by topic</h2>
+      <div class="tiles">
+        {Object.entries(topics)
+          .slice(0, -1)
+          .map(([url, label]) => (
+            <a href={docs + url}>{label} →</a>
+          ))}
+      </div>
+    </>
+  ) : (
+    <Guides {...props} />
+  )}
+  {related.length > 0 && (
+    <section>
+      <h2 id="boundaries">Limits to check</h2>
+      {related.map((l) => (
+        <details open={l.status === 'Unavailable channel'}>
+          <summary>
+            {l.topic} · {l.key.replaceAll('-', ' ')}
+          </summary>
+          <p>
+            {l.impact} {l.workaround}
+          </p>
+          <a href={`${docs}limits/#${l.id}`}>{l.status} · Evidence and follow-up →</a>
+        </details>
+      ))}
+    </section>
+  )}
+  {!home && (
+    <p class="end">
+      <a href={docs + 'whats-new/' + stable + '/'}>What’s new in {stable} →</a> ·{' '}
+      <a href={`${repo}/tree/${stable}`}>Tagged source</a>
+    </p>
+  )}
+</Layout>

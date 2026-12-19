@@ -1,0 +1,10 @@
+{
+  "id": "guide-checks",
+  "category": "Testing",
+  "title": "Reconcile guides against release evidence",
+  "impact": "Local checks compare tagged commands, flags, settings, schemas, sample output, limitations and release entries. Browser checks exercise the built pages. No runtime behavior changes.",
+  "example": "Removing the Actions maintenance entry fails the history check.",
+  "guide": "reference/",
+  "review": {"limits": "The checks require full Git history. Reviewers still decide whether wording reflects every effect.", "guideExemption": "Contributor checks change no CLI behavior; their commands are in the site README."},
+  "paths": ["site/build.mjs", "site/verify.mjs", "site/journeys.mjs", "site/history/", "site/examples/", "site/catalog/", "site/limits/"]
+}

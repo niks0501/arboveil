@@ -5,9 +5,9 @@ import { releases } from './index.mjs';
 import sources from './sources.json' with { type: 'json' };
 import { readHistory } from './git.mjs';
 
-const categories = new Set(['Added', 'Changed', 'Fixed', 'Breaking', 'Removed', 'Deprecated',
+export const categories = new Set(['Added', 'Changed', 'Fixed', 'Breaking', 'Removed', 'Deprecated',
   'Security', 'Performance', 'Documentation', 'Testing', 'Packaging', 'Maintenance']);
-const guides = new Set(['', 'reference/', 'agents/', 'install/', 'guides/', 'troubleshooting/', 'limits/']);
+export const guides = new Set(['', 'reference/', 'agents/', 'install/', 'guides/', 'troubleshooting/', 'limits/']);
 const repo = 'https://github.com/niks0501/arboveil';
 
 function unique(items, label) {

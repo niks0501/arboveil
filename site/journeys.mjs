@@ -1,0 +1,207 @@
+import { chromium } from 'playwright';
+import { AxeBuilder } from '@axe-core/playwright';
+import { preview } from 'astro';
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { lab } from './examples/index.mjs';
+
+// The public guide promises isolated, local replays and working deep links under the Pages prefix.
+process.env.ASTRO_TELEMETRY_DISABLED = '1';
+const server = await preview({ server: { host: '127.0.0.1', port: 4358 } });
+const base = `http://127.0.0.1:${server.port}/arboveil/`;
+const errors = [];
+const browser = await chromium.launch().catch(async (error) => {
+  await server.stop();
+  throw error;
+});
+try {
+  for (const [width, colorScheme] of [
+    [1280, 'dark'],
+    [390, 'light'],
+  ]) {
+    const context = await browser.newContext({
+      viewport: { width, height: width === 390 ? 844 : 960 },
+      colorScheme,
+      reducedMotion: 'reduce',
+      permissions: ['clipboard-write', 'clipboard-read'],
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(5000);
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('request', (r) => {
+      if (!r.url().startsWith(base) && !r.url().startsWith('blob:')) errors.push(r.url());
+    });
+    const el = (s) => page.locator(s);
+    async function shot(name) {
+      assert(
+        await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        `Overflow: ${name}`,
+      );
+      if (process.env.SHOTS)
+        await page.screenshot({ path: join(process.env.SHOTS, `${name}-${width}.png`) });
+    }
+    async function open(path) {
+      const response = await page.goto(base + path);
+      assert(response ? response.ok() : page.url() === base + path, path);
+      await el('html.enhanced').waitFor();
+    }
+    await open('');
+    await shot('home');
+    if (process.env.AUDIT) {
+      const { violations } = await new AxeBuilder({ page })
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+        .analyze();
+      for (const v of violations) errors.push(['home', v.id, v.nodes[0].target, v.nodes[0].failureSummary]);
+    }
+    await page.keyboard.press('Tab');
+    assert(await el('.skip').evaluate((a) => a.matches(':focus-visible')));
+    await page.keyboard.press('Enter');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'main');
+    if (width < 940) {
+      await el('#menu').click();
+      assert(await el('#nav').isVisible());
+      await el('#menu').click();
+    }
+    await el('[data-mode=shared]').click();
+    assert(await el('#shared').isVisible());
+    await el('#lab').evaluate((e) => e.scrollIntoView());
+    await shot('collision');
+    await el('#separate').click();
+    for (const run of lab) {
+      await el(`[data-branch=${run.branch}]`).click();
+      await el(`[data-scene=${run.scene}]`).click();
+      const visible = el('[data-run]:visible');
+      assert.equal(await visible.count(), 1);
+      assert((await visible.innerText()).includes(run.command));
+      assert((await visible.innerText()).includes(run.field));
+      assert.equal(await el(`[data-branch=${run.peer}] .response`).textContent(), '200 /health');
+      assert.equal(
+        await el(`[data-branch=${run.branch}] .response`).textContent(),
+        `${run[run.branch].response.status} ${run[run.branch].response.path}`,
+      );
+      await shot(run.branch + '-' + run.scene);
+    }
+    await el('.primary').click();
+    assert.equal(page.url(), base + 'docs/');
+    await page.goBack();
+    await page.reload();
+    await el('.action').click();
+    assert.equal(page.url(), base + 'docs/install/');
+    for (const os of ['windows', 'darwin', 'linux'])
+      for (const cpu of ['amd64', 'arm64']) {
+        await el('[name=os]').selectOption(os);
+        await el('[name=cpu]').selectOption(cpu);
+        assert.equal(await el('article:visible').count(), 1);
+        assert((await el('article:visible > a').textContent()).includes(`${os}_${cpu}`));
+      }
+    await shot('install');
+    for (const [name, path] of Object.entries({
+      quickstart: '',
+      cleanup: '#cleanup',
+      guides: 'guides/',
+      agents: 'agents/',
+      cli: 'reference/',
+      toml: 'reference/config/',
+      fields: 'reference/json/trace/',
+      trouble: 'troubleshooting/',
+      limits: 'limits/',
+      news: 'whats-new/',
+      version: 'whats-new/v0.2.0/',
+    })) {
+      await open('docs/' + path);
+      await shot(name);
+      if (process.env.AUDIT) {
+        const { violations } = await new AxeBuilder({ page })
+          .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+          .analyze();
+        for (const v of violations) errors.push([name, v.id, v.nodes[0].target, v.nodes[0].failureSummary]);
+      }
+      if (name === 'quickstart') {
+        await el('.copy').first().click();
+        assert.equal(
+          (await page.evaluate(() => navigator.clipboard.readText())).replaceAll('\r\n', '\n'),
+          await el('[data-copy]').first().textContent(),
+        );
+      }
+      if (name === 'limits') {
+        await el('[name=version]').selectOption('v0.2.0');
+        assert.equal(await el('article:visible').count(), 53);
+        await el('[name=category]').selectOption('Distribution');
+        assert((await el('article:visible').count()) > 0);
+      }
+      if (name === 'news') {
+        assert.equal(await el('article:visible').count(), 63);
+        await el('[name=version]').selectOption('v0.2.0');
+        assert.equal(await el('article:visible').count(), 13);
+        await el('[name=category]').selectOption('Maintenance');
+        assert.equal(await el('article:visible').count(), 1);
+        await el('[name=text]').fill('zzzzzzzz');
+        assert.equal(await el('article:visible').count(), 0);
+        await el('#filters button').click();
+        assert.equal(await el('article:visible').count(), 63);
+      }
+    }
+    await el('#theme').click();
+    assert.notEqual(
+      await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme),
+      colorScheme,
+    );
+    for (const term of ['preview_state', '--limit', 'LIVE_KEY_BLOCKED', 'zzzzzzzz']) {
+      await open('v0.2.0/docs/search/?q=' + term);
+      await page.waitForFunction(() =>
+        /Showing|No results|unavailable/.test(document.querySelector('#feedback').textContent),
+      );
+      const results = el('#results a');
+      console.log(
+        width,
+        term,
+        await el('#feedback').textContent(),
+        await results
+          .first()
+          .getAttribute('href', { timeout: 500 })
+          .catch(() => null),
+      );
+      await shot('search-' + term);
+      if (term === 'zzzzzzzz') {
+        assert.match(await el('#feedback').textContent(), /No results/);
+        continue;
+      }
+      assert((await results.count()) > 0);
+      if (term === '--limit')
+        assert.match(await results.first().getAttribute('href'), /reference\/#trace-limit$/);
+      await results.first().click();
+      assert(page.url().startsWith(base + 'v0.2.0/'));
+      await page.reload();
+      if (new URL(page.url()).hash)
+        assert(
+          await page.evaluate(() => !!document.getElementById(decodeURIComponent(location.hash.slice(1)))),
+        );
+    }
+    await open('docs/reference/#trace');
+    await el('.versions summary').click();
+    await el('[data-edition]').last().click();
+    assert.equal(page.url(), base + 'v0.2.0/docs/reference/#trace');
+    await open('404.html');
+    assert.equal(await el('h1').textContent(), 'Page not found');
+    await open('docs/reference/');
+    await el('a[href*="scene=boom"]').click();
+    await el('[data-run=auth-boom]:visible').waitFor();
+    await context.close();
+  }
+  const plain = await browser.newPage({ javaScriptEnabled: false, viewport: { width: 340, height: 760 } });
+  for (const [path, selector, count] of [
+    ['', '[data-run]', 6],
+    ['docs/install/', 'article', 6],
+    ['docs/whats-new/', 'article', 63],
+    ['docs/search/', '.tiles a', 10],
+  ]) {
+    await plain.goto(base + path);
+    assert.equal(await plain.locator(selector + ':visible').count(), count);
+    assert(await plain.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  assert.deepEqual(errors, []);
+  console.log('Desktop, mobile and no-script journeys passed');
+} finally {
+  await browser.close();
+  await server.stop();
+}

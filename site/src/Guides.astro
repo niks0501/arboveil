@@ -1,0 +1,188 @@
+---
+import { sample, release } from '../examples/index.mjs';
+import { base, repo, stable, downloads, slug } from './model.mjs';
+import { hostChecks } from '../limits/index.mjs';
+import { marked } from 'marked';
+import agentText from './agents.md?raw';
+import helpText from './troubleshooting.md?raw';
+const { docs, topic } = Astro.props;
+const ref = docs + 'reference/',
+  url = repo + '/releases/download/' + stable + '/';
+const platform = { darwin: 'macOS', windows: 'Windows', linux: 'Linux' };
+const diagrams = [
+  [
+    'isolation',
+    'why-arboveil',
+    'Separate files are only the start',
+    'Two checkouts can share ports, cookies and test records. Use distinct hostnames, host-only cookies and separate browser profiles. Set database.mode explicitly; the default is none. In the sample each linked checkout copies the SQLite seed. Check database.path before writing. PostgreSQL templates and MySQL copies need permissions. Redis provides numbered slots, not separate servers. Check the injected storage path and avoid shared external buckets.',
+    'hydrate',
+    'database-mode',
+  ],
+  [
+    'routing',
+    'architecture',
+    'Follow a request',
+    'In arboveil.toml, services.api.cmd starts node server.js. The daemon assigns PORT, then checks /health. Route / connects the returned origin to api. Request /boom through that origin: the proxy records status 500 and recent stderr. Compare trace with logs for the service. Mail reaches the local inbox only through MAIL_PORT; webhooks must use ARBOVEIL_WEBHOOK_URL. The inbox is not an outbound firewall.',
+    'trace',
+    'services-name-ready',
+  ],
+  [
+    'dependencies',
+    'dependency-engine',
+    'Reuse without sharing edits',
+    'Auto tries the available strategies. Native copy-on-write depends on the OS and filesystem. A pooled link points into managed dependencies, not an ordinary folder to delete recursively. Compare the reported tier and diagnostics. If timestamps hide an edit, request fresh dependencies instead of changing the shared pool.',
+    'hydrate',
+    'deps-strategy',
+  ],
+  [
+    'lifecycle',
+    'lifecycle',
+    'Sleep is not shutdown',
+    'After 15 idle minutes the default preview stops services but keeps routes, data and inbox. Streams keep it active. Direct backend traffic bypasses the proxy. A routed request wakes it and waits for readiness. Fix a failed wake before retrying a 503. Use down to disable wake; up --restart applies changed settings.',
+    'down',
+    'idle-sleep',
+  ],
+];
+const text = topic === 'agents/' ? agentText : helpText;
+const rendered = marked.parse(text).replace(/<h2>(.*?)<\/h2>/g, (_, s) => `<h2 id="${slug(s)}">${s}</h2>`);
+---
+
+{topic === '' ? (
+  <>
+    <h1>Your first isolated preview</h1>
+    <p>Bring up two copies of a tiny shop. Break one request and see the other branch stay healthy.</p>
+    <div class="tiles">
+      <a href={docs + 'install/'}>Install and verify →</a>
+      <a href={docs + 'whats-new/'}>What’s new in {stable} →</a>
+      <a href={docs + 'guides/'}>Explore four diagrams →</a>
+      <a href={docs + 'agents/'}>Working with agents →</a>
+    </div>
+    <h2 id="before">Before you start</h2>
+    <p>{sample.prerequisites}</p>
+    <a href={`${repo}/tree/${release.commit}/${release.fixture}`}>Inspect the source fixture ↗</a>
+    <p class="callout">{sample.safety}</p>
+    {sample.steps.map((s, i) => (
+      <section>
+        <h2 id={'step-' + (i + 1)}>
+          {i + 1} · {s.title}
+        </h2>
+        <pre data-copy>{s.command}</pre>
+        <p>{s.expected}</p>
+      </section>
+    ))}
+    <h2 id="cleanup">Optional cleanup</h2>
+    <p>{sample.cleanup}</p>
+    <div class="links">
+      {['down', 'clean', 'db reset', 'wt rm'].map((c) => (
+        <a href={ref + '#' + slug(c)}>{c}</a>
+      ))}
+      <a href={docs + 'troubleshooting/'}>Diagnose a refusal →</a>
+    </div>
+  </>
+) : topic === 'install/' ? (
+  <>
+    <h1>Choose your archive</h1>
+    <p>
+      Six GitHub builds for {stable}. Check your OS and processor in system settings. Choose amd64 for Intel
+      or AMD x64, arm64 for Apple silicon or Windows and Linux on ARM64.
+    </p>
+    <div class="filters js" id="filters">
+      {[
+        ['os', platform],
+        ['cpu', { amd64: 'amd64', arm64: 'arm64' }],
+      ].map(([key, values]) => (
+        <label>
+          {key === 'os' ? 'Operating system' : 'CPU'}
+          <select name={key}>
+            <option value="">All</option>
+            {Object.entries(values).map(([v, label]) => (
+              <option value={v}>{label}</option>
+            ))}
+          </select>
+        </label>
+      ))}
+      <button>Reset</button>
+    </div>
+    <p role="status" id="count"></p>
+    <a href={url + 'SHA256SUMS'}>Download SHA256SUMS ↗</a>
+    {downloads.map((d) => (
+      <article data-filter="archive" data-os={d.os} data-cpu={d.cpu}>
+        <h2 id={d.os + '-' + d.cpu}>
+          {platform[d.os]} · {d.cpu}
+        </h2>
+        <a href={url + d.name}>{d.name} ↓</a>
+        <p>
+          <code>{d.hash}</code>
+        </p>
+        <pre
+          data-copy
+        >{d.os==='windows'?`Get-FileHash -Algorithm SHA256 .\\${d.name}`:`${d.os==='darwin'?'shasum -a 256':'sha256sum'} ${d.name}`}</pre>
+      </article>
+    ))}
+    <h2 id="verify">Check before first use</h2>
+    <p>
+      Run the checksum command in Downloads (PowerShell on Windows). Match all 64 hexadecimal characters to
+      the line for your archive in SHA256SUMS. Stop on a mismatch. Extract the ZIP or tar.gz and put the
+      binary in a directory on PATH.
+    </p>
+    <pre data-copy>arboveil --version</pre>
+    <p>Expect 0.2.0 and your platform. If different, check which binary your shell finds first.</p>
+    <a href={docs}>Start the sample →</a>
+  </>
+) : topic === 'guides/' ? (
+  <>
+    <h1>How a preview works</h1>
+    <p>
+      Open any diagram at full size. Each section links the service to its configuration and the command
+      that reports what happened.
+    </p>
+    {diagrams.map(([id, image, title, text, cmd, key]) => (
+      <section>
+        <h2 id={id}>{title}</h2>
+        <figure>
+          {['light', 'dark'].map((theme) => (
+            <a class={'art ' + theme} href={base + image + '-' + theme + '.svg'}>
+              <img loading="lazy" src={base + image + '-' + theme + '.svg'} alt={'Enlarge: ' + title} />
+            </a>
+          ))}
+          <figcaption>{text}</figcaption>
+        </figure>
+        <div class="links">
+          <a href={ref + 'config/#' + key}>Configuration</a>
+          <a href={ref + '#' + cmd}>arboveil {cmd}</a>
+          <a href={docs + 'troubleshooting/'}>Recovery</a>
+        </div>
+      </section>
+    ))}
+    <pre data-copy>arboveil trace --errors --limit 5 --json</pre>
+    <p>
+      Expect a 500 for the sample’s /boom. If it’s missing, check the returned origin and worktree before
+      repeating the request.
+    </p>
+  </>
+) : (
+  <>
+    <Fragment set:html={rendered} />
+    {topic === 'agents/' && (
+      <>
+        <h2 id="evidence">Live host observations</h2>
+        <p>
+          Development builds only. These checks do not certify the final tag, remote agents or other
+          platforms.
+        </p>
+        {hostChecks.map((c) => (
+          <div class="row">
+            <span>
+              {c.host} {c.version}
+              <br />
+              {c.os} · {c.arch}
+            </span>
+            <span>
+              {c.scenario} <a href={repo + '/commit/' + c.build}>Build {c.build.slice(0, 7)}</a>
+            </span>
+          </div>
+        ))}
+      </>
+    )}
+  </>
+)}

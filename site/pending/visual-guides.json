@@ -1,0 +1,10 @@
+{
+  "id": "visual-guides",
+  "category": "Documentation",
+  "title": "Explore worktrees and versioned guides locally",
+  "impact": "A static documentation project adds a two-worktree simulation, verified installation and setup steps, visual guides, agent fallback, local search, release history and a linked limits and response reference. The CLI is unchanged.",
+  "example": "Open the first preview and compare the two returned origins, then replay a 500 in the worktree lab.",
+  "guide": "",
+  "review": {"limits": "Simulation only. Full guides start at v0.2.0. Check the tagged distribution and host evidence before use."},
+  "paths": ["README.md", "site/src/", "site/README.md", "site/astro.config.mjs", "site/SHA256SUMS", "site/.gitignore", "site/package.json", "site/package-lock.json"]
+}
