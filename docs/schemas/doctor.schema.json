@@ -29,7 +29,11 @@
           "enum": ["ok", "warn", "fail"]
         },
         "message": { "type": "string" },
-        "fix_command": { "type": "string" }
+        "fix_command": { "type": "string" },
+        "category": { "type": "string" },
+        "fallback_safe": { "type": "boolean" },
+        "recommended_mode": { "type": "string" },
+        "fallback_hint": { "type": "string" }
       }
     },
     "liveKeyFinding": {

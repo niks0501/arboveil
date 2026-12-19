@@ -106,8 +106,8 @@ func (s *session) remember(h *Hydration) {
 }
 
 type HydrateOptions struct {
-	Fresh, Restart, Exec bool
-	TimeoutSec           int
+	Fresh, Restart, Exec, Detach bool
+	TimeoutSec                   int
 }
 type hydrateRequest struct {
 	Worktree  *gitwt.Info
@@ -133,7 +133,13 @@ func (d *Daemon) handleHydrate(w http.ResponseWriter, r *http.Request) {
 		s.cached = nil
 		var e error
 
-		h, e = d.provision(r.Context(), req.Worktree, req.Config, req.Path, req.Fresh, req.CallerEnv)
+		provCtx := r.Context()
+		var cancel context.CancelFunc
+		if req.Detach {
+			provCtx, cancel = context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Minute+time.Duration(2*len(req.Config.Services)*req.TimeoutSec)*time.Second)
+			defer cancel()
+		}
+		h, e = d.provision(provCtx, req.Worktree, req.Config, req.Path, req.Fresh, req.CallerEnv)
 
 		if e != nil {
 			d.failure(w, e)

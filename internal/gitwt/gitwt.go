@@ -162,6 +162,49 @@ func Detect(cwd string) (*Info, error) {
 	if os.Getenv("GIT_DIR") != "" || os.Getenv("GIT_WORK_TREE") != "" {
 		return detectWithGit(cwd)
 	}
+	info, err := detectFastPath(cwd)
+	if err != nil {
+		if aperr.From(err).Code == "NOT_A_GIT_REPO" {
+			return nil, err
+		}
+		return detectWithGit(cwd)
+	}
+	return info, nil
+}
+
+// DetectFast runs only the direct filesystem metadata reader without falling back to the git CLI.
+func DetectFast(cwd string) (*Info, error) {
+	return detectFastPath(cwd)
+}
+
+// DetectCLI resolves the worktree strictly through the git CLI.
+func DetectCLI(cwd string) (*Info, error) {
+	return detectWithGit(cwd)
+}
+
+// GitVersion returns the installed git CLI version string (or empty if unavailable).
+func GitVersion() string {
+	out, err := runGit(".", "--version")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+func hasNonLooseRefStorage(commonDir string) bool {
+	if fi, err := os.Stat(filepath.Join(commonDir, "reftable")); err == nil && fi.IsDir() {
+		return true
+	}
+	if b, err := os.ReadFile(filepath.Join(commonDir, "config")); err == nil {
+		lower := strings.ToLower(string(b))
+		if strings.Contains(lower, "refstorage") && strings.Contains(lower, "reftable") {
+			return true
+		}
+	}
+	return false
+}
+
+func detectFastPath(cwd string) (*Info, error) {
 	top, err := filepath.Abs(cwd)
 	if err != nil {
 		return nil, err
@@ -190,6 +233,9 @@ func Detect(cwd string) (*Info, error) {
 					return nil, err
 				}
 			}
+			if hasNonLooseRefStorage(common) {
+				return nil, aperr.New("GIT_CONTRACT_DRIFT", "non-loose ref storage detected (reftable); falling back to git CLI", "git status")
+			}
 			branch, err := readHeadBranch(dir, common)
 			if err != nil {
 				return nil, err
@@ -200,7 +246,7 @@ func Detect(cwd string) (*Info, error) {
 			if common != dir {
 				main = NormalizePath(filepath.Dir(common))
 				if !strings.EqualFold(filepath.Base(common), ".git") {
-					return detectWithGit(cwd)
+					return nil, aperr.New("GIT_CONTRACT_DRIFT", "non-standard git common dir; falling back to git CLI", "git status")
 				}
 				common = filepath.Join(main, ".git")
 			} else if fi.IsDir() {
@@ -295,9 +341,12 @@ func IsDirty(ctx context.Context, dir string) (bool, error) {
 
 // ListWorktrees reads registered paths, falling back to Git for nonstandard layouts.
 func ListWorktrees(repoPath string) ([]WorktreeEntry, error) {
-	info, e := Detect(repoPath)
+	info, e := detectFastPath(repoPath)
 	if e == nil && strings.EqualFold(filepath.Base(info.GitCommonDir), ".git") {
-		mainBranch, _ := readHeadBranch(info.GitCommonDir, info.GitCommonDir)
+		mainBranch, herr := readHeadBranch(info.GitCommonDir, info.GitCommonDir)
+		if herr != nil {
+			return listWithGit(repoPath)
+		}
 		entries := []WorktreeEntry{{
 			Path:     info.MainRepoPath,
 			Branch:   mainBranch,
@@ -306,7 +355,7 @@ func ListWorktrees(repoPath string) ([]WorktreeEntry, error) {
 		root := filepath.Join(info.GitCommonDir, "worktrees")
 		dirs, err := os.ReadDir(root)
 		if err != nil && !os.IsNotExist(err) {
-			return nil, err
+			return listWithGit(repoPath)
 		}
 		for _, dir := range dirs {
 			if !dir.IsDir() {
@@ -315,7 +364,7 @@ func ListWorktrees(repoPath string) ([]WorktreeEntry, error) {
 			adminDir := filepath.Join(root, dir.Name())
 			marker, err := pointer(filepath.Join(adminDir, "gitdir"), "")
 			if err != nil {
-				return nil, err
+				return listWithGit(repoPath)
 			}
 			wtPath := NormalizePath(filepath.Dir(marker))
 			branch, _ := readHeadBranch(adminDir, info.GitCommonDir)

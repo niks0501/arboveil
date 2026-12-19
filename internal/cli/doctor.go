@@ -8,27 +8,44 @@ import (
 	"maps"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/config"
 	"github.com/niks0501/arboveil/internal/daemon"
 	"github.com/niks0501/arboveil/internal/db"
 	"github.com/niks0501/arboveil/internal/deps"
 	"github.com/niks0501/arboveil/internal/envfile"
 	"github.com/niks0501/arboveil/internal/gitwt"
+	"github.com/niks0501/arboveil/internal/health"
 	"github.com/niks0501/arboveil/internal/onboarding"
 	"github.com/niks0501/arboveil/internal/redact"
 )
 
+func boolPtr(v bool) *bool { return &v }
+
 func (r *Runner) cmdDoctor(ctx context.Context, args []string) error {
 	type checkItem struct {
-		Name    string `json:"name"`
-		Status  string `json:"status"` // "ok" | "warn" | "fail"
-		Message string `json:"message"`
-		Fix     string `json:"fix_command,omitempty"`
+		Name            string `json:"name"`
+		Status          string `json:"status"` // "ok" | "warn" | "fail"
+		Message         string `json:"message"`
+		Fix             string `json:"fix_command,omitempty"`
+		Category        string `json:"category,omitempty"`
+		FallbackSafe    *bool  `json:"fallback_safe,omitempty"`
+		RecommendedMode string `json:"recommended_mode,omitempty"`
+		FallbackHint    string `json:"fallback_hint,omitempty"`
+	}
+	attachClass := func(item *checkItem, code string) {
+		cls := aperr.Classify(code)
+		item.Category = cls.Category
+		item.FallbackSafe = boolPtr(cls.FallbackSafe)
+		item.RecommendedMode = cls.RecommendedMode
+		item.FallbackHint = r.Masker.Scrub(cls.FallbackHint)
 	}
 	var checks []checkItem
 	hasFail := false
@@ -36,9 +53,30 @@ func (r *Runner) cmdDoctor(ctx context.Context, args []string) error {
 	wt, wtErr := gitwt.Detect(r.Cwd)
 	if wtErr != nil {
 		hasFail = true
-		checks = append(checks, checkItem{Name: "git_worktree", Status: "fail", Message: wtErr.Error(), Fix: "run inside a git repository"})
+		item := checkItem{Name: "git_worktree", Status: "fail", Message: wtErr.Error(), Fix: "run inside a git repository"}
+		attachClass(&item, "NOT_A_GIT_REPO")
+		checks = append(checks, item)
 	} else {
 		checks = append(checks, checkItem{Name: "git_worktree", Status: "ok", Message: fmt.Sprintf("detected worktree %s (branch %s)", wt.Slug, wt.Branch)})
+		// Active probe: compare direct filesystem fast-path vs git CLI.
+		fast, fastErr := gitwt.DetectFast(r.Cwd)
+		cliInfo, cliErr := gitwt.DetectCLI(r.Cwd)
+		switch {
+		case cliErr != nil:
+			item := checkItem{Name: "git_cli_agreement", Status: "warn", Message: "git CLI unavailable or failed: " + r.Masker.Scrub(cliErr.Error()), Fix: "check git installation"}
+			attachClass(&item, "GIT_CONTRACT_DRIFT")
+			checks = append(checks, item)
+		case fastErr != nil:
+			item := checkItem{Name: "git_cli_agreement", Status: "warn", Message: "fast-path metadata fell back to git CLI: " + r.Masker.Scrub(fastErr.Error()), Fix: "using git CLI fallback automatically"}
+			attachClass(&item, "GIT_CONTRACT_DRIFT")
+			checks = append(checks, item)
+		case !gitwt.PathEqual(fast.WorktreePath, cliInfo.WorktreePath) || !gitwt.PathEqual(fast.GitCommonDir, cliInfo.GitCommonDir) || fast.Branch != cliInfo.Branch:
+			item := checkItem{Name: "git_cli_agreement", Status: "warn", Message: fmt.Sprintf("fast-path (%s) disagreed with git CLI (%s)", fast.Branch, cliInfo.Branch), Fix: "using git CLI fallback automatically"}
+			attachClass(&item, "GIT_CONTRACT_DRIFT")
+			checks = append(checks, item)
+		default:
+			checks = append(checks, checkItem{Name: "git_cli_agreement", Status: "ok", Message: "git fast-path and CLI agree"})
+		}
 	}
 
 	var cfg *config.Config
@@ -154,12 +192,14 @@ func (r *Runner) cmdDoctor(ctx context.Context, args []string) error {
 		if rep, err := onboarding.Inspect(wt.MainRepoPath, r.Masker); err == nil {
 			liveWarnings = rep.LiveKeyWarnings
 			if len(liveWarnings) > 0 {
-				checks = append(checks, checkItem{
+				item := checkItem{
 					Name:    "live_keys",
 					Status:  "warn",
 					Message: fmt.Sprintf("detected %d live-looking credential(s) in .env files", len(liveWarnings)),
 					Fix:     "keep [guard] block_live_keys = true or replace with test keys",
-				})
+				}
+				attachClass(&item, "LIVE_KEY_BLOCKED")
+				checks = append(checks, item)
 			} else {
 				checks = append(checks, checkItem{Name: "live_keys", Status: "ok", Message: "no live production keys detected in .env files"})
 			}
@@ -175,6 +215,69 @@ func (r *Runner) cmdDoctor(ctx context.Context, args []string) error {
 				checks = append(checks, checkItem{Name: "harnesses", Status: "warn", Message: "no Arboveil integration detected in the main checkout", Fix: "arboveil integrate --json"})
 			}
 		}
+
+		// Active probe: detected package-manager binaries and version flags.
+		if msg, warn := probePackageManagers(ctx, wt.MainRepoPath); msg != "" {
+			item := checkItem{Name: "package_managers", Status: "ok", Message: msg}
+			if warn {
+				item.Status = "warn"
+				item.Fix = "install missing package manager or check version compatibility"
+				attachClass(&item, "DEP_TIER1_DRIFT")
+			}
+			checks = append(checks, item)
+		}
+
+		// Active probe: configured service executables on PATH or local bin dirs.
+		if cfg != nil && len(cfg.Services) > 0 {
+			msg, missing := probeServiceBinaries(wt.MainRepoPath, cfg)
+			item := checkItem{Name: "service_binaries", Status: "ok", Message: msg}
+			if missing {
+				item.Status = "warn"
+				item.Fix = "ensure configured service binaries are installed and on PATH"
+				attachClass(&item, "SERVICE_NOT_READY")
+			}
+			checks = append(checks, item)
+		}
+
+		// Active probe: managed hook files and arboveil binary presence on PATH.
+		hookMsg, hookWarn := probeManagedHooks(wt.MainRepoPath)
+		item := checkItem{Name: "managed_hooks", Status: "ok", Message: hookMsg}
+		if hookWarn {
+			item.Status = "warn"
+			item.Fix = "ensure arboveil is on PATH or run arboveil integrate --json"
+			attachClass(&item, "HOOK_PAYLOAD_DRIFT")
+		}
+		checks = append(checks, item)
+	}
+
+	// Active probe: local bypass and health/breaker history.
+	repoRoot := ""
+	if wt != nil {
+		repoRoot = wt.MainRepoPath
+	}
+	eff := health.CheckBypass(r.HomeDir, repoRoot)
+	h := health.LoadHealth(r.HomeDir)
+	openCount := 0
+	for _, st := range h.Breakers {
+		if st.Open && (repoRoot == "" || st.Repo == health.RepoKey(repoRoot)) {
+			openCount++
+		}
+	}
+	healthItem := checkItem{
+		Name:    "health_history",
+		Status:  "ok",
+		Message: fmt.Sprintf("breaker_mode=%s bypassed=%t open_breakers=%d recorded_failures=%d", h.BreakerMode, eff.Bypassed, openCount, len(h.Failures)),
+	}
+	if eff.Bypassed || openCount > 0 {
+		healthItem.Status = "warn"
+		healthItem.Fix = "arboveil bypass off --json"
+		attachClass(&healthItem, "BREAKER_OPEN")
+	}
+	checks = append(checks, healthItem)
+
+	// Passing doctor resets open breakers for this repo.
+	if !hasFail && repoRoot != "" && openCount > 0 {
+		health.ResetRepoBreakers(r.HomeDir, repoRoot, "doctor passed")
 	}
 
 	if r.JSONOut {
@@ -195,6 +298,129 @@ func (r *Runner) cmdDoctor(ctx context.Context, args []string) error {
 		return silentExitError{code: 1}
 	}
 	return nil
+}
+
+func probePackageManagers(ctx context.Context, repoRoot string) (string, bool) {
+	lockTools := []struct {
+		lock string
+		tool string
+	}{
+		{"pnpm-lock.yaml", "pnpm"},
+		{"bun.lock", "bun"},
+		{"bun.lockb", "bun"},
+		{"yarn.lock", "yarn"},
+		{"package-lock.json", "npm"},
+		{"uv.lock", "uv"},
+		{"composer.lock", "composer"},
+	}
+	seen := map[string]bool{}
+	var okList, warnList []string
+	for _, lt := range lockTools {
+		if seen[lt.tool] {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(repoRoot, lt.lock)); err != nil {
+			continue
+		}
+		seen[lt.tool] = true
+		bin, err := exec.LookPath(lt.tool)
+		if err != nil {
+			warnList = append(warnList, lt.tool+":missing")
+			continue
+		}
+		pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		cmd := exec.CommandContext(pctx, bin, "--version")
+		cmd.Dir = os.TempDir()
+		out, cerr := cmd.CombinedOutput()
+		cancel()
+		if cerr != nil {
+			warnList = append(warnList, lt.tool+":probe-failed")
+			continue
+		}
+		ver := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
+		if len(ver) > 24 {
+			ver = ver[:24]
+		}
+		okList = append(okList, lt.tool+"="+ver)
+	}
+	if len(okList) == 0 && len(warnList) == 0 {
+		return "no lockfiles detected", false
+	}
+	parts := append(okList, warnList...)
+	return strings.Join(parts, ", "), len(warnList) > 0
+}
+
+func probeServiceBinaries(repoRoot string, cfg *config.Config) (string, bool) {
+	localBins := []string{
+		filepath.Join(repoRoot, "node_modules", ".bin"),
+		filepath.Join(repoRoot, "vendor", "bin"),
+		filepath.Join(repoRoot, ".venv", "bin"),
+		filepath.Join(repoRoot, ".venv", "Scripts"),
+	}
+	var found, missing []string
+	for _, name := range slices.Sorted(maps.Keys(cfg.Services)) {
+		fields := strings.Fields(cfg.Services[name].Cmd)
+		if len(fields) == 0 {
+			continue
+		}
+		exe := fields[0]
+		if _, err := exec.LookPath(exe); err == nil {
+			found = append(found, name+":"+exe)
+			continue
+		}
+		localFound := false
+		for _, dir := range localBins {
+			cands := []string{filepath.Join(dir, exe)}
+			if runtime.GOOS == "windows" && !strings.HasSuffix(strings.ToLower(exe), ".exe") {
+				cands = append(cands, filepath.Join(dir, exe+".cmd"), filepath.Join(dir, exe+".exe"))
+			}
+			for _, cand := range cands {
+				if _, err := os.Stat(cand); err == nil {
+					localFound = true
+					break
+				}
+			}
+			if localFound {
+				break
+			}
+		}
+		if localFound {
+			found = append(found, name+":"+exe+"(local)")
+		} else {
+			missing = append(missing, name+":"+exe+"(missing)")
+		}
+	}
+	if len(found) == 0 && len(missing) == 0 {
+		return "no service commands configured", false
+	}
+	return strings.Join(append(found, missing...), ", "), len(missing) > 0
+}
+
+func probeManagedHooks(repoRoot string) (string, bool) {
+	_, binErr := exec.LookPath("arboveil")
+	candidates := []string{
+		filepath.Join(".git", "hooks", "post-checkout"),
+		filepath.Join(".claude", "settings.json"),
+		filepath.Join(".codex", "hooks.json"),
+		filepath.Join(".gemini", "settings.json"),
+		filepath.Join(".agents", "hooks.json"),
+	}
+	var present []string
+	for _, rel := range candidates {
+		if _, err := os.Stat(filepath.Join(repoRoot, rel)); err == nil {
+			present = append(present, filepath.ToSlash(rel))
+		}
+	}
+	if len(present) == 0 {
+		if binErr != nil {
+			return "arboveil not on PATH; no managed hook files found", false
+		}
+		return "arboveil on PATH; no managed hook files found", false
+	}
+	if binErr != nil {
+		return "arboveil not on PATH with hooks present: " + strings.Join(present, ", "), true
+	}
+	return "arboveil on PATH; hooks present: " + strings.Join(present, ", "), false
 }
 
 func checkJunction(root string) error {

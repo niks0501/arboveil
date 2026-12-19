@@ -2,41 +2,59 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/integrate.schema.json",
   "title": "arboveil integrate --json",
-  "description": "JSON output of `arboveil integrate --json`.",
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["ok", "harnesses", "files_written"],
-  "dependentRequired": { "startup_action": ["startup_hooks", "startup_worktree"], "startup_hooks": ["startup_action"], "startup_worktree": ["startup_action"] },
-  "properties": {
-    "startup_worktree": { "type": "string" },
-    "startup_hooks": {
-      "description": "Startup hook configuration and current-checkout approval. Codex uses the main checkout's .codex/hooks.json; other hosts use the current worktree. Local approval covers the current worktree and resolved config, not host trust, discovery or execution.",
-      "type": "array", "minItems": 4, "maxItems": 4,
-      "items": {
-        "type": "object", "additionalProperties": false,
-        "required": ["host", "scope", "state", "path", "host_requirement", "local_approval"],
-        "properties": {
-          "host": { "enum": ["claude", "codex", "gemini", "antigravity"] },
-          "scope": { "enum": ["main", "worktree"] },
-          "path": { "type": "string" },
-          "state": { "enum": ["missing", "configured", "legacy", "disabled", "duplicate", "conflict", "invalid", "unsafe"] },
-          "local_approval": { "type": "boolean" },
-          "host_requirement": { "type": "string", "minLength": 1 }
+  "description": "JSON output of `arboveil integrate --json`, or a bypassed envelope when Arboveil is disabled or bypassed.",
+  "oneOf": [
+    { "$ref": "#/$defs/bypassed" },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "harnesses", "files_written"],
+      "dependentRequired": { "startup_action": ["startup_hooks", "startup_worktree"], "startup_hooks": ["startup_action"], "startup_worktree": ["startup_action"] },
+      "properties": {
+        "startup_worktree": { "type": "string" },
+        "startup_hooks": {
+          "description": "Startup hook configuration and current-checkout approval. Codex uses the main checkout's .codex/hooks.json; other hosts use the current worktree. Local approval covers the current worktree and resolved config, not host trust, discovery or execution.",
+          "type": "array", "minItems": 4, "maxItems": 4,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["host", "scope", "state", "path", "host_requirement", "local_approval"],
+            "properties": {
+              "host": { "enum": ["claude", "codex", "gemini", "antigravity"] },
+              "scope": { "enum": ["main", "worktree"] },
+              "path": { "type": "string" },
+              "state": { "enum": ["missing", "configured", "legacy", "disabled", "duplicate", "conflict", "invalid", "unsafe"] },
+              "local_approval": { "type": "boolean" },
+              "host_requirement": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "startup_action": { "enum": ["install", "remove"] },
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "harnesses": {
+          "type": ["array", "null"],
+          "items": { "type": "string" }
+        },
+        "files_written": {
+          "type": ["array", "null"],
+          "items": { "type": "string" }
         }
       }
-    },
-    "startup_action": { "enum": ["install", "remove"] },
-    "ok": {
-      "type": "boolean",
-      "const": true
-    },
-    "harnesses": {
-      "type": ["array", "null"],
-      "items": { "type": "string" }
-    },
-    "files_written": {
-      "type": ["array", "null"],
-      "items": { "type": "string" }
+    }
+  ],
+  "$defs": {
+    "bypassed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "bypassed", "mode", "reason"],
+      "properties": {
+        "ok": { "type": "boolean", "const": true },
+        "bypassed": { "type": "boolean", "const": true },
+        "mode": { "type": "string", "const": "harness_default" },
+        "reason": { "type": "string" }
+      }
     }
   }
 }

@@ -13,6 +13,8 @@ import (
 
 	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/config"
+	"github.com/niks0501/arboveil/internal/gitwt"
+	"github.com/niks0501/arboveil/internal/health"
 	"github.com/niks0501/arboveil/internal/redact"
 )
 
@@ -130,8 +132,52 @@ func (r *Runner) Run(args []string) int {
 	}
 
 	ctx := context.Background()
+	// Preflight kill switch and local bypass.
+	// Skip only setup commands (hydrate, up, init, integrate).
+	// Fail loudly on exec and wt new so unisolated commands never run silently or report false success.
+	// Stop and read-only commands (down, daemon, gc, ls, status, logs, trace, inbox, db, inspect, clean, doctor, wt rm) run normally.
+	// hook handles bypass and auto-breaker itself to emit harness-native output.
+	isBypassed := func() (bool, string) {
+		var repoRoot string
+		if wt, gerr := gitwt.Detect(r.Cwd); gerr == nil {
+			repoRoot = wt.MainRepoPath
+		}
+		eff := health.CheckBypass(r.HomeDir, repoRoot)
+		return eff.Bypassed, eff.Reason
+	}
+	switch sub {
+	case "hydrate", "up", "init", "integrate":
+		if bypassed, reason := isBypassed(); bypassed {
+			if r.JSONOut {
+				r.emitJSON(map[string]any{
+					"ok":       true,
+					"bypassed": true,
+					"mode":     "harness_default",
+					"reason":   reason,
+				})
+			} else {
+				fmt.Fprintf(r.Stderr, "arboveil: bypassed (%s); skipping %s and using harness default workflow\n", reason, sub)
+			}
+			return 0
+		}
+	case "exec":
+		if bypassed, reason := isBypassed(); bypassed {
+			return r.emitError(aperr.New("BYPASSED", fmt.Sprintf("arboveil is bypassed (%s); refusing to run exec unisolated", reason), "arboveil bypass off --json"))
+		}
+	case "wt":
+		if len(rest) > 0 {
+			switch strings.ToLower(rest[0]) {
+			case "new", "add":
+				if bypassed, reason := isBypassed(); bypassed {
+					return r.emitError(aperr.New("BYPASSED", fmt.Sprintf("arboveil is bypassed (%s); refusing to create an unisolated worktree", reason), "arboveil bypass off --json"))
+				}
+			}
+		}
+	}
 	var cmdErr error
 	switch sub {
+	case "bypass":
+		cmdErr = r.cmdBypass(rest)
 	case "inspect":
 		cmdErr = r.cmdInspect(rest)
 	case "init":
@@ -259,15 +305,30 @@ func (r *Runner) emitError(err error) int {
 	ae := aperr.From(err)
 	cleanReason := r.Masker.Scrub(ae.Reason)
 	cleanFix := r.Masker.Scrub(ae.FixCommand)
+	cls := aperr.Classify(ae.Code)
 	if r.JSONOut {
+		details := map[string]any{}
+		for k, v := range ae.Details {
+			details[k] = v
+		}
+		if _, ok := details["category"]; !ok {
+			details["category"] = cls.Category
+		}
+		if _, ok := details["fallback_safe"]; !ok {
+			details["fallback_safe"] = cls.FallbackSafe
+		}
+		if _, ok := details["recommended_mode"]; !ok {
+			details["recommended_mode"] = cls.RecommendedMode
+		}
+		if _, ok := details["fallback_hint"]; !ok {
+			details["fallback_hint"] = r.Masker.Scrub(cls.FallbackHint)
+		}
 		payload := map[string]any{
 			"ok":          false,
 			"code":        ae.Code,
 			"reason":      cleanReason,
 			"fix_command": cleanFix,
-		}
-		if len(ae.Details) > 0 {
-			payload["details"] = ae.Details
+			"details":     details,
 		}
 		r.emitJSON(payload)
 	} else {
@@ -318,6 +379,7 @@ Commands:
   db reset               Restore this worktree's database from the golden template
   ls [--all] [--refresh] List active worktrees, origins, services, DBs, and git status
   doctor                 Validate config, proxy, NTFS/CoW safety, live keys, and hooks
+  bypass on|off|status   Manage local gitignored bypass (--project|--global, --reason)
   clean                  Stop services, drop ephemeral DB, safely unlink junctions & lease
   wt new|rm <branch>     Create+hydrate or safely remove a git worktree (--force overrides guards)
   hook <event>           Quiet harness hook runner (session-start | worktree-remove | post-checkout)
