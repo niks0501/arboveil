@@ -1,0 +1,73 @@
+{
+  "version": "v0.2.0",
+  "date": "2026-12-19",
+  "summary": "Safer previews and optional agent startup. Arboveil protects captured URLs, checks checkout ownership and explains when setup was skipped.",
+  "upgrade": "If you automate arboveil up --json, check bypassed before using origin. Success can mean no isolated preview started. Handle the same alternative for init, hydrate and integrate. Review local approvals and check skill status after upgrading.",
+  "entries": [
+    {
+      "id": "agent-skills", "category": "Added", "title": "Install an optional agent guide",
+      "impact": "Codex, Gemini CLI, Claude Code and Antigravity can use the bundled skill. Install, check, update or uninstall user copies separately from project instructions. Arboveil checks destinations and refuses to overwrite edited copies. Inspect reports project skill states, not proof an agent loaded them.",
+      "example": "arboveil skill status --global --json", "guide": "agents/"
+    },
+    {
+      "id": "trusted-startup", "category": "Added", "title": "Prepare a trusted checkout at session start",
+      "impact": "Opt in separately for Codex, Claude Code, Gemini CLI or Antigravity. Startup prepares the approved checkout once per fresh session, without starting a preview. Review commands and renew approval after configuration changes. Removal hooks require a registered linked root and never delete a checkout.",
+      "example": "arboveil inspect --json", "guide": "agents/"
+    },
+    {
+      "id": "recovery", "category": "Added", "title": "Detect integration drift and pause setup",
+      "impact": "Doctor probes tool compatibility. Git can fall back to its CLI; dependency checks report store failures and recognize yarn.lock. Project or global bypass and ARBOVEIL_DISABLE=1 skip setup, refuse exec and new worktrees, and leave inspection and shutdown available. Hooks can report changed payloads, time out or pause repeated failures so the host can continue. Never bypass live-key, ownership or cleanup stops.",
+      "example": "arboveil bypass status --json", "guide": "troubleshooting/"
+    },
+    {
+      "id": "agent-preflight", "category": "Added", "title": "Check safety before falling back to another workflow",
+      "impact": "Guide v2 adds preflight and fallback instructions for the four startup hosts and Infinitary. Stop on details.fallback_safe: false. Ask before an unisolated preview or migration with isolation guards. Skill update recognizes unchanged v1 copies; project integration can refresh the managed agreement.",
+      "example": "arboveil doctor --json", "guide": "agents/"
+    },
+    {
+      "id": "trace-privacy", "category": "Fixed", "title": "Scrub request URLs in traces",
+      "impact": "The proxy masks query values and recognized secrets before recording traces and scrubs them again on read. It still forwards the original request to your service. Keep credentials out of URLs.",
+      "example": "arboveil trace --errors --limit 5 --json", "guide": "troubleshooting/"
+    },
+    {
+      "id": "webhook-privacy", "category": "Fixed", "title": "Scrub captured webhook URLs",
+      "impact": "The local inbox masks sensitive URL content when recording, acknowledging and displaying webhooks. Reading older entries applies current redaction rules. This does not prevent an application from sending traffic elsewhere.",
+      "example": "arboveil inbox --json", "guide": "guides/"
+    },
+    {
+      "id": "removal-checks", "category": "Fixed", "title": "Stop removal when Git cannot verify the checkout",
+      "impact": "Normal wt rm stops before cleanup hooks or removal if Git cannot check local edits or unpushed commits. A failed dirty check no longer marks the snapshot fresh. Resolve WORKTREE_GIT_CHECK_FAILED rather than forcing removal.",
+      "example": "arboveil ls --refresh --json", "guide": "troubleshooting/"
+    },
+    {
+      "id": "codex-approval", "category": "Fixed", "title": "Share the Codex hook, not approval",
+      "impact": "Codex uses the main checkout’s hook. Setup creates the linked checkout’s .codex directory and approves only that checkout. Inspect and doctor report the effective scope. Removing one approval keeps the handler while another checkout still needs it.",
+      "example": "arboveil inspect --json", "guide": "agents/"
+    },
+    {
+      "id": "hot-reload", "category": "Fixed", "title": "Choose a consistent hot reload service",
+      "impact": "Unqualified WebSocket and Vite requests go to the alphabetically first hot reload service. Only that service writes public/hot. Use a service subdomain to select another one.",
+      "example": "With hot reload on admin and web, the unqualified route uses admin.", "guide": "guides/"
+    },
+    {
+      "id": "idle-teardown", "category": "Fixed", "title": "Report a failed sleep attempt accurately",
+      "impact": "If idle shutdown fails, the preview still reports running and keeps its session and service records. Arboveil tries again after another idle period instead of reporting the preview asleep.",
+      "example": "arboveil status --json", "guide": "guides/"
+    },
+    {
+      "id": "lease-collisions", "category": "Fixed", "title": "Keep similar branch names from sharing a database lease",
+      "impact": "Switching branches in place can retire the previous isolated database even when both names produce the same label. Save needed data first. Another checkout cannot take over an occupied host; choose a distinct name after SLUG_COLLISION.",
+      "example": "feat/auth and feat-auth can produce the same label.", "guide": "limits/"
+    },
+    {
+      "id": "publish-context", "category": "Fixed", "title": "Restore repository context for archive publishing",
+      "impact": "The release job checks out the selected tag before publishing archives. This fixes a publishing failure without changing the installed CLI or guaranteeing package feed availability.",
+      "example": "Compare the downloaded archive with its entry in SHA256SUMS.", "guide": "install/"
+    },
+    {
+      "id": "actions-node-24", "category": "Maintenance", "title": "Run GitHub Actions on Node.js 24",
+      "impact": "CI and release workflows use updated checkout, tool setup and artifact actions. This changes the workflow runtime, not the Node.js requirements of your application or the installed binary.",
+      "example": "The checkout action now uses v5.", "guide": "install/"
+    }
+  ]
+}

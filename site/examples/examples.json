@@ -1,0 +1,2252 @@
+[
+  {
+    "schema": "inspect",
+    "variant": "Before setup",
+    "command": "arboveil inspect --json",
+    "exitCode": 0,
+    "output": {
+      "dep_paths": [
+        "node_modules"
+      ],
+      "detected_harnesses": [],
+      "env_files": [
+        {
+          "is_example": false,
+          "keys": [
+            {
+              "key": "DB_CONNECTION",
+              "sensitive": false,
+              "suggested_action": "share"
+            },
+            {
+              "key": "DB_DATABASE",
+              "sensitive": false,
+              "suggested_action": "suffix"
+            }
+          ],
+          "path": ".env"
+        }
+      ],
+      "has_config": false,
+      "live_key_warnings": [],
+      "lockfiles": [
+        "package-lock.json"
+      ],
+      "ok": true,
+      "package_managers": [
+        "npm"
+      ],
+      "project": "shop",
+      "questions": [
+        {
+          "id": "deps_strategy",
+          "options": [
+            "auto",
+            "hash-pool",
+            "store",
+            "cow",
+            "install",
+            "none"
+          ],
+          "prompt": "Which dependency isolation strategy should arboveil use?",
+          "recommended": "auto"
+        },
+        {
+          "id": "env_policy",
+          "options": [
+            "copy-safe",
+            "template-only",
+            "strict"
+          ],
+          "prompt": "How should unlisted .env keys be handled when hydrating a worktree?",
+          "recommended": "copy-safe"
+        }
+      ],
+      "repo_root": "C:\\lab\\shop",
+      "skill_states": {
+        ".agents/skills/arboveil/SKILL.md": "missing",
+        ".claude/skills/arboveil/SKILL.md": "missing"
+      },
+      "stacks": [
+        "node"
+      ],
+      "startup_hooks": [
+        {
+          "host": "codex",
+          "host_requirement": "Trust the project and review the exact hook in /hooks; Codex reads the main checkout's .codex/hooks.json for linked worktrees, and inline TOML or policy may override it.",
+          "local_approval": false,
+          "path": ".codex/hooks.json",
+          "scope": "main",
+          "state": "missing"
+        },
+        {
+          "host": "gemini",
+          "host_requirement": "Trust the folder and review project hooks in Gemini CLI; hooks may be disabled.",
+          "local_approval": false,
+          "path": ".gemini/settings.json",
+          "scope": "worktree",
+          "state": "missing"
+        },
+        {
+          "host": "antigravity",
+          "host_requirement": "Trust the workspace and enable hooks in App, CLI or IDE; only one workspace is supported.",
+          "local_approval": false,
+          "path": ".agents/hooks.json",
+          "scope": "worktree",
+          "state": "missing"
+        },
+        {
+          "host": "claude",
+          "host_requirement": "Review project settings before running Claude Code, including noninteractive -p which can skip workspace trust.",
+          "local_approval": false,
+          "path": ".claude/settings.json",
+          "scope": "worktree",
+          "state": "missing"
+        }
+      ],
+      "startup_worktree": "C:\\lab\\shop",
+      "suggested_database": "sqlite-backup",
+      "suggested_services": {
+        "app": {
+          "cmd": "npm start",
+          "ready": "http://127.0.0.1:${PORT}/health",
+          "route": "/"
+        }
+      }
+    }
+  },
+  {
+    "schema": "init",
+    "variant": "Generated defaults",
+    "command": "arboveil init --defaults --json",
+    "exitCode": 0,
+    "output": {
+      "config": {
+        "database": {
+          "env_key": "DB_DATABASE",
+          "mode": "sqlite-backup"
+        },
+        "deps": {
+          "lockfiles": [
+            "package-lock.json"
+          ],
+          "paths": [
+            "node_modules"
+          ],
+          "strategy": "auto"
+        },
+        "env": {
+          "default_policy": "copy-safe",
+          "files": [
+            ".env"
+          ],
+          "ports": {},
+          "rewrite": {
+            "APP_URL": "${ORIGIN}"
+          },
+          "share": null,
+          "suffix": [
+            "CACHE_PREFIX",
+            "SESSION_COOKIE"
+          ]
+        },
+        "guard": {
+          "block_live_keys": true,
+          "mail_sink": true,
+          "redis_isolate": true,
+          "storage_isolate": true,
+          "webhook_sink": true
+        },
+        "hooks": {},
+        "idle_sleep": "15m",
+        "project": "shop",
+        "proxy": {
+          "port": 1355
+        },
+        "services": {
+          "app": {
+            "cmd": "npm start",
+            "ready": "http://127.0.0.1:${PORT}/health",
+            "route": "/"
+          }
+        },
+        "version": 2
+      },
+      "config_path": "C:\\lab\\shop\\arboveil.toml",
+      "gitignore_updated": false,
+      "ok": true
+    }
+  },
+  {
+    "schema": "version",
+    "variant": "Version",
+    "command": "arboveil version --json",
+    "exitCode": 0,
+    "output": {
+      "goarch": "amd64",
+      "goos": "windows",
+      "ok": true,
+      "version": "0.2.0"
+    }
+  },
+  {
+    "schema": "version",
+    "variant": "Version alias",
+    "command": "arboveil --version --json",
+    "exitCode": 0,
+    "output": {
+      "goarch": "amd64",
+      "goos": "windows",
+      "ok": true,
+      "version": "0.2.0"
+    }
+  },
+  {
+    "schema": "daemon-status",
+    "variant": "Stopped",
+    "command": "arboveil daemon status --json",
+    "exitCode": 0,
+    "output": {
+      "ok": true,
+      "running": false
+    }
+  },
+  {
+    "schema": "daemon-stop",
+    "variant": "Already stopped",
+    "command": "arboveil daemon stop --json",
+    "exitCode": 0,
+    "output": {
+      "note": "not running",
+      "ok": true,
+      "stopped": true
+    }
+  },
+  {
+    "schema": "error",
+    "variant": "Unknown command",
+    "command": "arboveil unknown-cmd --json",
+    "exitCode": 1,
+    "output": {
+      "code": "UNKNOWN_COMMAND",
+      "details": {
+        "category": "unknown",
+        "fallback_hint": "run arboveil doctor --json or continue with harness default workflow",
+        "fallback_safe": true,
+        "recommended_mode": "harness_default"
+      },
+      "fix_command": "arboveil --help",
+      "ok": false,
+      "reason": "unknown command \"unknown-cmd\""
+    }
+  },
+  {
+    "schema": "doctor",
+    "variant": "Outside a checkout",
+    "command": "arboveil doctor --json",
+    "exitCode": 1,
+    "output": {
+      "checks": [
+        {
+          "category": "config",
+          "fallback_hint": "run arboveil doctor --json or initialize arboveil.toml, or continue with harness default workflow",
+          "fallback_safe": true,
+          "fix_command": "run inside a git repository",
+          "message": "NOT_A_GIT_REPO: current directory is not inside a git repository or worktree (fix: git init)",
+          "name": "git_worktree",
+          "recommended_mode": "fix_config",
+          "status": "fail"
+        },
+        {
+          "message": "state absent or readable in WAL mode",
+          "name": "state_db",
+          "status": "ok"
+        },
+        {
+          "message": "proxy port :1355 is free for on-demand daemon",
+          "name": "daemon_proxy",
+          "status": "ok"
+        },
+        {
+          "message": "volume filesystem=NTFS (safe dependency engine ready)",
+          "name": "filesystem_deps",
+          "status": "ok"
+        },
+        {
+          "message": "wildcard resolves to loopback",
+          "name": "wildcard_localhost",
+          "status": "ok"
+        },
+        {
+          "message": "breaker_mode=auto-breaker bypassed=false open_breakers=0 recorded_failures=0",
+          "name": "health_history",
+          "status": "ok"
+        }
+      ],
+      "live_key_warnings": null,
+      "ok": false
+    }
+  },
+  {
+    "schema": "hook",
+    "variant": "Outside a checkout",
+    "command": "arboveil hook session-start --json",
+    "exitCode": 0,
+    "output": {
+      "event": "session-start",
+      "ok": true,
+      "reason": "not inside a git repository",
+      "skipped": true
+    }
+  },
+  {
+    "schema": "integrate",
+    "variant": "Project guide",
+    "command": "arboveil integrate --harnesses universal --json",
+    "exitCode": 0,
+    "output": {
+      "files_written": [
+        ".agents/skills/arboveil/SKILL.md",
+        "AGENTS.md"
+      ],
+      "harnesses": [
+        "universal"
+      ],
+      "ok": true
+    }
+  },
+  {
+    "schema": "integrate",
+    "variant": "Enable startup",
+    "command": "arboveil integrate --startup codex --json",
+    "exitCode": 0,
+    "output": {
+      "files_written": [
+        ".codex/hooks.json"
+      ],
+      "harnesses": [
+        "codex"
+      ],
+      "ok": true,
+      "startup_action": "install",
+      "startup_hooks": [
+        {
+          "host": "codex",
+          "host_requirement": "Trust the project and review the exact hook in /hooks; Codex reads the main checkout's .codex/hooks.json for linked worktrees, and inline TOML or policy may override it.",
+          "local_approval": true,
+          "path": ".codex/hooks.json",
+          "scope": "main",
+          "state": "configured"
+        },
+        {
+          "host": "gemini",
+          "host_requirement": "Trust the folder and review project hooks in Gemini CLI; hooks may be disabled.",
+          "local_approval": false,
+          "path": ".gemini/settings.json",
+          "scope": "worktree",
+          "state": "missing"
+        },
+        {
+          "host": "antigravity",
+          "host_requirement": "Trust the workspace and enable hooks in App, CLI or IDE; only one workspace is supported.",
+          "local_approval": false,
+          "path": ".agents/hooks.json",
+          "scope": "worktree",
+          "state": "missing"
+        },
+        {
+          "host": "claude",
+          "host_requirement": "Review project settings before running Claude Code, including noninteractive -p which can skip workspace trust.",
+          "local_approval": false,
+          "path": ".claude/settings.json",
+          "scope": "worktree",
+          "state": "missing"
+        }
+      ],
+      "startup_worktree": "C:\\lab\\shop"
+    }
+  },
+  {
+    "schema": "integrate",
+    "variant": "Remove startup",
+    "command": "arboveil integrate --remove-startup codex --json",
+    "exitCode": 0,
+    "output": {
+      "files_written": [
+        ".codex/hooks.json"
+      ],
+      "harnesses": [
+        "codex"
+      ],
+      "ok": true,
+      "startup_action": "remove",
+      "startup_hooks": [
+        {
+          "host": "codex",
+          "host_requirement": "Trust the project and review the exact hook in /hooks; Codex reads the main checkout's .codex/hooks.json for linked worktrees, and inline TOML or policy may override it.",
+          "local_approval": false,
+          "path": ".codex/hooks.json",
+          "scope": "main",
+          "state": "missing"
+        },
+        {
+          "host": "gemini",
+          "host_requirement": "Trust the folder and review project hooks in Gemini CLI; hooks may be disabled.",
+          "local_approval": false,
+          "path": ".gemini/settings.json",
+          "scope": "worktree",
+          "state": "missing"
+        },
+        {
+          "host": "antigravity",
+          "host_requirement": "Trust the workspace and enable hooks in App, CLI or IDE; only one workspace is supported.",
+          "local_approval": false,
+          "path": ".agents/hooks.json",
+          "scope": "worktree",
+          "state": "missing"
+        },
+        {
+          "host": "claude",
+          "host_requirement": "Review project settings before running Claude Code, including noninteractive -p which can skip workspace trust.",
+          "local_approval": false,
+          "path": ".claude/settings.json",
+          "scope": "worktree",
+          "state": "missing"
+        }
+      ],
+      "startup_worktree": "C:\\lab\\shop"
+    }
+  },
+  {
+    "schema": "doctor",
+    "variant": "Configured project",
+    "command": "arboveil doctor --json",
+    "exitCode": 0,
+    "output": {
+      "checks": [
+        {
+          "message": "detected worktree main-6fa3 (branch main)",
+          "name": "git_worktree",
+          "status": "ok"
+        },
+        {
+          "message": "git fast-path and CLI agree",
+          "name": "git_cli_agreement",
+          "status": "ok"
+        },
+        {
+          "message": "valid schema v2 at C:\\lab\\shop\\arboveil.toml",
+          "name": "config",
+          "status": "ok"
+        },
+        {
+          "message": "state absent or readable in WAL mode",
+          "name": "state_db",
+          "status": "ok"
+        },
+        {
+          "message": "proxy port :1355 is free for on-demand daemon",
+          "name": "daemon_proxy",
+          "status": "ok"
+        },
+        {
+          "message": "volume filesystem=NTFS (safe dependency engine ready)",
+          "name": "filesystem_deps",
+          "status": "ok"
+        },
+        {
+          "message": "linked writes reached the scratch target",
+          "name": "junction",
+          "status": "ok"
+        },
+        {
+          "message": "no invalid Claude settings",
+          "name": "hook_json",
+          "status": "ok"
+        },
+        {
+          "message": "database responded",
+          "name": "database",
+          "status": "ok"
+        },
+        {
+          "message": "wildcard resolves to loopback",
+          "name": "wildcard_localhost",
+          "status": "ok"
+        },
+        {
+          "message": "Main checkout .codex/hooks.json: missing, local approval=false; host loading unknown. Trust the project and review the exact hook in /hooks; Codex reads the main checkout's .codex/hooks.json for linked worktrees, and inline TOML or policy may override it.",
+          "name": "startup_codex",
+          "status": "ok"
+        },
+        {
+          "message": "Current checkout .gemini/settings.json: missing, local approval=false; host loading unknown. Trust the folder and review project hooks in Gemini CLI; hooks may be disabled.",
+          "name": "startup_gemini",
+          "status": "ok"
+        },
+        {
+          "message": "Current checkout .agents/hooks.json: missing, local approval=false; host loading unknown. Trust the workspace and enable hooks in App, CLI or IDE; only one workspace is supported.",
+          "name": "startup_antigravity",
+          "status": "ok"
+        },
+        {
+          "message": "Current checkout .claude/settings.json: missing, local approval=false; host loading unknown. Review project settings before running Claude Code, including noninteractive -p which can skip workspace trust.",
+          "name": "startup_claude",
+          "status": "ok"
+        },
+        {
+          "message": "no live production keys detected in .env files",
+          "name": "live_keys",
+          "status": "ok"
+        },
+        {
+          "message": "main checkout files detected (not agent loading): arboveil-skill, agents-md",
+          "name": "harnesses",
+          "status": "ok"
+        },
+        {
+          "message": "npm=11.13.0",
+          "name": "package_managers",
+          "status": "ok"
+        },
+        {
+          "message": "api:node",
+          "name": "service_binaries",
+          "status": "ok"
+        },
+        {
+          "category": "integration_drift",
+          "fallback_hint": "hook stdin JSON shape did not match expected contract; continue with harness default workflow and run arboveil doctor --json",
+          "fallback_safe": true,
+          "fix_command": "ensure arboveil is on PATH or run arboveil integrate --json",
+          "message": "arboveil not on PATH with hooks present: .codex/hooks.json",
+          "name": "managed_hooks",
+          "recommended_mode": "harness_default",
+          "status": "warn"
+        },
+        {
+          "message": "breaker_mode=auto-breaker bypassed=false open_breakers=0 recorded_failures=0",
+          "name": "health_history",
+          "status": "ok"
+        }
+      ],
+      "live_key_warnings": [],
+      "ok": true
+    }
+  },
+  {
+    "schema": "down",
+    "variant": "Daemon offline",
+    "command": "arboveil down --json",
+    "exitCode": 0,
+    "output": {
+      "note": "daemon not running",
+      "ok": true,
+      "stopped": true,
+      "worktree": "C:\\lab\\shop"
+    }
+  },
+  {
+    "schema": "daemon-start",
+    "variant": "Start proxy",
+    "command": "arboveil daemon start --proxy-port 1355 --json",
+    "exitCode": 0,
+    "output": {
+      "ok": true,
+      "pid": 32136,
+      "proxy_port": 1355,
+      "running": true
+    }
+  },
+  {
+    "schema": "daemon-status",
+    "variant": "Running",
+    "command": "arboveil daemon status --json",
+    "exitCode": 0,
+    "output": {
+      "health": {
+        "active_routes": 0,
+        "control_addr": "127.0.0.1:61275",
+        "ok": true,
+        "pid": 32136,
+        "proxy_port": 1355,
+        "running_worktrees": 0,
+        "started_at": "2026-12-19T13:42:34.2379076Z"
+      },
+      "ok": true,
+      "running": true
+    }
+  },
+  {
+    "schema": "wt-new",
+    "variant": "Checkout only",
+    "command": "arboveil wt new docs --no-hydrate --json",
+    "exitCode": 0,
+    "output": {
+      "branch": "docs",
+      "created": true,
+      "hydrated": false,
+      "ok": true,
+      "worktree": {
+        "branch": "docs",
+        "dirty": false,
+        "git_common_dir": "C:\\lab\\shop\\.git",
+        "is_main": false,
+        "main_repo_path": "C:\\lab\\shop",
+        "slug": "docs-8f9f",
+        "worktree_path": "C:\\lab\\shop-docs"
+      },
+      "worktree_path": "C:\\lab\\shop-docs"
+    }
+  },
+  {
+    "schema": "wt-new",
+    "variant": "Hydrated",
+    "command": "arboveil wt new billing --json",
+    "exitCode": 0,
+    "output": {
+      "branch": "billing",
+      "browser_profile_dir": "C:\\lab\\shop-billing\\.arboveil\\browser-profile",
+      "created": true,
+      "database": {
+        "db_name": "billing-a18e.sqlite",
+        "db_path": "C:\\lab\\shop-billing\\.arboveil\\db\\billing-a18e.sqlite",
+        "duration_ms": 9,
+        "env_value": "C:\\lab\\shop-billing\\.arboveil\\db\\billing-a18e.sqlite",
+        "golden_path": "C:\\lab\\shop\\golden.sqlite",
+        "mode": "sqlite-backup"
+      },
+      "deps": {
+        "filesystem": "NTFS",
+        "mutable_caches": null,
+        "paths": [
+          {
+            "layout": "entry-links",
+            "lockfile": "package-lock.json",
+            "lockfile_hash": "dc87b3bc120041af20266c1440be7d7ab66effd36df4f7a2d640aa0335fda643",
+            "note": "per-worktree node_modules with entry links to read-only hash pool (local .vite/.cache)",
+            "path": "node_modules",
+            "pool_path": "C:\\lab\\state\\deps\\node_modules-dc87b3bc120041af20266c1440be7d7ab66effd36df4f7a2d640aa0335fda643\\node_modules",
+            "tier": "hash-pool"
+          }
+        ]
+      },
+      "duration_ms": 65,
+      "env_files": [
+        {
+          "file": ".env",
+          "keys_written": 8,
+          "rewritten_keys": [
+            "DB_DATABASE",
+            "MAIL_HOST",
+            "MAIL_PORT"
+          ],
+          "source": "C:\\lab\\shop\\.env",
+          "suffixed_keys": null
+        }
+      ],
+      "hydrated": true,
+      "inbox_url": "http://inbox.billing-a18e.shop.localhost:1355",
+      "ok": true,
+      "origin": "http://billing-a18e.shop.localhost:1355",
+      "project": "shop",
+      "redis_db": 1,
+      "smtp_port": 61280,
+      "storage_path": "",
+      "webhook_url": "http://127.0.0.1:1355/_arboveil/inbox/shop/billing-a18e/webhook",
+      "worktree": {
+        "branch": "billing",
+        "dirty": false,
+        "git_common_dir": "C:\\lab\\shop\\.git",
+        "is_main": false,
+        "main_repo_path": "C:\\lab\\shop",
+        "slug": "billing-a18e",
+        "worktree_path": "C:\\lab\\shop-billing"
+      },
+      "worktree_path": "C:\\lab\\shop-billing"
+    }
+  },
+  {
+    "schema": "wt-new",
+    "variant": "Started",
+    "command": "arboveil wt new auth --up --json",
+    "exitCode": 0,
+    "output": {
+      "branch": "auth",
+      "browser_profile_dir": "C:\\lab\\shop-auth\\.arboveil\\browser-profile",
+      "created": true,
+      "database": {
+        "db_name": "auth-054d.sqlite",
+        "db_path": "C:\\lab\\shop-auth\\.arboveil\\db\\auth-054d.sqlite",
+        "duration_ms": 8,
+        "env_value": "C:\\lab\\shop-auth\\.arboveil\\db\\auth-054d.sqlite",
+        "golden_path": "C:\\lab\\shop\\golden.sqlite",
+        "mode": "sqlite-backup"
+      },
+      "deps": {
+        "filesystem": "NTFS",
+        "mutable_caches": null,
+        "paths": [
+          {
+            "layout": "entry-links",
+            "lockfile": "package-lock.json",
+            "lockfile_hash": "dc87b3bc120041af20266c1440be7d7ab66effd36df4f7a2d640aa0335fda643",
+            "note": "per-worktree node_modules with entry links to read-only hash pool (local .vite/.cache)",
+            "path": "node_modules",
+            "pool_path": "C:\\lab\\state\\deps\\node_modules-dc87b3bc120041af20266c1440be7d7ab66effd36df4f7a2d640aa0335fda643\\node_modules",
+            "tier": "hash-pool"
+          }
+        ]
+      },
+      "duration_ms": 35,
+      "env_files": [
+        {
+          "file": ".env",
+          "keys_written": 8,
+          "rewritten_keys": [
+            "DB_DATABASE",
+            "MAIL_HOST",
+            "MAIL_PORT"
+          ],
+          "source": "C:\\lab\\shop\\.env",
+          "suffixed_keys": null
+        }
+      ],
+      "hydrated": true,
+      "inbox_url": "http://inbox.auth-054d.shop.localhost:1355",
+      "ok": true,
+      "origin": "http://auth-054d.shop.localhost:1355",
+      "project": "shop",
+      "redis_db": 2,
+      "reused": false,
+      "services": [
+        {
+          "hmr": false,
+          "name": "api",
+          "origin": "http://api.auth-054d.shop.localhost:1355",
+          "pid": 13812,
+          "port": 61283,
+          "ready_url": "http://127.0.0.1:61283/health",
+          "route": "/",
+          "started_at": "2026-12-19T13:42:35.3582632Z",
+          "status": "running"
+        }
+      ],
+      "smtp_port": 61282,
+      "storage_path": "",
+      "webhook_url": "http://127.0.0.1:1355/_arboveil/inbox/shop/auth-054d/webhook",
+      "worktree": {
+        "branch": "auth",
+        "dirty": false,
+        "git_common_dir": "C:\\lab\\shop\\.git",
+        "is_main": false,
+        "main_repo_path": "C:\\lab\\shop",
+        "slug": "auth-054d",
+        "worktree_path": "C:\\lab\\shop-auth"
+      },
+      "worktree_path": "C:\\lab\\shop-auth"
+    }
+  },
+  {
+    "schema": "hydrate",
+    "variant": "Linked worktree",
+    "command": "arboveil hydrate --json",
+    "exitCode": 0,
+    "output": {
+      "browser_profile_dir": "C:\\lab\\shop-auth\\.arboveil\\browser-profile",
+      "database": {
+        "db_name": "auth-054d.sqlite",
+        "db_path": "C:\\lab\\shop-auth\\.arboveil\\db\\auth-054d.sqlite",
+        "duration_ms": 8,
+        "env_value": "C:\\lab\\shop-auth\\.arboveil\\db\\auth-054d.sqlite",
+        "golden_path": "C:\\lab\\shop\\golden.sqlite",
+        "mode": "sqlite-backup"
+      },
+      "deps": {
+        "filesystem": "NTFS",
+        "mutable_caches": null,
+        "paths": [
+          {
+            "layout": "entry-links",
+            "lockfile": "package-lock.json",
+            "lockfile_hash": "dc87b3bc120041af20266c1440be7d7ab66effd36df4f7a2d640aa0335fda643",
+            "note": "per-worktree node_modules with entry links to read-only hash pool (local .vite/.cache)",
+            "path": "node_modules",
+            "pool_path": "C:\\lab\\state\\deps\\node_modules-dc87b3bc120041af20266c1440be7d7ab66effd36df4f7a2d640aa0335fda643\\node_modules",
+            "tier": "hash-pool"
+          }
+        ]
+      },
+      "duration_ms": 9,
+      "env_files": [
+        {
+          "file": ".env",
+          "keys_written": 8,
+          "rewritten_keys": [
+            "DB_DATABASE",
+            "MAIL_HOST",
+            "MAIL_PORT"
+          ],
+          "source": "C:\\lab\\shop\\.env",
+          "suffixed_keys": null
+        }
+      ],
+      "inbox_url": "http://inbox.auth-054d.shop.localhost:1355",
+      "ok": true,
+      "origin": "http://auth-054d.shop.localhost:1355",
+      "project": "shop",
+      "redis_db": 2,
+      "smtp_port": 61282,
+      "storage_path": "",
+      "webhook_url": "http://127.0.0.1:1355/_arboveil/inbox/shop/auth-054d/webhook",
+      "worktree": {
+        "branch": "auth",
+        "dirty": false,
+        "git_common_dir": "C:\\lab\\shop\\.git",
+        "is_main": false,
+        "main_repo_path": "C:\\lab\\shop",
+        "slug": "auth-054d",
+        "worktree_path": "C:\\lab\\shop-auth"
+      }
+    }
+  },
+  {
+    "schema": "hydrate",
+    "variant": "Main checkout",
+    "command": "arboveil hydrate --json",
+    "exitCode": 0,
+    "output": {
+      "browser_profile_dir": "C:\\lab\\shop\\.arboveil\\browser-profile",
+      "database": {
+        "db_name": "golden.sqlite",
+        "duration_ms": 0,
+        "env_value": "golden.sqlite",
+        "mode": "sqlite-backup"
+      },
+      "deps": {
+        "filesystem": "NTFS",
+        "mutable_caches": null,
+        "paths": [
+          {
+            "note": "main repository uses its own dependency directory",
+            "path": "node_modules",
+            "tier": "skipped"
+          }
+        ]
+      },
+      "duration_ms": 20,
+      "env_files": [
+        {
+          "file": ".env",
+          "keys_written": 0,
+          "rewritten_keys": null,
+          "skipped": true,
+          "source": "skipped (main checkout preserved untouched)",
+          "suffixed_keys": null
+        }
+      ],
+      "inbox_url": "http://inbox.main-6fa3.shop.localhost:1355",
+      "ok": true,
+      "origin": "http://main-6fa3.shop.localhost:1355",
+      "project": "shop",
+      "redis_db": 3,
+      "smtp_port": 61292,
+      "storage_path": "",
+      "webhook_url": "http://127.0.0.1:1355/_arboveil/inbox/shop/main-6fa3/webhook",
+      "worktree": {
+        "branch": "main",
+        "dirty": false,
+        "git_common_dir": "C:\\lab\\shop\\.git",
+        "is_main": true,
+        "main_repo_path": "C:\\lab\\shop",
+        "slug": "main-6fa3",
+        "worktree_path": "C:\\lab\\shop"
+      }
+    }
+  },
+  {
+    "schema": "up",
+    "variant": "Reuse",
+    "command": "arboveil up --json",
+    "exitCode": 0,
+    "output": {
+      "browser_profile_dir": "C:\\lab\\shop-auth\\.arboveil\\browser-profile",
+      "database": {
+        "db_name": "auth-054d.sqlite",
+        "db_path": "C:\\lab\\shop-auth\\.arboveil\\db\\auth-054d.sqlite",
+        "duration_ms": 8,
+        "env_value": "C:\\lab\\shop-auth\\.arboveil\\db\\auth-054d.sqlite",
+        "golden_path": "C:\\lab\\shop\\golden.sqlite",
+        "mode": "sqlite-backup"
+      },
+      "deps": {
+        "filesystem": "NTFS",
+        "mutable_caches": null,
+        "paths": [
+          {
+            "layout": "entry-links",
+            "lockfile": "package-lock.json",
+            "lockfile_hash": "dc87b3bc120041af20266c1440be7d7ab66effd36df4f7a2d640aa0335fda643",
+            "note": "per-worktree node_modules with entry links to read-only hash pool (local .vite/.cache)",
+            "path": "node_modules",
+            "pool_path": "C:\\lab\\state\\deps\\node_modules-dc87b3bc120041af20266c1440be7d7ab66effd36df4f7a2d640aa0335fda643\\node_modules",
+            "tier": "hash-pool"
+          }
+        ]
+      },
+      "duration_ms": 10.0282,
+      "hydrate_ms": 1,
+      "inbox_url": "http://inbox.auth-054d.shop.localhost:1355",
+      "ok": true,
+      "origin": "http://auth-054d.shop.localhost:1355",
+      "project": "shop",
+      "redis_db": 2,
+      "reused": true,
+      "services": [
+        {
+          "hmr": false,
+          "name": "api",
+          "origin": "http://api.auth-054d.shop.localhost:1355",
+          "pid": 13812,
+          "port": 61283,
+          "ready_url": "http://127.0.0.1:61283/health",
+          "route": "/",
+          "started_at": "2026-12-19T13:42:35.3582632Z",
+          "status": "running"
+        }
+      ],
+      "smtp_port": 61282,
+      "storage_path": "",
+      "webhook_url": "http://127.0.0.1:1355/_arboveil/inbox/shop/auth-054d/webhook",
+      "worktree": {
+        "branch": "auth",
+        "dirty": false,
+        "git_common_dir": "C:\\lab\\shop\\.git",
+        "is_main": false,
+        "main_repo_path": "C:\\lab\\shop",
+        "slug": "auth-054d",
+        "worktree_path": "C:\\lab\\shop-auth"
+      }
+    }
+  },
+  {
+    "schema": "up",
+    "variant": "Restart",
+    "command": "arboveil up --restart --json",
+    "exitCode": 0,
+    "output": {
+      "browser_profile_dir": "C:\\lab\\shop-auth\\.arboveil\\browser-profile",
+      "database": {
+        "db_name": "auth-054d.sqlite",
+        "db_path": "C:\\lab\\shop-auth\\.arboveil\\db\\auth-054d.sqlite",
+        "duration_ms": 0,
+        "env_value": "C:\\lab\\shop-auth\\.arboveil\\db\\auth-054d.sqlite",
+        "golden_path": "C:\\lab\\shop\\golden.sqlite",
+        "mode": "sqlite-backup"
+      },
+      "deps": {
+        "filesystem": "NTFS",
+        "mutable_caches": null,
+        "paths": [
+          {
+            "layout": "entry-links",
+            "lockfile": "package-lock.json",
+            "lockfile_hash": "dc87b3bc120041af20266c1440be7d7ab66effd36df4f7a2d640aa0335fda643",
+            "note": "per-worktree node_modules with entry links to read-only hash pool (local .vite/.cache)",
+            "path": "node_modules",
+            "pool_path": "C:\\lab\\state\\deps\\node_modules-dc87b3bc120041af20266c1440be7d7ab66effd36df4f7a2d640aa0335fda643\\node_modules",
+            "tier": "hash-pool"
+          }
+        ]
+      },
+      "duration_ms": 164.8215,
+      "hydrate_ms": 13,
+      "inbox_url": "http://inbox.auth-054d.shop.localhost:1355",
+      "ok": true,
+      "origin": "http://auth-054d.shop.localhost:1355",
+      "project": "shop",
+      "redis_db": 2,
+      "reused": false,
+      "services": [
+        {
+          "hmr": false,
+          "name": "api",
+          "origin": "http://api.auth-054d.shop.localhost:1355",
+          "pid": 28368,
+          "port": 61295,
+          "ready_url": "http://127.0.0.1:61295/health",
+          "route": "/",
+          "started_at": "2026-12-19T13:42:35.7076304Z",
+          "status": "running"
+        }
+      ],
+      "smtp_port": 61282,
+      "storage_path": "",
+      "webhook_url": "http://127.0.0.1:1355/_arboveil/inbox/shop/auth-054d/webhook",
+      "worktree": {
+        "branch": "auth",
+        "dirty": false,
+        "git_common_dir": "C:\\lab\\shop\\.git",
+        "is_main": false,
+        "main_repo_path": "C:\\lab\\shop",
+        "slug": "auth-054d",
+        "worktree_path": "C:\\lab\\shop-auth"
+      }
+    }
+  },
+  {
+    "schema": "status",
+    "variant": "Running with recent error",
+    "command": "arboveil status --json",
+    "exitCode": 0,
+    "output": {
+      "browser_profile_dir": "C:\\lab\\shop-auth\\.arboveil\\browser-profile",
+      "daemon_pid": 32136,
+      "database": {
+        "mode": "sqlite-backup",
+        "name": "auth-054d.sqlite",
+        "path": "C:\\lab\\shop-auth\\.arboveil\\db\\auth-054d.sqlite"
+      },
+      "inbox_unread": 2,
+      "inbox_url": "http://inbox.auth-054d.shop.localhost:1355",
+      "ok": true,
+      "origin": "http://auth-054d.shop.localhost:1355",
+      "preview_state": "running",
+      "project": "shop",
+      "proxy_port": 1355,
+      "recent_5xx": [
+        {
+          "host": "auth-054d.shop.localhost:1355",
+          "id": "tr-2",
+          "is_error": true,
+          "latency_ms": 1,
+          "method": "GET",
+          "path": "/boom",
+          "response_snippet": "{\"ok\":false,\"error\":\"internal checkout failure\",\"worktree\":\"auth-054d\"}",
+          "service": "api",
+          "status": 500,
+          "stderr_lines": [
+            "ERROR [auth-054d] Unhandled exception in /boom handler: ReferenceError: checkoutToken is not defined",
+            "    at handleBoom (C:\\lab\\shop-auth\\server.js:68:11)"
+          ],
+          "timestamp": "2026-12-19T13:42:35.8603212Z",
+          "worktree": "auth-054d"
+        }
+      ],
+      "redis_db": 2,
+      "services": [
+        {
+          "hmr": false,
+          "name": "api",
+          "origin": "http://api.auth-054d.shop.localhost:1355",
+          "pid": 28368,
+          "port": 61295,
+          "ready_url": "http://127.0.0.1:61295/health",
+          "route": "/",
+          "started_at": "2026-12-19T13:42:35.7076304Z",
+          "status": "running"
+        }
+      ],
+      "smtp_port": 61282,
+      "worktree": {
+        "branch": "auth",
+        "dirty": false,
+        "git_common_dir": "C:\\lab\\shop\\.git",
+        "is_main": false,
+        "main_repo_path": "C:\\lab\\shop",
+        "slug": "auth-054d",
+        "worktree_path": "C:\\lab\\shop-auth"
+      }
+    }
+  },
+  {
+    "schema": "logs",
+    "variant": "All streams",
+    "command": "arboveil logs --json",
+    "exitCode": 0,
+    "output": {
+      "lines": [
+        {
+          "line": "node-sqlite fixture [auth-054d] listening on 127.0.0.1:61295",
+          "service": "api",
+          "stream": "stdout",
+          "timestamp": "2026-12-19T13:42:35.8252592Z"
+        },
+        {
+          "line": "ERROR [auth-054d] Unhandled exception in /boom handler: ReferenceError: checkoutToken is not defined",
+          "service": "api",
+          "stream": "stderr",
+          "timestamp": "2026-12-19T13:42:35.8610139Z"
+        },
+        {
+          "line": "    at handleBoom (C:\\lab\\shop-auth\\server.js:68:11)",
+          "service": "api",
+          "stream": "stderr",
+          "timestamp": "2026-12-19T13:42:35.8610139Z"
+        }
+      ],
+      "ok": true,
+      "service": "",
+      "worktree": "auth-054d"
+    }
+  },
+  {
+    "schema": "logs",
+    "variant": "Service errors",
+    "command": "arboveil logs api --stderr --json",
+    "exitCode": 0,
+    "output": {
+      "lines": [
+        {
+          "line": "ERROR [auth-054d] Unhandled exception in /boom handler: ReferenceError: checkoutToken is not defined",
+          "service": "api",
+          "stream": "stderr",
+          "timestamp": "2026-12-19T13:42:35.8610139Z"
+        },
+        {
+          "line": "    at handleBoom (C:\\lab\\shop-auth\\server.js:68:11)",
+          "service": "api",
+          "stream": "stderr",
+          "timestamp": "2026-12-19T13:42:35.8610139Z"
+        }
+      ],
+      "ok": true,
+      "service": "api",
+      "worktree": "auth-054d"
+    }
+  },
+  {
+    "schema": "trace",
+    "variant": "Recent requests",
+    "command": "arboveil trace --json",
+    "exitCode": 0,
+    "output": {
+      "count": 4,
+      "errors_only": false,
+      "ok": true,
+      "traces": [
+        {
+          "host": "auth-054d.shop.localhost:1355",
+          "id": "tr-4",
+          "is_error": false,
+          "latency_ms": 61,
+          "method": "GET",
+          "path": "/send-webhook",
+          "service": "api",
+          "status": 200,
+          "timestamp": "2026-12-19T13:42:35.8692593Z",
+          "worktree": "auth-054d"
+        },
+        {
+          "host": "auth-054d.shop.localhost:1355",
+          "id": "tr-3",
+          "is_error": false,
+          "latency_ms": 3,
+          "method": "GET",
+          "path": "/send-mail",
+          "service": "api",
+          "status": 200,
+          "timestamp": "2026-12-19T13:42:35.8628447Z",
+          "worktree": "auth-054d"
+        },
+        {
+          "host": "auth-054d.shop.localhost:1355",
+          "id": "tr-2",
+          "is_error": true,
+          "latency_ms": 1,
+          "method": "GET",
+          "path": "/boom",
+          "response_snippet": "{\"ok\":false,\"error\":\"internal checkout failure\",\"worktree\":\"auth-054d\"}",
+          "service": "api",
+          "status": 500,
+          "stderr_lines": [
+            "ERROR [auth-054d] Unhandled exception in /boom handler: ReferenceError: checkoutToken is not defined",
+            "    at handleBoom (C:\\lab\\shop-auth\\server.js:68:11)"
+          ],
+          "timestamp": "2026-12-19T13:42:35.8603212Z",
+          "worktree": "auth-054d"
+        },
+        {
+          "host": "auth-054d.shop.localhost:1355",
+          "id": "tr-1",
+          "is_error": false,
+          "latency_ms": 1,
+          "method": "GET",
+          "path": "/health",
+          "service": "api",
+          "status": 200,
+          "timestamp": "2026-12-19T13:42:35.8514547Z",
+          "worktree": "auth-054d"
+        }
+      ],
+      "worktree": "auth-054d"
+    }
+  },
+  {
+    "schema": "trace",
+    "variant": "Errors only",
+    "command": "arboveil trace --errors --json",
+    "exitCode": 0,
+    "output": {
+      "count": 1,
+      "errors_only": true,
+      "ok": true,
+      "traces": [
+        {
+          "host": "auth-054d.shop.localhost:1355",
+          "id": "tr-2",
+          "is_error": true,
+          "latency_ms": 1,
+          "method": "GET",
+          "path": "/boom",
+          "response_snippet": "{\"ok\":false,\"error\":\"internal checkout failure\",\"worktree\":\"auth-054d\"}",
+          "service": "api",
+          "status": 500,
+          "stderr_lines": [
+            "ERROR [auth-054d] Unhandled exception in /boom handler: ReferenceError: checkoutToken is not defined",
+            "    at handleBoom (C:\\lab\\shop-auth\\server.js:68:11)"
+          ],
+          "timestamp": "2026-12-19T13:42:35.8603212Z",
+          "worktree": "auth-054d"
+        }
+      ],
+      "worktree": "auth-054d"
+    }
+  },
+  {
+    "schema": "inbox",
+    "variant": "Email and webhook",
+    "command": "arboveil inbox --json",
+    "exitCode": 0,
+    "output": {
+      "count": 2,
+      "messages": [
+        {
+          "body": "{\"event\":\"order.paid\",\"worktree\":\"auth-054d\"}",
+          "headers": {
+            "Accept": "*/*",
+            "Accept-Encoding": "gzip, deflate",
+            "Accept-Language": "*",
+            "Connection": "keep-alive",
+            "Content-Length": "45",
+            "Content-Type": "application/json",
+            "Sec-Fetch-Mode": "cors",
+            "User-Agent": "node"
+          },
+          "id": "msg-2",
+          "kind": "webhook",
+          "method": "POST",
+          "path": "/webhook",
+          "size_bytes": 45,
+          "timestamp": "2026-12-19T13:42:35.922688Z",
+          "worktree": "C:\\lab\\shop-auth"
+        },
+        {
+          "body": "Isolated email body for auth-054d",
+          "from": "noreply@fixture.localhost",
+          "headers": {
+            "From": "noreply@fixture.localhost",
+            "Subject": "Welcome from auth-054d",
+            "To": "dev@example.test"
+          },
+          "id": "msg-1",
+          "kind": "email",
+          "size_bytes": 119,
+          "subject": "Welcome from auth-054d",
+          "timestamp": "2026-12-19T13:42:35.8654634Z",
+          "to": [
+            "dev@example.test"
+          ],
+          "worktree": "C:\\lab\\shop-auth"
+        }
+      ],
+      "ok": true,
+      "smtp_port": 61282,
+      "worktree": "auth-054d"
+    }
+  },
+  {
+    "schema": "inbox",
+    "variant": "Cleared",
+    "command": "arboveil inbox --clear --json",
+    "exitCode": 0,
+    "output": {
+      "cleared": true,
+      "ok": true,
+      "worktree": "auth-054d"
+    }
+  },
+  {
+    "schema": "inbox",
+    "variant": "Empty",
+    "command": "arboveil inbox --json",
+    "exitCode": 0,
+    "output": {
+      "count": 0,
+      "messages": [],
+      "ok": true,
+      "smtp_port": 61282,
+      "worktree": "auth-054d"
+    }
+  },
+  {
+    "schema": "exec",
+    "variant": "Child succeeded",
+    "command": "arboveil exec --json -- node -e \"console.log('exec-ok')\"",
+    "exitCode": 0,
+    "output": {
+      "exit_code": 0,
+      "ok": true,
+      "origin": "http://auth-054d.shop.localhost:1355",
+      "stderr": "",
+      "stdout": "exec-ok\n",
+      "worktree": "auth-054d"
+    }
+  },
+  {
+    "schema": "exec",
+    "variant": "Child failed",
+    "command": "arboveil exec --json -- node -e \"console.error('exec-fail'); process.exit(4)\"",
+    "exitCode": 4,
+    "output": {
+      "code": "EXEC_NONZERO_EXIT",
+      "exit_code": 4,
+      "fix_command": "inspect stderr in this JSON output",
+      "ok": false,
+      "origin": "http://auth-054d.shop.localhost:1355",
+      "reason": "command exited with code 4",
+      "stderr": "exec-fail\n",
+      "stdout": "",
+      "worktree": "auth-054d"
+    }
+  },
+  {
+    "schema": "ls",
+    "variant": "Cached",
+    "command": "arboveil ls --json",
+    "exitCode": 0,
+    "output": {
+      "count": 3,
+      "duration_ms": 17.3858,
+      "ok": true,
+      "reaped": null,
+      "worktrees": [
+        {
+          "branch": "billing",
+          "browser_profile_dir": "C:\\lab\\shop-billing\\.arboveil\\browser-profile",
+          "db_mode": "sqlite-backup",
+          "db_name": "billing-a18e.sqlite",
+          "db_path": "C:\\lab\\shop-billing\\.arboveil\\db\\billing-a18e.sqlite",
+          "dirty": false,
+          "golden_path": "C:\\lab\\shop\\golden.sqlite",
+          "hydrated_at": "2026-12-19T13:42:34.9177425Z",
+          "inbox_url": "http://inbox.billing-a18e.shop.localhost:1355",
+          "main_repo_path": "C:\\lab\\shop",
+          "merged": false,
+          "origin": "http://billing-a18e.shop.localhost:1355",
+          "preview_state": "stopped",
+          "project": "shop",
+          "redis_db": 1,
+          "services": [],
+          "slug": "billing-a18e",
+          "smtp_port": 61280,
+          "updated_at": "2026-12-19T13:42:34.9712757Z",
+          "worktree_path": "C:\\lab\\shop-billing"
+        },
+        {
+          "branch": "auth",
+          "browser_profile_dir": "C:\\lab\\shop-auth\\.arboveil\\browser-profile",
+          "db_mode": "sqlite-backup",
+          "db_name": "auth-054d.sqlite",
+          "db_path": "C:\\lab\\shop-auth\\.arboveil\\db\\auth-054d.sqlite",
+          "dirty": false,
+          "golden_path": "C:\\lab\\shop\\golden.sqlite",
+          "hydrated_at": "2026-12-19T13:42:35.300683Z",
+          "inbox_url": "http://inbox.auth-054d.shop.localhost:1355",
+          "main_repo_path": "C:\\lab\\shop",
+          "merged": false,
+          "origin": "http://auth-054d.shop.localhost:1355",
+          "preview_state": "running",
+          "project": "shop",
+          "redis_db": 2,
+          "services": [
+            {
+              "hmr": false,
+              "name": "api",
+              "origin": "http://api.auth-054d.shop.localhost:1355",
+              "pid": 28368,
+              "port": 61295,
+              "ready_url": "http://127.0.0.1:61295/health",
+              "route": "/",
+              "started_at": "2026-12-19T13:42:35.7076304Z",
+              "status": "running"
+            }
+          ],
+          "slug": "auth-054d",
+          "smtp_port": 61282,
+          "updated_at": "2026-12-19T13:42:35.6881439Z",
+          "worktree_path": "C:\\lab\\shop-auth"
+        },
+        {
+          "branch": "main",
+          "browser_profile_dir": "C:\\lab\\shop\\.arboveil\\browser-profile",
+          "db_mode": "sqlite-backup",
+          "db_name": "",
+          "db_path": "",
+          "dirty": false,
+          "golden_path": "",
+          "hydrated_at": "2026-12-19T13:42:35.5994593Z",
+          "inbox_url": "http://inbox.main-6fa3.shop.localhost:1355",
+          "main_repo_path": "C:\\lab\\shop",
+          "merged": false,
+          "origin": "http://main-6fa3.shop.localhost:1355",
+          "preview_state": "stopped",
+          "project": "shop",
+          "redis_db": 3,
+          "services": [],
+          "slug": "main-6fa3",
+          "smtp_port": 61292,
+          "updated_at": "2026-12-19T13:42:35.5994593Z",
+          "worktree_path": "C:\\lab\\shop"
+        }
+      ]
+    }
+  },
+  {
+    "schema": "ls",
+    "variant": "Refreshed",
+    "command": "arboveil ls --all --refresh --json",
+    "exitCode": 0,
+    "output": {
+      "count": 3,
+      "duration_ms": 893.8807,
+      "ok": true,
+      "reaped": null,
+      "worktrees": [
+        {
+          "branch": "billing",
+          "browser_profile_dir": "C:\\lab\\shop-billing\\.arboveil\\browser-profile",
+          "db_mode": "sqlite-backup",
+          "db_name": "billing-a18e.sqlite",
+          "db_path": "C:\\lab\\shop-billing\\.arboveil\\db\\billing-a18e.sqlite",
+          "dirty": false,
+          "git_checked_at": "2026-12-19T21:42:37.2061231+08:00",
+          "golden_path": "C:\\lab\\shop\\golden.sqlite",
+          "hydrated_at": "2026-12-19T13:42:34.9177425Z",
+          "inbox_url": "http://inbox.billing-a18e.shop.localhost:1355",
+          "main_repo_path": "C:\\lab\\shop",
+          "merged": true,
+          "origin": "http://billing-a18e.shop.localhost:1355",
+          "preview_state": "stopped",
+          "project": "shop",
+          "redis_db": 1,
+          "services": [],
+          "slug": "billing-a18e",
+          "smtp_port": 61280,
+          "updated_at": "2026-12-19T13:42:34.9712757Z",
+          "worktree_path": "C:\\lab\\shop-billing"
+        },
+        {
+          "branch": "auth",
+          "browser_profile_dir": "C:\\lab\\shop-auth\\.arboveil\\browser-profile",
+          "db_mode": "sqlite-backup",
+          "db_name": "auth-054d.sqlite",
+          "db_path": "C:\\lab\\shop-auth\\.arboveil\\db\\auth-054d.sqlite",
+          "dirty": false,
+          "git_checked_at": "2026-12-19T21:42:37.4399808+08:00",
+          "golden_path": "C:\\lab\\shop\\golden.sqlite",
+          "hydrated_at": "2026-12-19T13:42:35.300683Z",
+          "inbox_url": "http://inbox.auth-054d.shop.localhost:1355",
+          "main_repo_path": "C:\\lab\\shop",
+          "merged": true,
+          "origin": "http://auth-054d.shop.localhost:1355",
+          "preview_state": "running",
+          "project": "shop",
+          "redis_db": 2,
+          "services": [
+            {
+              "hmr": false,
+              "name": "api",
+              "origin": "http://api.auth-054d.shop.localhost:1355",
+              "pid": 28368,
+              "port": 61295,
+              "ready_url": "http://127.0.0.1:61295/health",
+              "route": "/",
+              "started_at": "2026-12-19T13:42:35.7076304Z",
+              "status": "running"
+            }
+          ],
+          "slug": "auth-054d",
+          "smtp_port": 61282,
+          "updated_at": "2026-12-19T13:42:35.6881439Z",
+          "worktree_path": "C:\\lab\\shop-auth"
+        },
+        {
+          "branch": "main",
+          "browser_profile_dir": "C:\\lab\\shop\\.arboveil\\browser-profile",
+          "db_mode": "sqlite-backup",
+          "db_name": "",
+          "db_path": "",
+          "dirty": true,
+          "git_checked_at": "2026-12-19T21:42:37.3946641+08:00",
+          "golden_path": "",
+          "hydrated_at": "2026-12-19T13:42:35.5994593Z",
+          "inbox_url": "http://inbox.main-6fa3.shop.localhost:1355",
+          "main_repo_path": "C:\\lab\\shop",
+          "merged": false,
+          "origin": "http://main-6fa3.shop.localhost:1355",
+          "preview_state": "stopped",
+          "project": "shop",
+          "redis_db": 3,
+          "services": [],
+          "slug": "main-6fa3",
+          "smtp_port": 61292,
+          "updated_at": "2026-12-19T13:42:35.5994593Z",
+          "worktree_path": "C:\\lab\\shop"
+        }
+      ]
+    }
+  },
+  {
+    "schema": "down",
+    "variant": "Preview stopped",
+    "command": "arboveil down --json",
+    "exitCode": 0,
+    "output": {
+      "ok": true,
+      "slug": "auth-054d",
+      "stopped": true,
+      "worktree": "C:\\lab\\shop-auth"
+    }
+  },
+  {
+    "schema": "status",
+    "variant": "Stopped",
+    "command": "arboveil status --json",
+    "exitCode": 0,
+    "output": {
+      "browser_profile_dir": "C:\\lab\\shop-auth\\.arboveil\\browser-profile",
+      "daemon_pid": 32136,
+      "database": {
+        "mode": "sqlite-backup",
+        "name": "auth-054d.sqlite",
+        "path": "C:\\lab\\shop-auth\\.arboveil\\db\\auth-054d.sqlite"
+      },
+      "inbox_unread": 0,
+      "inbox_url": "http://inbox.auth-054d.shop.localhost:1355",
+      "ok": true,
+      "origin": "http://auth-054d.shop.localhost:1355",
+      "preview_state": "stopped",
+      "project": "shop",
+      "proxy_port": 1355,
+      "recent_5xx": [
+        {
+          "host": "auth-054d.shop.localhost:1355",
+          "id": "tr-2",
+          "is_error": true,
+          "latency_ms": 1,
+          "method": "GET",
+          "path": "/boom",
+          "response_snippet": "{\"ok\":false,\"error\":\"internal checkout failure\",\"worktree\":\"auth-054d\"}",
+          "service": "api",
+          "status": 500,
+          "stderr_lines": [
+            "ERROR [auth-054d] Unhandled exception in /boom handler: ReferenceError: checkoutToken is not defined",
+            "    at handleBoom (C:\\lab\\shop-auth\\server.js:68:11)"
+          ],
+          "timestamp": "2026-12-19T13:42:35.8603212Z",
+          "worktree": "auth-054d"
+        }
+      ],
+      "redis_db": 2,
+      "services": [],
+      "smtp_port": 61282,
+      "worktree": {
+        "branch": "auth",
+        "dirty": false,
+        "git_common_dir": "C:\\lab\\shop\\.git",
+        "is_main": false,
+        "main_repo_path": "C:\\lab\\shop",
+        "slug": "auth-054d",
+        "worktree_path": "C:\\lab\\shop-auth"
+      }
+    }
+  },
+  {
+    "schema": "db-reset",
+    "variant": "Restored SQLite copy",
+    "command": "arboveil db reset --json",
+    "exitCode": 0,
+    "output": {
+      "database": {
+        "db_name": "auth-054d.sqlite",
+        "db_path": "C:\\lab\\shop-auth\\.arboveil\\db\\auth-054d.sqlite",
+        "duration_ms": 9,
+        "env_value": "C:\\lab\\shop-auth\\.arboveil\\db\\auth-054d.sqlite",
+        "golden_path": "C:\\lab\\shop\\golden.sqlite",
+        "mode": "sqlite-backup",
+        "reset": true
+      },
+      "ok": true,
+      "worktree": "auth-054d"
+    }
+  },
+  {
+    "schema": "clean",
+    "variant": "Released resources",
+    "command": "arboveil clean --json",
+    "exitCode": 0,
+    "output": {
+      "db_dropped": "auth-054d.sqlite",
+      "ok": true,
+      "slug": "auth-054d",
+      "unlinked_paths": [
+        "node_modules"
+      ],
+      "worktree": "C:\\lab\\shop-auth"
+    }
+  },
+  {
+    "schema": "hook",
+    "variant": "No branch change",
+    "command": "arboveil hook post-checkout aaa bbb 0 --json",
+    "exitCode": 0,
+    "output": {
+      "event": "post-checkout",
+      "ok": true,
+      "reason": "file checkout",
+      "skipped": true
+    }
+  },
+  {
+    "schema": "hook",
+    "variant": "Session start",
+    "command": "arboveil hook session-start --json",
+    "exitCode": 0,
+    "output": {
+      "duration_ms": 48,
+      "event": "session-start",
+      "ok": true,
+      "origin": "http://auth-054d.shop.localhost:1355",
+      "worktree": "auth-054d"
+    }
+  },
+  {
+    "schema": "hook",
+    "variant": "Branch changed",
+    "command": "arboveil hook post-checkout aaa bbb 1 --json",
+    "exitCode": 0,
+    "output": {
+      "duration_ms": 8,
+      "event": "post-checkout",
+      "ok": true,
+      "origin": "http://auth-054d.shop.localhost:1355",
+      "worktree": "auth-054d"
+    }
+  },
+  {
+    "schema": "hook",
+    "variant": "Linked checkout cleanup",
+    "command": "arboveil hook worktree-remove \"C:\\lab\\shop-billing\" --json",
+    "exitCode": 0,
+    "output": {
+      "db_dropped": "billing-a18e.sqlite",
+      "event": "worktree-remove",
+      "ok": true,
+      "unlinked_paths": [
+        "node_modules"
+      ],
+      "worktree": "C:\\lab\\shop-billing"
+    }
+  },
+  {
+    "schema": "error",
+    "variant": "Dirty checkout protected",
+    "command": "arboveil wt rm billing --json",
+    "exitCode": 1,
+    "output": {
+      "code": "WORKTREE_DIRTY",
+      "details": {
+        "category": "safety_guard",
+        "fallback_hint": "unverified or unsafe removal refused; inspect local changes and managed junctions before removing",
+        "fallback_safe": false,
+        "recommended_mode": "stop"
+      },
+      "fix_command": "commit or stash changes, or run: arboveil wt rm billing --force",
+      "ok": false,
+      "reason": "worktree \"billing\" (C:\\lab\\shop-billing) has uncommitted changes"
+    }
+  },
+  {
+    "schema": "wt-rm",
+    "variant": "Remove auth",
+    "command": "arboveil wt rm auth --json",
+    "exitCode": 0,
+    "output": {
+      "branch": "auth",
+      "db_dropped": "auth-054d.sqlite",
+      "ok": true,
+      "removed": true,
+      "slug": "auth-054d",
+      "unlinked_paths": [
+        "node_modules"
+      ],
+      "worktree_path": "C:\\lab\\shop-auth"
+    }
+  },
+  {
+    "schema": "wt-rm",
+    "variant": "Remove billing",
+    "command": "arboveil wt rm billing --json",
+    "exitCode": 0,
+    "output": {
+      "branch": "billing",
+      "db_dropped": "",
+      "ok": true,
+      "removed": true,
+      "slug": "billing-a18e",
+      "unlinked_paths": null,
+      "worktree_path": "C:\\lab\\shop-billing"
+    }
+  },
+  {
+    "schema": "wt-rm",
+    "variant": "Remove docs",
+    "command": "arboveil wt rm docs --json",
+    "exitCode": 0,
+    "output": {
+      "branch": "docs",
+      "db_dropped": "",
+      "ok": true,
+      "removed": true,
+      "slug": "docs-8f9f",
+      "unlinked_paths": null,
+      "worktree_path": "C:\\lab\\shop-docs"
+    }
+  },
+  {
+    "schema": "clean",
+    "variant": "Main checkout",
+    "command": "arboveil clean --json",
+    "exitCode": 0,
+    "output": {
+      "db_dropped": "",
+      "ok": true,
+      "slug": "main-6fa3",
+      "unlinked_paths": null,
+      "worktree": "C:\\lab\\shop"
+    }
+  },
+  {
+    "schema": "gc",
+    "variant": "Unused pool",
+    "command": "arboveil gc --deps --json",
+    "exitCode": 0,
+    "output": {
+      "ok": true,
+      "removed": [
+        "node_modules-dc87b3bc120041af20266c1440be7d7ab66effd36df4f7a2d640aa0335fda643"
+      ]
+    }
+  },
+  {
+    "schema": "gc",
+    "variant": "No unused pools",
+    "command": "arboveil gc --deps --json",
+    "exitCode": 0,
+    "output": {
+      "ok": true,
+      "removed": []
+    }
+  },
+  {
+    "schema": "error",
+    "variant": "Readiness failure",
+    "command": "arboveil up --timeout 2 --json",
+    "exitCode": 1,
+    "output": {
+      "code": "SERVICE_NOT_READY",
+      "details": {
+        "category": "runtime_unavailable",
+        "exit_code": 1,
+        "fallback_hint": "Arboveil runtime unavailable; continue with harness default workflow (ask before unisolated previews if DB/mail guards are configured)",
+        "fallback_safe": true,
+        "log_tail": [
+          "[stderr] node:internal/modules/cjs/loader:1503",
+          "[stderr]   throw err;",
+          "[stderr]   ^",
+          "[stderr] ",
+          "[stderr] Error: Cannot find module 'C:\\lab\\shop\\missing.js'",
+          "[stderr]     at Module._resolveFilename (node:internal/modules/cjs/loader:1500:15)",
+          "[stderr]     at wrapResolveFilename (node:internal/modules/cjs/loader:1071:27)",
+          "[stderr]     at defaultResolveImplForCJSLoading (node:internal/modules/cjs/loader:1095:10)",
+          "[stderr]     at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1116:12)",
+          "[stderr]     at Module._load (node:internal/modules/cjs/loader:1285:25)",
+          "[stderr]     at wrapModuleLoad (node:internal/modules/cjs/loader:255:19)",
+          "[stderr]     at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)",
+          "[stderr]     at node:internal/main/run_main_module:33:47 {",
+          "[stderr]   code: 'MODULE_NOT_FOUND',",
+          "[stderr]   requireStack: []",
+          "[stderr] }",
+          "[stderr] ",
+          "[stderr] Node.js v24.16.0"
+        ],
+        "probe": "http://127.0.0.1:61338/health",
+        "recommended_mode": "harness_default",
+        "service": "api"
+      },
+      "fix_command": "arboveil logs api --json",
+      "ok": false,
+      "reason": "service \"api\" failed readiness probe (http://127.0.0.1:61338/health): process exited early with exit code 1"
+    }
+  },
+  {
+    "schema": "daemon-stop",
+    "variant": "Daemon stopped",
+    "command": "arboveil daemon stop --json",
+    "exitCode": 0,
+    "output": {
+      "ok": true,
+      "stopped": true
+    }
+  },
+  {
+    "schema": "skill",
+    "variant": "Preview global installation",
+    "command": "arboveil skill install --global --dry-run --user-home \"C:\\lab\\demo\" --json",
+    "exitCode": 0,
+    "output": {
+      "antigravity_native_shadows_shared": true,
+      "bundled_sha256": "84d591297da8b8ef9205fdd6b45a6eccb0b4e7e6e4aa9975110e097c536f5c41",
+      "bundled_version": "2",
+      "copies": [
+        {
+          "action": "install",
+          "path": "C:\\lab\\demo\\.agents\\skills\\arboveil\\SKILL.md",
+          "state": "missing",
+          "visible_to": [
+            "codex",
+            "gemini-cli",
+            "antigravity-app",
+            "antigravity-cli"
+          ]
+        },
+        {
+          "action": "install",
+          "path": "C:\\lab\\demo\\.claude\\skills\\arboveil\\SKILL.md",
+          "state": "missing",
+          "visible_to": [
+            "claude-code"
+          ]
+        },
+        {
+          "action": "install",
+          "path": "C:\\lab\\demo\\.gemini\\config\\skills\\arboveil\\SKILL.md",
+          "state": "missing",
+          "visible_to": [
+            "antigravity-app",
+            "antigravity-cli",
+            "antigravity-ide"
+          ]
+        }
+      ],
+      "dry_run": true,
+      "ok": true,
+      "operation": "install"
+    }
+  },
+  {
+    "schema": "skill",
+    "variant": "Global install",
+    "command": "arboveil skill install --global --user-home \"C:\\lab\\demo\" --json",
+    "exitCode": 0,
+    "output": {
+      "antigravity_native_shadows_shared": true,
+      "bundled_sha256": "84d591297da8b8ef9205fdd6b45a6eccb0b4e7e6e4aa9975110e097c536f5c41",
+      "bundled_version": "2",
+      "copies": [
+        {
+          "action": "install",
+          "path": "C:\\lab\\demo\\.agents\\skills\\arboveil\\SKILL.md",
+          "state": "missing",
+          "visible_to": [
+            "codex",
+            "gemini-cli",
+            "antigravity-app",
+            "antigravity-cli"
+          ]
+        },
+        {
+          "action": "install",
+          "path": "C:\\lab\\demo\\.claude\\skills\\arboveil\\SKILL.md",
+          "state": "missing",
+          "visible_to": [
+            "claude-code"
+          ]
+        },
+        {
+          "action": "install",
+          "path": "C:\\lab\\demo\\.gemini\\config\\skills\\arboveil\\SKILL.md",
+          "state": "missing",
+          "visible_to": [
+            "antigravity-app",
+            "antigravity-cli",
+            "antigravity-ide"
+          ]
+        }
+      ],
+      "dry_run": false,
+      "ok": true,
+      "operation": "install"
+    }
+  },
+  {
+    "schema": "skill",
+    "variant": "Global status",
+    "command": "arboveil skill status --global --user-home \"C:\\lab\\demo\" --json",
+    "exitCode": 0,
+    "output": {
+      "antigravity_native_shadows_shared": true,
+      "bundled_sha256": "84d591297da8b8ef9205fdd6b45a6eccb0b4e7e6e4aa9975110e097c536f5c41",
+      "bundled_version": "2",
+      "copies": [
+        {
+          "action": "none",
+          "path": "C:\\lab\\demo\\.agents\\skills\\arboveil\\SKILL.md",
+          "sha256": "84d591297da8b8ef9205fdd6b45a6eccb0b4e7e6e4aa9975110e097c536f5c41",
+          "state": "current",
+          "version": "2",
+          "visible_to": [
+            "codex",
+            "gemini-cli",
+            "antigravity-app",
+            "antigravity-cli"
+          ]
+        },
+        {
+          "action": "none",
+          "path": "C:\\lab\\demo\\.claude\\skills\\arboveil\\SKILL.md",
+          "sha256": "84d591297da8b8ef9205fdd6b45a6eccb0b4e7e6e4aa9975110e097c536f5c41",
+          "state": "current",
+          "version": "2",
+          "visible_to": [
+            "claude-code"
+          ]
+        },
+        {
+          "action": "none",
+          "path": "C:\\lab\\demo\\.gemini\\config\\skills\\arboveil\\SKILL.md",
+          "sha256": "84d591297da8b8ef9205fdd6b45a6eccb0b4e7e6e4aa9975110e097c536f5c41",
+          "state": "current",
+          "version": "2",
+          "visible_to": [
+            "antigravity-app",
+            "antigravity-cli",
+            "antigravity-ide"
+          ]
+        }
+      ],
+      "dry_run": false,
+      "ok": true,
+      "operation": "status"
+    }
+  },
+  {
+    "schema": "skill",
+    "variant": "Global update",
+    "command": "arboveil skill update --global --user-home \"C:\\lab\\demo\" --json",
+    "exitCode": 0,
+    "output": {
+      "antigravity_native_shadows_shared": true,
+      "bundled_sha256": "84d591297da8b8ef9205fdd6b45a6eccb0b4e7e6e4aa9975110e097c536f5c41",
+      "bundled_version": "2",
+      "copies": [
+        {
+          "action": "none",
+          "path": "C:\\lab\\demo\\.agents\\skills\\arboveil\\SKILL.md",
+          "sha256": "84d591297da8b8ef9205fdd6b45a6eccb0b4e7e6e4aa9975110e097c536f5c41",
+          "state": "current",
+          "version": "2",
+          "visible_to": [
+            "codex",
+            "gemini-cli",
+            "antigravity-app",
+            "antigravity-cli"
+          ]
+        },
+        {
+          "action": "none",
+          "path": "C:\\lab\\demo\\.claude\\skills\\arboveil\\SKILL.md",
+          "sha256": "84d591297da8b8ef9205fdd6b45a6eccb0b4e7e6e4aa9975110e097c536f5c41",
+          "state": "current",
+          "version": "2",
+          "visible_to": [
+            "claude-code"
+          ]
+        },
+        {
+          "action": "none",
+          "path": "C:\\lab\\demo\\.gemini\\config\\skills\\arboveil\\SKILL.md",
+          "sha256": "84d591297da8b8ef9205fdd6b45a6eccb0b4e7e6e4aa9975110e097c536f5c41",
+          "state": "current",
+          "version": "2",
+          "visible_to": [
+            "antigravity-app",
+            "antigravity-cli",
+            "antigravity-ide"
+          ]
+        }
+      ],
+      "dry_run": false,
+      "ok": true,
+      "operation": "update"
+    }
+  },
+  {
+    "schema": "skill",
+    "variant": "Global uninstall",
+    "command": "arboveil skill uninstall --global --user-home \"C:\\lab\\demo\" --json",
+    "exitCode": 0,
+    "output": {
+      "antigravity_native_shadows_shared": false,
+      "bundled_sha256": "84d591297da8b8ef9205fdd6b45a6eccb0b4e7e6e4aa9975110e097c536f5c41",
+      "bundled_version": "2",
+      "copies": [
+        {
+          "action": "uninstall",
+          "path": "C:\\lab\\demo\\.agents\\skills\\arboveil\\SKILL.md",
+          "sha256": "84d591297da8b8ef9205fdd6b45a6eccb0b4e7e6e4aa9975110e097c536f5c41",
+          "state": "current",
+          "version": "2",
+          "visible_to": [
+            "codex",
+            "gemini-cli",
+            "antigravity-app",
+            "antigravity-cli"
+          ]
+        },
+        {
+          "action": "uninstall",
+          "path": "C:\\lab\\demo\\.claude\\skills\\arboveil\\SKILL.md",
+          "sha256": "84d591297da8b8ef9205fdd6b45a6eccb0b4e7e6e4aa9975110e097c536f5c41",
+          "state": "current",
+          "version": "2",
+          "visible_to": [
+            "claude-code"
+          ]
+        },
+        {
+          "action": "uninstall",
+          "path": "C:\\lab\\demo\\.gemini\\config\\skills\\arboveil\\SKILL.md",
+          "sha256": "84d591297da8b8ef9205fdd6b45a6eccb0b4e7e6e4aa9975110e097c536f5c41",
+          "state": "current",
+          "version": "2",
+          "visible_to": [
+            "antigravity-app",
+            "antigravity-cli",
+            "antigravity-ide"
+          ]
+        }
+      ],
+      "dry_run": false,
+      "ok": true,
+      "operation": "uninstall"
+    }
+  },
+  {
+    "schema": "skill",
+    "variant": "Older skill: status",
+    "command": "arboveil skill status --global --targets codex --user-home \"C:\\lab\\legacy\" --json",
+    "exitCode": 0,
+    "output": {
+      "antigravity_native_shadows_shared": false,
+      "bundled_sha256": "84d591297da8b8ef9205fdd6b45a6eccb0b4e7e6e4aa9975110e097c536f5c41",
+      "bundled_version": "2",
+      "copies": [
+        {
+          "action": "none",
+          "path": "C:\\lab\\legacy\\.agents\\skills\\arboveil\\SKILL.md",
+          "sha256": "0c714c4b2ab0bb1b02cdb3ca8c8d09c914e06310a3029ef5385d93d821c40182",
+          "state": "stale",
+          "version": "1",
+          "visible_to": [
+            "codex",
+            "gemini-cli",
+            "antigravity-app",
+            "antigravity-cli"
+          ]
+        }
+      ],
+      "dry_run": false,
+      "ok": true,
+      "operation": "status"
+    }
+  },
+  {
+    "schema": "skill",
+    "variant": "Older skill: update",
+    "command": "arboveil skill update --global --targets codex --user-home \"C:\\lab\\legacy\" --json",
+    "exitCode": 0,
+    "output": {
+      "antigravity_native_shadows_shared": false,
+      "bundled_sha256": "84d591297da8b8ef9205fdd6b45a6eccb0b4e7e6e4aa9975110e097c536f5c41",
+      "bundled_version": "2",
+      "copies": [
+        {
+          "action": "update",
+          "path": "C:\\lab\\legacy\\.agents\\skills\\arboveil\\SKILL.md",
+          "sha256": "0c714c4b2ab0bb1b02cdb3ca8c8d09c914e06310a3029ef5385d93d821c40182",
+          "state": "stale",
+          "version": "1",
+          "visible_to": [
+            "codex",
+            "gemini-cli",
+            "antigravity-app",
+            "antigravity-cli"
+          ]
+        }
+      ],
+      "dry_run": false,
+      "ok": true,
+      "operation": "update"
+    }
+  },
+  {
+    "schema": "bypass",
+    "variant": "Enable",
+    "command": "arboveil bypass on --project --reason maintenance --json",
+    "exitCode": 0,
+    "output": {
+      "action": "on",
+      "bypassed": true,
+      "ok": true,
+      "reason": "maintenance",
+      "scope": "project"
+    }
+  },
+  {
+    "schema": "bypass",
+    "variant": "Active",
+    "command": "arboveil bypass status --json",
+    "exitCode": 0,
+    "output": {
+      "action": "status",
+      "breaker_mode": "auto-breaker",
+      "bypassed": true,
+      "env_disabled": false,
+      "global": false,
+      "ok": true,
+      "project": true,
+      "reason": "maintenance",
+      "scope": "project"
+    }
+  },
+  {
+    "schema": "up",
+    "variant": "Bypassed",
+    "command": "arboveil up --json",
+    "exitCode": 0,
+    "output": {
+      "bypassed": true,
+      "mode": "harness_default",
+      "ok": true,
+      "reason": "maintenance"
+    }
+  },
+  {
+    "schema": "hydrate",
+    "variant": "Bypassed",
+    "command": "arboveil hydrate --json",
+    "exitCode": 0,
+    "output": {
+      "bypassed": true,
+      "mode": "harness_default",
+      "ok": true,
+      "reason": "maintenance"
+    }
+  },
+  {
+    "schema": "integrate",
+    "variant": "Bypassed",
+    "command": "arboveil integrate --harnesses universal --json",
+    "exitCode": 0,
+    "output": {
+      "bypassed": true,
+      "mode": "harness_default",
+      "ok": true,
+      "reason": "maintenance"
+    }
+  },
+  {
+    "schema": "init",
+    "variant": "Bypassed",
+    "command": "arboveil init --defaults --json",
+    "exitCode": 0,
+    "output": {
+      "bypassed": true,
+      "mode": "harness_default",
+      "ok": true,
+      "reason": "maintenance"
+    }
+  },
+  {
+    "schema": "hook",
+    "variant": "Bypassed",
+    "command": "arboveil hook session-start --json",
+    "exitCode": 0,
+    "output": {
+      "bypassed": true,
+      "code": "BYPASSED",
+      "event": "session-start",
+      "mode": "harness_default",
+      "ok": true,
+      "reason": "maintenance"
+    }
+  },
+  {
+    "schema": "error",
+    "variant": "Unisolated execution refused",
+    "command": "arboveil exec --json -- node --version",
+    "exitCode": 1,
+    "output": {
+      "code": "BYPASSED",
+      "details": {
+        "category": "bypassed",
+        "fallback_hint": "Arboveil is bypassed; use harness default workflow until bypass is turned off or versions update",
+        "fallback_safe": true,
+        "recommended_mode": "harness_default"
+      },
+      "fix_command": "arboveil bypass off --json",
+      "ok": false,
+      "reason": "arboveil is bypassed (maintenance); refusing to run exec unisolated"
+    }
+  },
+  {
+    "schema": "bypass",
+    "variant": "Disable",
+    "command": "arboveil bypass off --project --json",
+    "exitCode": 0,
+    "output": {
+      "action": "off",
+      "breakers_cleared": 0,
+      "bypassed": false,
+      "ok": true,
+      "scope": "project"
+    }
+  },
+  {
+    "schema": "bypass",
+    "variant": "Inactive",
+    "command": "arboveil bypass status --json",
+    "exitCode": 0,
+    "output": {
+      "action": "status",
+      "breaker_mode": "auto-breaker",
+      "bypassed": false,
+      "env_disabled": false,
+      "global": false,
+      "ok": true,
+      "project": false
+    }
+  }
+]

@@ -1,0 +1,184 @@
+---
+import { commands, globalFlags, settings, pins } from '../catalog/index.mjs';
+import { limits, reviews } from '../limits/index.mjs';
+import { examples, provenance } from '../examples/index.mjs';
+import { base, stable, repo, slug, schemas, fields, guide } from './model.mjs';
+const { topic, docs, root } = Astro.props;
+const ref = docs + 'reference/',
+  json = ref + 'json/',
+  config = ref + 'config/';
+const stem = topic.split('/')[2],
+  schema = schemas[stem];
+function warnings(kind, name) {
+  const row = reviews.find((r) => r.version === stable && r.kind === kind && r.name === name);
+  if (!row) throw Error(name);
+  return limits.filter((l) => l.version === stable && row.keys.includes(l.key));
+}
+const items = topic === 'reference/' ? commands : settings;
+---
+
+<h1>
+  {schema
+    ? schema.title
+    : topic === 'reference/'
+      ? 'Command reference'
+      : topic === 'reference/config/'
+        ? 'TOML settings'
+        : 'JSON responses'}
+</h1>
+<div class="links" data-pagefind-ignore>
+  <a href={ref}>CLI</a>
+  <a href={config}>arboveil.toml</a>
+  <a href={json}>JSON index</a>
+  <a href={json + 'error/'}>Shared errors</a>
+</div>
+{schema ? (
+  <>
+    <p>{schema.description}</p>
+    <p>
+      <a download href={`${base}raw/${stable}/${stem}.schema.json`}>
+        Download raw schema
+      </a>{' '}
+      · <a href={`${repo}/blob/${pins[stable]}/docs/schemas/${stem}.schema.json`}>Pinned source ↗</a>
+    </p>
+    <div class="links" data-pagefind-ignore>
+      {commands
+        .filter((c) => c.schema === stem)
+        .map((c) => (
+          <a href={ref + '#' + slug(c.name)}>arboveil {c.name}</a>
+        ))}
+    </div>
+    <h2 id="fields">Fields and variants</h2>
+    <p>
+      Required means present on the containing object. Brackets mark each array element. Numbered
+      alternatives follow the schema’s oneOf order.
+    </p>
+    {fields(schema).map((f) => (
+      <div class="row" id={f.id}>
+        <a href={'#' + f.id}>
+          <code>
+            {f.variant && `#${f.variant} · `}
+            {f.path}
+          </code>
+        </a>
+        <span>
+          {f.required ? 'Required' : 'Optional'} · {f.label}
+        </span>
+      </div>
+    ))}
+    <h2 id="examples">Complete examples</h2>
+    <p>{provenance.examples}</p>
+    {examples
+      .filter((e) => e.schema === stem)
+      .map((e, i) => (
+        <section>
+          <h3 id={'example-' + (i + 1)}>
+            {e.variant} · exit {e.exitCode}
+          </h3>
+          <code>{e.command}</code>
+          <pre data-copy>{JSON.stringify(e.output,null,2)}</pre>
+        </section>
+      ))}
+  </>
+) : topic === 'reference/json/' ? (
+  <>
+    <p>
+      Open a response to see required fields, alternatives, validated captures and the original Draft
+      2020-12 schema. Treat a failed check or child exit separately from a shared CLI error.
+    </p>
+    {Object.entries(schemas).map(([key, s]) => (
+      <div class="row">
+        <a href={json + key + '/'}>{key}</a>
+        <span>{s.description || s.title}</span>
+      </div>
+    ))}
+  </>
+) : (
+  <>
+    {items === commands ? (
+      <>
+        <h2 id="diagnosis">Why did this request fail?</h2>
+        <pre data-copy>arboveil trace --errors --limit 5 --json</pre>
+        <p>
+          Run in the affected worktree. <a href="#trace">--errors</a> filters failures; --limit normally
+          asks for 50. Read <a href={json + 'trace/#traces-status'}>traces[].status</a> and optional{' '}
+          <a href={json + 'trace/#traces-stderr-lines'}>traces[].stderr_lines</a>. The recorder retains 200
+          requests per worktree.
+        </p>
+        <a href={root + '?scene=boom#lab'}>Replay the 500 →</a>
+        <h2 id="global">Global flags</h2>
+        <p>
+          Before or after the command, up to <code>--</code>. The rest belongs to the child for exec.
+        </p>
+        {globalFlags.map((f) => (
+          <div class="row">
+            <code>
+              {[f.name, ...f.aliases].join(', ')} {f.value}
+            </code>
+            <span>
+              {f.effect} Default: {f.default}.
+            </span>
+          </div>
+        ))}
+        <p>
+          These are independent examples, not a setup script. Review side effects before copying. Skill
+          switches also accept explicit booleans; --global must be true.
+        </p>
+      </>
+    ) : (
+      <p>
+        Defaults apply on load. Generated values can differ. Each example starts at the document root; do
+        not concatenate overlapping tables. Review commands before starting a service.
+      </p>
+    )}
+    <div class="links" data-pagefind-ignore>
+      {items.map((c) => (
+        <a href={'#' + slug(c.name ?? c.key)}>{c.name ?? c.key}</a>
+      ))}
+    </div>
+    {items.map((c) => (
+      <section>
+        <h2 id={slug(c.name ?? c.key)}>{c.name ?? c.key}</h2>
+        <p>{c.effect}</p>
+        {c.name ? (
+          <>
+            <code>{c.usage}</code>
+            {c.aliases.length > 0 && <p>Aliases: {c.aliases.join(', ')}</p>}
+            {c.flags.map((f) => (
+              <div class="row" id={slug(c.name + ' ' + f.name)}>
+                <code>
+                  {[f.name, ...f.aliases].join(', ')} {f.value}
+                </code>
+                <span>
+                  {f.effect} Default: {f.default}. {f.inline && 'Also accepts =value.'}
+                </span>
+              </div>
+            ))}
+            <p>Exit: {c.exit}</p>
+          </>
+        ) : (
+          <p>
+            {c.type} · Default: {c.default}
+          </p>
+        )}
+        {['wt rm', 'db reset', 'gc', 'clean'].includes(c.name) ? (
+          <p>
+            Destructive example · <code>{c.example}</code>
+          </p>
+        ) : (
+          <pre data-copy>{c.example}</pre>
+        )}
+        <div class="links" data-pagefind-ignore>
+          <a href={docs + guide(c.guide)}>Related guide</a>
+          {c.schema && <a href={json + c.schema + '/'}>JSON · {c.schema}</a>}
+        </div>
+        <div class="links" data-pagefind-ignore>
+          Limits:{' '}
+          {warnings(c.name ? 'command' : 'setting', c.name ?? c.key).map((l) => (
+            <a href={docs + 'limits/#' + l.id}>{l.key.replaceAll('-', ' ')}</a>
+          ))}
+        </div>
+      </section>
+    ))}
+  </>
+)}

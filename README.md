@@ -5,6 +5,8 @@
 <p align="center">Run and test parallel Git worktrees without sharing ports, cookies or databases.</p>
 <p align="center"><code>Go 1.27.5</code> &nbsp; <code>Windows · macOS · Linux</code> &nbsp; <code>Single static binary</code></p>
 
+[Preview the versioned documentation locally](site/README.md) · Includes an interactive worktree example, release history and a searchable reference.
+
 ## Why arboveil
 
 Open `auth.shop.localhost:1355` and `billing.shop.localhost:1355` side by side, each with its own services.

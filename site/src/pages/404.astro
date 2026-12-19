@@ -1,0 +1,10 @@
+---
+import Layout from '../Layout.astro';
+import { base } from '../model.mjs';
+---
+
+<Layout title="Page not found" root={base} docs={base + 'docs/'} prefix="" topic="">
+  <h1>Page not found</h1>
+  <p>This link may belong to a different version. Full guides start at v0.2.0.</p>
+  <a href={base + 'docs/search/'}>Find a topic →</a>
+</Layout>
