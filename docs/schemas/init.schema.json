@@ -2,24 +2,40 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/init.schema.json",
   "title": "arboveil init --json",
-  "description": "JSON output of `arboveil init --json`.",
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["ok", "config_path", "gitignore_updated", "config"],
-  "properties": {
-    "ok": {
-      "type": "boolean",
-      "const": true
-    },
-    "config_path": {
-      "type": "string"
-    },
-    "gitignore_updated": {
-      "type": "boolean"
-    },
-    "config": { "$ref": "#/$defs/config" }
-  },
+  "description": "JSON output of `arboveil init --json`, or a bypassed envelope when Arboveil is disabled or bypassed.",
+  "oneOf": [
+    { "$ref": "#/$defs/bypassed" },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "config_path", "gitignore_updated", "config"],
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "config_path": {
+          "type": "string"
+        },
+        "gitignore_updated": {
+          "type": "boolean"
+        },
+        "config": { "$ref": "#/$defs/config" }
+      }
+    }
+  ],
   "$defs": {
+    "bypassed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "bypassed", "mode", "reason"],
+      "properties": {
+        "ok": { "type": "boolean", "const": true },
+        "bypassed": { "type": "boolean", "const": true },
+        "mode": { "type": "string", "const": "harness_default" },
+        "reason": { "type": "string" }
+      }
+    },
     "config": {
       "type": "object",
       "additionalProperties": false,

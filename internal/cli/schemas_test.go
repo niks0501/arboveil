@@ -623,11 +623,10 @@ ready = "http://127.0.0.1:${PORT}/health"
 		validateAgainstSchema(t, schemas, seen, "skill.schema.json", out)
 	}
 
-	// bypass lifecycle (on / status / off)
+	// bypass lifecycle (on / bypassed up / status / off)
 	for _, args := range [][]string{
 		{"bypass", "on", "--project", "--reason", "schema check", "--json"},
 		{"bypass", "status", "--json"},
-		{"bypass", "off", "--project", "--json"},
 	} {
 		code, out, stderr := runCLI(t, bin, repoDir, homeDir, args...)
 		if code != 0 {
@@ -635,6 +634,16 @@ ready = "http://127.0.0.1:${PORT}/health"
 		}
 		validateAgainstSchema(t, schemas, seen, "bypass.schema.json", out)
 	}
+	code, out, errOut = runCLI(t, bin, repoDir, homeDir, "up", "--json")
+	if code != 0 {
+		t.Fatalf("bypassed up --json failed: %s / %s", out, errOut)
+	}
+	validateAgainstSchema(t, schemas, seen, "up.schema.json", out)
+	code, out, errOut = runCLI(t, bin, repoDir, homeDir, "bypass", "off", "--project", "--json")
+	if code != 0 {
+		t.Fatalf("bypass off failed: %s / %s", out, errOut)
+	}
+	validateAgainstSchema(t, schemas, seen, "bypass.schema.json", out)
 
 	for _, name := range expectedSchemaFiles {
 		if !seen[name] {

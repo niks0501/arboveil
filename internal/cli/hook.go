@@ -169,7 +169,7 @@ func (r *Runner) cmdHook(ctx context.Context, args []string) (retErr error) {
 	readPayload()
 
 	if payload.TimedOut {
-		return handleErr(aperr.New("HOOK_TIMEOUT", "hook stdin read timed out", "arboveil doctor --json"))
+		return handleErr(aperr.New("HOOK_STDIN_TIMEOUT", "hook stdin read timed out", "arboveil doctor --json"))
 	}
 	if payload.Invalid {
 		reason := payload.DriftReason

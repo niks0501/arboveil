@@ -165,9 +165,12 @@ func (r *Runner) Run(args []string) int {
 			return r.emitError(aperr.New("BYPASSED", fmt.Sprintf("arboveil is bypassed (%s); refusing to run exec unisolated", reason), "arboveil bypass off --json"))
 		}
 	case "wt":
-		if len(rest) > 0 && strings.ToLower(rest[0]) == "new" {
-			if bypassed, reason := isBypassed(); bypassed {
-				return r.emitError(aperr.New("BYPASSED", fmt.Sprintf("arboveil is bypassed (%s); refusing to create an unisolated worktree", reason), "arboveil bypass off --json"))
+		if len(rest) > 0 {
+			switch strings.ToLower(rest[0]) {
+			case "new", "add":
+				if bypassed, reason := isBypassed(); bypassed {
+					return r.emitError(aperr.New("BYPASSED", fmt.Sprintf("arboveil is bypassed (%s); refusing to create an unisolated worktree", reason), "arboveil bypass off --json"))
+				}
 			}
 		}
 	}

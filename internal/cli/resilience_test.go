@@ -68,14 +68,16 @@ func TestBypassAndKillSwitch(t *testing.T) {
 		t.Fatalf("unexpected kill switch output: %s", out)
 	}
 
-	// Under ARBOVEIL_DISABLE=1, exec and wt new must fail loudly (exit 1, code BYPASSED).
+	// Under ARBOVEIL_DISABLE=1, exec, wt new, and wt add must fail loudly (exit 1, code BYPASSED).
 	code, out, errOut = runCLIWithInput(t, bin, repoDir, homeDir, "", []string{"ARBOVEIL_DISABLE=1"}, "exec", "--json", "--", "echo", "should-not-run")
 	if code != 1 || !strings.Contains(out, `"code": "BYPASSED"`) {
 		t.Fatalf("expected exec under ARBOVEIL_DISABLE=1 to fail with BYPASSED, got %d out=%q err=%q", code, out, errOut)
 	}
-	code, out, errOut = runCLIWithInput(t, bin, repoDir, homeDir, "", []string{"ARBOVEIL_DISABLE=1"}, "wt", "new", "feat/blocked", "--json")
-	if code != 1 || !strings.Contains(out, `"code": "BYPASSED"`) {
-		t.Fatalf("expected wt new under ARBOVEIL_DISABLE=1 to fail with BYPASSED, got %d out=%q err=%q", code, out, errOut)
+	for _, wtSub := range []string{"new", "add"} {
+		code, out, errOut = runCLIWithInput(t, bin, repoDir, homeDir, "", []string{"ARBOVEIL_DISABLE=1"}, "wt", wtSub, "feat/blocked", "--json")
+		if code != 1 || !strings.Contains(out, `"code": "BYPASSED"`) {
+			t.Fatalf("expected wt %s under ARBOVEIL_DISABLE=1 to fail with BYPASSED, got %d out=%q err=%q", wtSub, code, out, errOut)
+		}
 	}
 	// Read-only commands like ls still run normally under ARBOVEIL_DISABLE=1.
 	lsPort := itoa(pickFreePort(t))
@@ -227,7 +229,7 @@ func TestFailOpenHooksAndDrift(t *testing.T) {
 		t.Fatalf("expected broken config --strict hook exit 1, got %d out=%q", code, out)
 	}
 
-	// ARBOVEIL_HOOK_TIMEOUT cuts off a slow stdin read and fails open with HOOK_TIMEOUT.
+	// ARBOVEIL_HOOK_TIMEOUT cuts off a slow stdin read, emits HOOK_STDIN_TIMEOUT, and counts toward the breaker.
 	var toutOut, toutErr bytes.Buffer
 	pr, pw, err := os.Pipe()
 	if err != nil {
@@ -249,8 +251,29 @@ func TestFailOpenHooksAndDrift(t *testing.T) {
 	if code := runner.Run([]string{"hook", "session-start", "--json"}); code != 0 {
 		t.Fatalf("expected timed-out hook exit 0 fail-open, got %d (out=%s err=%s)", code, toutOut.String(), toutErr.String())
 	}
-	if !strings.Contains(toutErr.String(), "HOOK_TIMEOUT") || !strings.Contains(toutOut.String(), `"code": "HOOK_TIMEOUT"`) {
-		t.Fatalf("expected HOOK_TIMEOUT fallback output, got out=%q err=%q", toutOut.String(), toutErr.String())
+	if !strings.Contains(toutErr.String(), "HOOK_STDIN_TIMEOUT") || !strings.Contains(toutOut.String(), `"code": "HOOK_STDIN_TIMEOUT"`) {
+		t.Fatalf("expected HOOK_STDIN_TIMEOUT fallback output, got out=%q err=%q", toutOut.String(), toutErr.String())
+	}
+	if hf := health.LoadHealth(toutHome); len(hf.Failures) != 1 || hf.Failures[0].Code != "HOOK_STDIN_TIMEOUT" {
+		t.Fatalf("expected HOOK_STDIN_TIMEOUT recorded in health.json, got %+v", hf.Failures)
+	}
+	// Second consecutive stdin timeout opens the breaker.
+	toutOut.Reset()
+	toutErr.Reset()
+	runner2 := &cli.Runner{
+		Stdin:   pr,
+		Stdout:  &toutOut,
+		Stderr:  &toutErr,
+		Masker:  redact.NewMasker(),
+		JSONOut: true,
+		Cwd:     repoDir,
+		HomeDir: toutHome,
+	}
+	if code := runner2.Run([]string{"hook", "session-start", "--json"}); code != 0 {
+		t.Fatalf("expected second stdin timeout exit 0, got %d", code)
+	}
+	if open, _, _ := health.CheckBreaker(toutHome, repoDir, "session-start", "dev", gitwt.GitVersion()); !open {
+		t.Fatalf("expected 2 consecutive HOOK_STDIN_TIMEOUT failures to open breaker")
 	}
 }
 

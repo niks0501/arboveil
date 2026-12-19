@@ -2,48 +2,64 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/hydrate.schema.json",
   "title": "arboveil hydrate --json",
-  "description": "JSON output of `arboveil hydrate --json`.",
-  "type": "object",
-  "additionalProperties": false,
-  "required": [
-    "ok",
-    "project",
-    "worktree",
-    "origin",
-    "inbox_url",
-    "webhook_url",
-    "smtp_port",
-    "redis_db",
-    "storage_path",
-    "browser_profile_dir",
-    "database",
-    "deps",
-    "env_files",
-    "duration_ms"
+  "description": "JSON output of `arboveil hydrate --json`, or a bypassed envelope when Arboveil is disabled or bypassed.",
+  "oneOf": [
+    { "$ref": "#/$defs/bypassed" },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ok",
+        "project",
+        "worktree",
+        "origin",
+        "inbox_url",
+        "webhook_url",
+        "smtp_port",
+        "redis_db",
+        "storage_path",
+        "browser_profile_dir",
+        "database",
+        "deps",
+        "env_files",
+        "duration_ms"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "project": { "type": "string" },
+        "worktree": { "$ref": "#/$defs/worktreeInfo" },
+        "origin": { "type": "string" },
+        "inbox_url": { "type": "string" },
+        "webhook_url": { "type": "string" },
+        "smtp_port": { "type": "integer" },
+        "redis_db": { "type": "integer" },
+        "storage_path": { "type": "string" },
+        "browser_profile_dir": { "type": "string" },
+        "database": { "$ref": "#/$defs/dbResult" },
+        "deps": { "$ref": "#/$defs/depsProvisionResult" },
+        "env_files": {
+          "type": ["array", "null"],
+          "items": { "$ref": "#/$defs/envRewriteResult" }
+        },
+        "duration_ms": { "type": "integer" }
+      }
+    }
   ],
-  "properties": {
-    "ok": {
-      "type": "boolean",
-      "const": true
-    },
-    "project": { "type": "string" },
-    "worktree": { "$ref": "#/$defs/worktreeInfo" },
-    "origin": { "type": "string" },
-    "inbox_url": { "type": "string" },
-    "webhook_url": { "type": "string" },
-    "smtp_port": { "type": "integer" },
-    "redis_db": { "type": "integer" },
-    "storage_path": { "type": "string" },
-    "browser_profile_dir": { "type": "string" },
-    "database": { "$ref": "#/$defs/dbResult" },
-    "deps": { "$ref": "#/$defs/depsProvisionResult" },
-    "env_files": {
-      "type": ["array", "null"],
-      "items": { "$ref": "#/$defs/envRewriteResult" }
-    },
-    "duration_ms": { "type": "integer" }
-  },
   "$defs": {
+    "bypassed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "bypassed", "mode", "reason"],
+      "properties": {
+        "ok": { "type": "boolean", "const": true },
+        "bypassed": { "type": "boolean", "const": true },
+        "mode": { "type": "string", "const": "harness_default" },
+        "reason": { "type": "string" }
+      }
+    },
     "worktreeInfo": {
       "type": "object",
       "additionalProperties": false,

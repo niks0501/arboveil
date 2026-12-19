@@ -90,7 +90,7 @@ func Classify(code string) Classification {
 			RecommendedMode: "harness_default",
 			FallbackHint:    "hook stdin JSON shape did not match expected contract; continue with harness default workflow and run arboveil doctor --json",
 		}
-	case "HOOK_PAYLOAD_INVALID", "HOOK_PANIC", "HOOK_TIMEOUT":
+	case "HOOK_PAYLOAD_INVALID", "HOOK_PANIC", "HOOK_TIMEOUT", "HOOK_STDIN_TIMEOUT":
 		return Classification{
 			Category:        "runtime_unavailable",
 			FallbackSafe:    true,
