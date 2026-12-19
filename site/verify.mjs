@@ -15,7 +15,17 @@ export function checkSite(coverage) {
       ids = $('[id]')
         .map((_, e) => e.attribs.id)
         .get();
-    warnings($, file.replaceAll(String.fromCharCode(92), '/'), data);
+    const page = file.replaceAll(String.fromCharCode(92), '/');
+    warnings($, page, data);
+    if (page.endsWith('/docs/guides/index.html')) {
+      const root = '/arboveil/' + page.slice(5, -'docs/guides/index.html'.length);
+      const art = $('img,link[rel=icon],a.art')
+        .map((_, el) => el.attribs.src ?? el.attribs.href)
+        .get();
+      assert.equal(new Set(art).size, 9, `${page}: expected a logo and four themed pairs`);
+      for (const link of art)
+        assert.equal(link, root + link.split('/').at(-1), `${page}: wrong edition for ${link}`);
+    }
     assert.equal(new Set(ids).size, ids.length, `Duplicate anchor in ${file}`);
     pages.set(file.replaceAll(String.fromCharCode(92), '/'), new Set(ids));
     $('[href],[src]').each((_, el) => links.push([file, el.attribs.href ?? el.attribs.src]));

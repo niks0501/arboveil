@@ -34,7 +34,7 @@ const active = home
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{name} · Arboveil {stable}</title>
     {(draft || prefix) && <meta name="robots" content="noindex" />}
-    <link rel="icon" href={base + 'arboveil-logo.png'} />
+    <link rel="icon" href={root + 'arboveil-logo.png'} />
     <script is:inline>
       try {
         document.documentElement.dataset.theme = localStorage.getItem('theme') || '';
@@ -48,7 +48,7 @@ const active = home
     <header>
       <div class="bar">
         <a class="brand" href={root}>
-          <img src={base + 'arboveil-logo.png'} width="46" height="42" alt="" />
+          <img src={root + 'arboveil-logo.png'} width="46" height="42" alt="" />
           arboveil
         </a>
         <a class="tag" href={docs + 'whats-new/' + stable + '/'}>

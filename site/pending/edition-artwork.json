@@ -1,0 +1,21 @@
+{
+  "id": "edition-artwork",
+  "category": "Documentation",
+  "title": "Keep diagram and logo files with each guide",
+  "impact": "Pinned guides use the artwork reviewed for that release. A later change to the stable diagrams no longer replaces them.",
+  "example": "Enlarge the dark routing diagram from a pinned guide. Its URL keeps the release prefix.",
+  "guide": "guides/",
+  "review": {
+    "limits": "Every full edition requires reviewed digests for the logo and both themes of all four diagrams."
+  },
+  "paths": [
+    "site/README.md",
+    "site/automation/review.json",
+    "site/automation/verify.mjs",
+    "site/automation/release.test.mjs",
+    "site/build.mjs",
+    "site/verify.mjs",
+    "site/src/Guides.astro",
+    "site/src/Layout.astro"
+  ]
+}

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { editions, baseline } from './automation/editions.mjs';
-import { verifyPublication, verifyAssets } from './automation/verify.mjs';
+import { verifyPublication, verifyAssets, verifyArtwork } from './automation/verify.mjs';
 import { hash } from './automation/github.mjs';
 import { checkSite } from './verify.mjs';
 
@@ -29,18 +29,13 @@ const output = '.generated/public';
 mkdirSync(output, { recursive: true });
 const git = (...args) => execFileSync('git', args, { maxBuffer: 8 * 1024 * 1024 });
 const blob = (pin, path) => git('show', `${pin}:${path}`);
-// Never serve an unreviewed SVG or use tagged scripts in the renderer.
-for (const file of [
-  'assets/arboveil-logo.png',
-  ...['why-arboveil', 'architecture', 'dependency-engine', 'lifecycle'].flatMap((d) =>
-    ['light', 'dark'].map((theme) => `diagrams/${d}-${theme}.svg`),
-  ),
-]) {
-  const bytes = blob(pins[baseline], `docs/${file}`);
-  for (const version of Object.keys(guides)) {
-    assert(blob(pins[version], `docs/${file}`).equals(bytes), `${version}: review changed diagram ${file}`);
+for (const version of Object.keys(guides)) {
+  mkdirSync(`${output}/${version}`, { recursive: true });
+  for (const [path, bytes] of verifyArtwork(version, pins[version])) {
+    const name = path.split('/').at(-1);
+    writeFileSync(`${output}/${version}/${name}`, bytes);
+    if (version === stable) writeFileSync(`${output}/${name}`, bytes);
   }
-  writeFileSync(`${output}/${file.split('/')[1]}`, bytes);
 }
 const schemas = {};
 for (const [version, pin] of Object.entries(pins)) {

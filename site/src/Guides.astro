@@ -1,11 +1,11 @@
 ---
-import { base, repo, slug } from './model.mjs';
+import { repo, slug } from './model.mjs';
 const { stable, edition } = Astro.props;
 const { sample, release, downloads, hostChecks } = edition;
 import { marked } from 'marked';
 import agentText from './agents.md?raw';
 import helpText from './troubleshooting.md?raw';
-const { docs, topic } = Astro.props;
+const { root, docs, topic } = Astro.props;
 const ref = docs + 'reference/',
   url = repo + '/releases/download/' + stable + '/';
 const platform = { darwin: 'macOS', windows: 'Windows', linux: 'Linux' };
@@ -141,8 +141,8 @@ const rendered = marked.parse(text).replace(/<h2>(.*?)<\/h2>/g, (_, s) => `<h2 i
         <h2 id={id}>{title}</h2>
         <figure>
           {['light', 'dark'].map((theme) => (
-            <a class={'art ' + theme} href={base + image + '-' + theme + '.svg'}>
-              <img loading="lazy" src={base + image + '-' + theme + '.svg'} alt={'Enlarge: ' + title} />
+            <a class={'art ' + theme} href={root + image + '-' + theme + '.svg'}>
+              <img loading="lazy" src={root + image + '-' + theme + '.svg'} alt={'Enlarge: ' + title} />
             </a>
           ))}
           <figcaption>{text}</figcaption>

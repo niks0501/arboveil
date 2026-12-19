@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { validateLimits } from '../limits/check.mjs';
 import { pins } from '../limits/index.mjs';
-import { verifyFile } from './verify.mjs';
+import { verifyArtwork, verifyFile } from './verify.mjs';
 import review from './review.json' with { type: 'json' };
 
 // Docs-only recovery must not require a new tag to supply a missing edition.
@@ -51,4 +51,15 @@ test('the actual publish shell labels a candidate but not a stable release', (t)
     assert.deepEqual(args.slice(0, 5), ['release', 'create', tag, '--verify-tag', '--generate-notes']);
     assert.equal(args.includes('--prerelease'), candidate, tag);
   }
+});
+
+// A pinned guide must not accept another image in place of its reviewed artwork.
+test('the release artwork check rejects a swapped theme digest', () => {
+  const version = 'v0.2.0';
+  const digests = { ...review.releases[version].artwork };
+  digests['docs/diagrams/architecture-dark.svg'] = digests['docs/diagrams/architecture-light.svg'];
+  assert.throws(
+    () => verifyArtwork(version, pins[version], digests),
+    /review changed artwork .*architecture-dark/,
+  );
 });

@@ -170,3 +170,27 @@ export async function verifyPublication(coverage, github) {
   }
   return channels(review.channels.version, archives, coverage.latestStable);
 }
+
+const images = [
+  'docs/assets/arboveil-logo.png',
+  ...['why-arboveil', 'architecture', 'dependency-engine', 'lifecycle'].flatMap((name) =>
+    ['light', 'dark'].map((theme) => `docs/diagrams/${name}-${theme}.svg`),
+  ),
+];
+
+// Only the reviewed files may cross the tag boundary. The lock lives on main,
+// never in the tagged data being checked against it.
+export function verifyArtwork(version, pin, digests = review.releases[version]?.artwork) {
+  assert.deepEqual(
+    Object.keys(digests ?? {}).sort(),
+    images.toSorted(),
+    `${version}: review all nine images`,
+  );
+  return images.map((path) => {
+    const bytes = execFileSync('git', ['--no-replace-objects', 'show', `${pin}:${path}`], {
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    assert.equal(hash(bytes), digests[path], `${version}: review changed artwork ${path}`);
+    return [path, bytes];
+  });
+}
