@@ -1,0 +1,13 @@
+{
+  "id": "direct-install-checks",
+  "category": "Testing",
+  "title": "Exercise direct installation against published binaries",
+  "impact": "Changes to installer inputs run isolated native checks without publishing permissions. No runtime behavior changes.",
+  "example": "After a failed upgrade the previous release and its receipt must still match byte for byte.",
+  "guide": "install/",
+  "review": {
+    "limits": "The probe serves generated scripts locally and caches real release downloads. It does not check deployed Pages or user-specific security policies.",
+    "guideExemption": "The probe only changes contributor checks, documented in the site README."
+  },
+  "paths": ["site/installers/generate.test.mjs", "site/installers/native.mjs", ".github/workflows/direct-install.yml", "site/README.md"]
+}

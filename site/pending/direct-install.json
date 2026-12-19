@@ -1,0 +1,13 @@
+{
+  "id": "direct-install",
+  "category": "Packaging",
+  "title": "Generate verified per-user installers for stable guides",
+  "impact": "The site build supplies inspectable shell and PowerShell scripts plus pinned commands for direct installation, updates and removal. No change to the CLI or published archives.",
+  "example": "Running the current stable command again checks the local receipt before replacing an older direct install.",
+  "guide": "install/",
+  "review": {
+    "limits": "Requires a trusted user directory and local execution permission. SHA-256 checks are not publisher signatures. Package managers retain their own upgrades.",
+    "guideExemption": "This adds build outputs only. The public install page will consume the reviewed command data separately."
+  },
+  "paths": ["site/build.mjs", "site/installers/generate.mjs", "site/installers/install.sh", "site/installers/install.ps1", "site/README.md", "site/verify.mjs"]
+}
