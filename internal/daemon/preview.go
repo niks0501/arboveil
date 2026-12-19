@@ -23,6 +23,8 @@ type preview struct {
 	active            int
 	sleeping, retired bool
 	flight            *wakeFlight
+	// Test seams for failure injection; nil uses the daemon's supervisor and store.
+	stopFn, deleteFn func(string) error
 }
 type wakeFlight struct {
 	done chan struct{}
@@ -86,13 +88,33 @@ func (p *preview) sleep() {
 		p.mu.Unlock()
 		return
 	}
+	// Held while stopping so a concurrent request waits for a wake instead of
+	// reaching a half-stopped process group.
 	p.sleeping = true
 	p.mu.Unlock()
 	key := p.h.Worktree.WorktreePath
-	s.running = [32]byte{}
 	p.d.proxySrv.FreezeTraces(key)
-	_ = p.d.supMgr.StopWorktree(key)
-	_ = p.d.store.DeleteServices(key)
+	stop, del := p.d.supMgr.StopWorktree, p.d.store.DeleteServices
+	if p.stopFn != nil {
+		stop = p.stopFn
+	}
+	if p.deleteFn != nil {
+		del = p.deleteFn
+	}
+	// A failed stop leaves the supervisor's group in place, and a failed delete
+	// leaves stale service records. Neither is asleep: report running and retry
+	// after another idle period rather than let a wake start over live state.
+	err := stop(key)
+	if err == nil {
+		s.running = [32]byte{}
+		err = del(key)
+	}
+	if err != nil {
+		p.mu.Lock()
+		p.sleeping = false
+		p.touch()
+		p.mu.Unlock()
+	}
 }
 
 func (p *preview) State() string {
