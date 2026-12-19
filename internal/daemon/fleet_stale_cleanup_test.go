@@ -173,3 +173,88 @@ func freeLoopbackPort(t *testing.T) int {
 	defer ln.Close()
 	return ln.Addr().(*net.TCPAddr).Port
 }
+
+// feat/auth and feat-auth share a slug at one path; the second hydrate must retire the first branch's lease, not reuse it.
+func TestHydrateRetiresLeaseWhenBranchChangesWithSameSlug(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	mainRepo := filepath.Join(root, "main")
+	wtPath := filepath.Join(root, "checkout")
+	seedPath := filepath.Join(root, "golden-seed.sqlite")
+	runGit(t, root, "init", "-b", "main", mainRepo)
+	if err := os.WriteFile(filepath.Join(mainRepo, "README.md"), []byte("seed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, mainRepo, "add", "README.md")
+	runGit(t, mainRepo, "commit", "-m", "seed")
+	runGit(t, mainRepo, "worktree", "add", "-b", "feat/auth", wtPath)
+	writeSeedDB(t, seedPath)
+
+	d, err := Start(Options{HomeDir: filepath.Join(root, "home"), ProxyPort: freeLoopbackPort(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Shutdown()
+	cfg := &config.Config{Project: "sameslug", Database: config.DatabaseConfig{Mode: "sqlite-backup", GoldenPath: seedPath}}
+	key := gitwt.NormalizePath(wtPath)
+
+	infoA, err := gitwt.Detect(wtPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.provision(ctx, infoA, cfg, "", false, nil); err != nil {
+		t.Fatalf("hydrate A: %v", err)
+	}
+	leaseA := mustLease(t, d, key)
+	// Dirty A's clone so reuse would be visible.
+	adb, err := sql.Open("sqlite", "file:"+filepath.ToSlash(leaseA.DBPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adb.Exec(`UPDATE seed_marker SET name='branch-a-data'`); err != nil {
+		t.Fatal(err)
+	}
+	adb.Close()
+
+	runGit(t, wtPath, "switch", "-c", "feat-auth")
+	infoB, err := gitwt.Detect(wtPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if infoB.Slug != infoA.Slug {
+		t.Fatalf("test needs equal slugs: %q vs %q", infoA.Slug, infoB.Slug)
+	}
+	if _, err := d.provision(ctx, infoB, cfg, "", false, nil); err != nil {
+		t.Fatalf("hydrate B: %v", err)
+	}
+	leaseB := mustLease(t, d, key)
+	if leaseB.Branch != "feat-auth" {
+		t.Fatalf("lease kept previous branch %q", leaseB.Branch)
+	}
+	if got := readSeedMarker(t, leaseB.DBPath); got != "golden-seed" {
+		t.Fatalf("branch B reused branch A data: marker %q", got)
+	}
+}
+
+// Registering a slug and project already held by another checkout would overwrite its proxy host.
+func TestRegisterRefusesSlugHeldByAnotherWorktree(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	d, err := Start(Options{HomeDir: filepath.Join(root, "home"), ProxyPort: freeLoopbackPort(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Shutdown()
+	cfg := &config.Config{Project: "collide", Database: config.DatabaseConfig{Mode: "none"}}
+	other := filepath.Join(root, "other")
+	if _, err := d.store.UpsertWorktree(ctx, state.WorktreeRecord{WorktreePath: other, MainRepoPath: root, Project: "collide", Slug: "dup-1234", Branch: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	wt := &gitwt.Info{WorktreePath: filepath.Join(root, "mine"), MainRepoPath: root, Branch: "y", Slug: "dup-1234"}
+	if _, err := d.register(ctx, wt, cfg); err == nil || !strings.Contains(err.Error(), "already uses host") {
+		t.Fatalf("want collision refusal, got %v", err)
+	}
+	if rec, _ := d.store.GetWorktree(wt.WorktreePath); rec != nil {
+		t.Fatalf("refused register stored a record: %+v", rec)
+	}
+}

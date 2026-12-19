@@ -211,7 +211,10 @@ func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Confi
 	if old != nil && old.DBName != "" && (old.Project != cfg.Project || config.DatabaseMode(old.DBMode) != cfg.Database.Mode || !gitwt.PathEqual(old.MainRepoPath, wt.MainRepoPath)) {
 		return nil, aperr.New("LEASE_CHANGED", "clean the previous database lease before changing repository, project or database mode", "arboveil clean --json")
 	}
-	if old != nil && (old.Slug != wt.Slug || old.Project != cfg.Project) {
+	// Branch names such as feat/auth and feat-auth normalize to one slug, so the slug alone cannot tell leases apart.
+	// An empty stored branch predates branch tracking and is not treated as a switch.
+	sameLease := old != nil && old.Slug == wt.Slug && old.Project == cfg.Project && (old.Branch == "" || old.Branch == wt.Branch)
+	if old != nil && !sameLease {
 		d.standbys.CancelWorktree(wtKey)
 		s := d.session(wtKey)
 		d.disarm(s)
@@ -227,6 +230,16 @@ func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Confi
 			return nil, aperr.Wrap(err, "LEASE_REPLACE_FAILED", "could not safely retire the old branch database: "+err.Error(), "restore the original database settings and retry hydrate")
 		}
 	}
+	// Hosts are keyed by slug and project; a second checkout with the same pair would silently take over the first one's route.
+	peers, err := d.store.ListWorktrees(cfg.Project)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range peers {
+		if p.Slug == wt.Slug && !gitwt.PathEqual(p.WorktreePath, wtKey) {
+			return nil, aperr.New("SLUG_COLLISION", "another worktree already uses host "+wt.Slug+"."+cfg.Project, "rename the branch or directory of one worktree and retry hydrate")
+		}
+	}
 	smtpPort, err := d.sinkMgr.EnsureSMTP(wtKey)
 	if err != nil {
 		return nil, err
@@ -236,10 +249,10 @@ func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Confi
 	inboxURL := fmt.Sprintf("http://inbox.%s.%s.localhost:%d", wt.Slug, cfg.Project, d.meta.ProxyPort)
 	d.proxySrv.RegisterWorktree(wtKey, cfg.Project, wt.Slug)
 
-	if old != nil && old.Slug == wt.Slug && old.Project == cfg.Project && old.SMTPPort == smtpPort && old.Origin == origin {
+	if sameLease && old.SMTPPort == smtpPort && old.Origin == origin {
 		return old, nil
 	}
-	if old != nil && old.Slug == wt.Slug && old.Project == cfg.Project {
+	if sameLease {
 		old.SMTPPort = smtpPort
 		old.Origin = origin
 		old.InboxURL = inboxURL
