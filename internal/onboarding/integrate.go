@@ -15,8 +15,14 @@ import (
 const (
 	settings  = ".claude/settings.json"
 	extension = ".pi/extensions/arboveil.ts"
-	gitBody   = `if command -v arboveil >/dev/null 2>&1; then
-  arboveil hook post-checkout "$@"
+	gitBody   = `if [ "${ARBOVEIL_DISABLE:-0}" = "1" ]; then
+  exit 0
+fi
+if command -v arboveil >/dev/null 2>&1; then
+  arboveil hook post-checkout "$@" || {
+    echo "arboveil: post-checkout hook failed open; continuing git checkout" >&2
+    exit 0
+  }
 fi`
 )
 

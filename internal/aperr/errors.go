@@ -50,6 +50,98 @@ func (e *Error) WithDetails(details map[string]any) *Error {
 	return e
 }
 
+// Classification describes whether an error can safely fall back to the harness default workflow.
+type Classification struct {
+	Category        string `json:"category"`
+	FallbackSafe    bool   `json:"fallback_safe"`
+	RecommendedMode string `json:"recommended_mode"`
+	FallbackHint    string `json:"fallback_hint"`
+}
+
+// Classify returns the redacted fallback classification for an Arboveil error code.
+// Data, credential, lease ownership, and unverified destructive cleanup errors stay strictly fallback_safe: false.
+func Classify(code string) Classification {
+	switch code {
+	case "LIVE_KEY_BLOCKED":
+		return Classification{
+			Category:        "safety_guard",
+			FallbackSafe:    false,
+			RecommendedMode: "stop",
+			FallbackHint:    "live production credential detected; replace with test keys or keep [guard] block_live_keys = true before running",
+		}
+	case "LEASE_CHANGED", "LEASE_REPLACE_FAILED", "STALE_LEASE":
+		return Classification{
+			Category:        "safety_guard",
+			FallbackSafe:    false,
+			RecommendedMode: "stop",
+			FallbackHint:    "worktree lease changed or is stale; stop and inspect active lease ownership before cleaning or replacing",
+		}
+	case "WORKTREE_DIRTY", "WORKTREE_UNPUSHED", "WORKTREE_REMOVE_FAILED", "DEP_UNLINK_FAILED", "DEP_UNSAFE_TARGET", "UNVERIFIED_CLEANUP", "UNSAFE_CLEANUP":
+		return Classification{
+			Category:        "safety_guard",
+			FallbackSafe:    false,
+			RecommendedMode: "stop",
+			FallbackHint:    "unverified or unsafe removal refused; inspect local changes and managed junctions before removing",
+		}
+	case "HOOK_PAYLOAD_DRIFT":
+		return Classification{
+			Category:        "integration_drift",
+			FallbackSafe:    true,
+			RecommendedMode: "harness_default",
+			FallbackHint:    "hook stdin JSON shape did not match expected contract; continue with harness default workflow and run arboveil doctor --json",
+		}
+	case "HOOK_TIMEOUT":
+		return Classification{
+			Category:        "runtime_unavailable",
+			FallbackSafe:    true,
+			RecommendedMode: "harness_default",
+			FallbackHint:    "hook exceeded bounded timeout; continue with harness default workflow and check arboveil doctor --json",
+		}
+	case "GIT_CONTRACT_DRIFT", "GIT_REVPARSE_FAILED", "INVALID_GIT_POINTER", "GIT_WORKTREE_LIST_FAILED":
+		return Classification{
+			Category:        "integration_drift",
+			FallbackSafe:    true,
+			RecommendedMode: "harness_default",
+			FallbackHint:    "git metadata differed from fast-path expectations; using git CLI fallback or harness default workflow",
+		}
+	case "DEP_TIER1_DRIFT", "DEP_INSTALL_FAILED", "DEP_POOL_POPULATE_FAILED", "DEP_JUNCTION_FAILED":
+		return Classification{
+			Category:        "integration_drift",
+			FallbackSafe:    true,
+			RecommendedMode: "harness_default",
+			FallbackHint:    "dependency engine failed or package-manager flags drifted; run the project's native install command in the worktree",
+		}
+	case "STARTUP_FAILED", "DAEMON_UNAVAILABLE", "PROXY_PORT_OCCUPIED", "SERVICE_NOT_READY":
+		return Classification{
+			Category:        "runtime_unavailable",
+			FallbackSafe:    true,
+			RecommendedMode: "harness_default",
+			FallbackHint:    "Arboveil runtime unavailable; continue with harness default workflow (ask before unisolated previews if DB/mail guards are configured)",
+		}
+	case "BYPASSED", "CIRCUIT_BREAKER_OPEN", "BREAKER_OPEN":
+		return Classification{
+			Category:        "bypassed",
+			FallbackSafe:    true,
+			RecommendedMode: "harness_default",
+			FallbackHint:    "Arboveil is bypassed; use harness default workflow until bypass is turned off or versions update",
+		}
+	case "CONFIG_NOT_FOUND", "CONFIG_INVALID", "NOT_A_GIT_REPO":
+		return Classification{
+			Category:        "config",
+			FallbackSafe:    true,
+			RecommendedMode: "fix_config",
+			FallbackHint:    "run arboveil doctor --json or initialize arboveil.toml, or continue with harness default workflow",
+		}
+	default:
+		return Classification{
+			Category:        "unknown",
+			FallbackSafe:    true,
+			RecommendedMode: "harness_default",
+			FallbackHint:    "run arboveil doctor --json or continue with harness default workflow",
+		}
+	}
+}
+
 // From extracts an *Error from err or wraps an unknown error with a generic code.
 func From(err error) *Error {
 	if err == nil {

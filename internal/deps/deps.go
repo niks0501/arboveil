@@ -33,23 +33,33 @@ var DefaultMutableCaches = []string{
 	"storage/logs",
 }
 
+// Tier1Diagnostic records a failure when probing a Tier-1 offline package-manager store.
+type Tier1Diagnostic struct {
+	Tool      string `json:"tool"`
+	Command   string `json:"command"`
+	FlagDrift bool   `json:"flag_drift,omitempty"`
+	Error     string `json:"error"`
+}
+
 // PathResult records how a single dependency path was provisioned for a worktree.
 type PathResult struct {
-	Path         string `json:"path"`
-	Tier         string `json:"tier"`             // "store" | "cow" | "hash-pool" | "install" | "skipped" | "existing"
-	Layout       string `json:"layout,omitempty"` // "entry-links" (per-worktree dir with linked entries) | "junction"
-	Lockfile     string `json:"lockfile,omitempty"`
-	LockfileHash string `json:"lockfile_hash,omitempty"`
-	PoolPath     string `json:"pool_path,omitempty"`
-	Drifted      bool   `json:"drifted,omitempty"`
-	Note         string `json:"note,omitempty"`
+	Path         string            `json:"path"`
+	Tier         string            `json:"tier"`             // "store" | "cow" | "hash-pool" | "install" | "skipped" | "existing"
+	Layout       string            `json:"layout,omitempty"` // "entry-links" (per-worktree dir with linked entries) | "junction"
+	Lockfile     string            `json:"lockfile,omitempty"`
+	LockfileHash string            `json:"lockfile_hash,omitempty"`
+	PoolPath     string            `json:"pool_path,omitempty"`
+	Drifted      bool              `json:"drifted,omitempty"`
+	Note         string            `json:"note,omitempty"`
+	Diagnostics  []Tier1Diagnostic `json:"diagnostics,omitempty"`
 }
 
 // ProvisionResult summarizes dependency and mutable cache isolation for a worktree.
 type ProvisionResult struct {
-	Filesystem    string       `json:"filesystem"`
-	Paths         []PathResult `json:"paths"`
-	MutableCaches []string     `json:"mutable_caches"`
+	Filesystem    string            `json:"filesystem"`
+	Paths         []PathResult      `json:"paths"`
+	MutableCaches []string          `json:"mutable_caches"`
+	Diagnostics   []Tier1Diagnostic `json:"diagnostics,omitempty"`
 }
 
 type depsManifest struct {
@@ -97,6 +107,9 @@ func ProvisionWithEnv(homeDir, mainRepoRoot, worktreeRoot string, cfg *config.Co
 			return res, err
 		}
 		res.Paths = append(res.Paths, pr)
+		if len(pr.Diagnostics) > 0 {
+			res.Diagnostics = append(res.Diagnostics, pr.Diagnostics...)
+		}
 		manifest.Entries[depRel] = pr
 	}
 
@@ -168,10 +181,21 @@ func provisionOne(
 	strategy := cfg.Deps.Strategy
 
 	// Tier 1: Native content-addressed stores (pnpm / bun / uv) when lockfile matches.
+	var tier1Diags []Tier1Diagnostic
 	if !freshDeps && (strategy == "auto" || strategy == "store") {
-		if ok, pr, err := tryTier1Store(worktreeRoot, depRel, lockRel, wtHash, caller); ok {
+		ok, pr, diag, err := tryTier1Store(worktreeRoot, depRel, lockRel, wtHash, caller)
+		if ok {
 			return pr, err
 		}
+		if diag != nil {
+			tier1Diags = append(tier1Diags, *diag)
+		}
+	}
+	attachDiags := func(pr PathResult) PathResult {
+		if len(tier1Diags) > 0 {
+			pr.Diagnostics = append(pr.Diagnostics, tier1Diags...)
+		}
+		return pr
 	}
 
 	// Tier 2: OS Copy-on-Write reflinks (APFS / Btrfs / XFS / Windows ReFS Dev Drive).
@@ -180,13 +204,13 @@ func provisionOne(
 			if _, wtExists := os.Lstat(wtDepPath); os.IsNotExist(wtExists) {
 				cloned, err := TryCoWClone(mainDepPath, wtDepPath)
 				if err == nil && cloned {
-					return PathResult{
+					return attachDiags(PathResult{
 						Path:         depRel,
 						Tier:         "cow",
 						Lockfile:     lockRel,
 						LockfileHash: wtHash,
 						Note:         "cloned via OS copy-on-write extents",
-					}, nil
+					}), nil
 				}
 			}
 		}
@@ -222,14 +246,14 @@ func provisionOne(
 				_ = UnlinkJunctionSafe(wtDepPath)
 			} else if _, lerr := os.Lstat(wtDepPath); lerr == nil {
 				// Existing real directory in worktree: do not silently destroy user's local install.
-				return PathResult{
+				return attachDiags(PathResult{
 					Path:         depRel,
 					Tier:         "existing",
 					Lockfile:     lockRel,
 					LockfileHash: wtHash,
 					Drifted:      drifted,
 					Note:         "preserved existing worktree dependency directory",
-				}, nil
+				}), nil
 			}
 
 			// For node_modules, create a real per-worktree directory whose package entries link into
@@ -241,7 +265,7 @@ func provisionOne(
 						fmt.Sprintf("failed to link %s entries from pool %s: %v", depRel, poolDir, err),
 						"arboveil doctor --json")
 				}
-				return PathResult{
+				return attachDiags(PathResult{
 					Path:         depRel,
 					Tier:         "hash-pool",
 					Layout:       "entry-links",
@@ -250,7 +274,7 @@ func provisionOne(
 					PoolPath:     poolDir,
 					Drifted:      drifted,
 					Note:         "per-worktree node_modules with entry links to read-only hash pool (local .vite/.cache)",
-				}, nil
+				}), nil
 			}
 
 			// For Composer vendor, keep vendor/autoload.php, vendor/composer, and vendor/bin as real
@@ -262,7 +286,7 @@ func provisionOne(
 						fmt.Sprintf("failed to link %s entries from pool %s: %v", depRel, poolDir, err),
 						"arboveil doctor --json")
 				}
-				return PathResult{
+				return attachDiags(PathResult{
 					Path:         depRel,
 					Tier:         "hash-pool",
 					Layout:       "entry-links",
@@ -271,7 +295,7 @@ func provisionOne(
 					PoolPath:     poolDir,
 					Drifted:      drifted,
 					Note:         "per-worktree vendor with local autoload/composer/bin and pooled package links",
-				}, nil
+				}), nil
 			}
 
 			if err := CreateJunction(wtDepPath, poolDir); err != nil {
@@ -279,7 +303,7 @@ func provisionOne(
 					fmt.Sprintf("failed to create safe junction for %s -> %s: %v", depRel, poolDir, err),
 					"arboveil doctor --json")
 			}
-			return PathResult{
+			return attachDiags(PathResult{
 				Path:         depRel,
 				Tier:         "hash-pool",
 				Layout:       "junction",
@@ -288,7 +312,7 @@ func provisionOne(
 				PoolPath:     poolDir,
 				Drifted:      drifted,
 				Note:         "linked to immutable read-only lockfile hash pool",
-			}, nil
+			}), nil
 		}
 	}
 
@@ -310,28 +334,46 @@ func provisionOne(
 			if drifted {
 				note = "lockfile drift detected; installed isolated dependencies in worktree"
 			}
-			return PathResult{
+			return attachDiags(PathResult{
 				Path:         depRel,
 				Tier:         "install",
 				Lockfile:     lockRel,
 				LockfileHash: wtHash,
 				Drifted:      drifted,
 				Note:         note,
-			}, nil
+			}), nil
 		}
 	}
 
-	return PathResult{
+	return attachDiags(PathResult{
 		Path:         depRel,
 		Tier:         "skipped",
 		Lockfile:     lockRel,
 		LockfileHash: wtHash,
 		Drifted:      drifted,
 		Note:         "no cached pool or install command available",
-	}, nil
+	}), nil
 }
 
-func tryTier1Store(worktreeRoot, depRel, lockRel, wtHash string, caller []string) (bool, PathResult, error) {
+func isFlagDriftError(msg string) bool {
+	lower := strings.ToLower(msg)
+	for _, pat := range []string{
+		"unknown flag",
+		"unrecognized option",
+		"unknown option",
+		"unexpected argument",
+		"invalid flag",
+		"no such flag",
+		"invalid option",
+	} {
+		if strings.Contains(lower, pat) {
+			return true
+		}
+	}
+	return false
+}
+
+func tryTier1Store(worktreeRoot, depRel, lockRel, wtHash string, caller []string) (bool, PathResult, *Tier1Diagnostic, error) {
 	base := strings.ToLower(filepath.Base(lockRel))
 	var tool string
 	var args []string
@@ -346,12 +388,23 @@ func tryTier1Store(worktreeRoot, depRel, lockRel, wtHash string, caller []string
 		tool = "uv"
 		args = []string{"sync", "--offline", "--frozen"}
 	default:
-		return false, PathResult{}, nil
+		return false, PathResult{}, nil, nil
 	}
 
-	if err := shell.RunWithEnv(worktreeRoot, tool+" "+strings.Join(args, " "), nil, caller); err != nil {
-		// Fall through to Tier 2/3 if offline store is cold.
-		return false, PathResult{}, nil
+	cmdStr := tool + " " + strings.Join(args, " ")
+	if err := shell.RunWithEnv(worktreeRoot, cmdStr, nil, caller); err != nil {
+		msg := strings.TrimSpace(err.Error())
+		if len(msg) > 300 {
+			msg = msg[:300] + "..."
+		}
+		diag := &Tier1Diagnostic{
+			Tool:      tool,
+			Command:   cmdStr,
+			FlagDrift: isFlagDriftError(msg),
+			Error:     msg,
+		}
+		// Fall through to Tier 2/3 if offline store is cold or flags drifted.
+		return false, PathResult{}, diag, nil
 	}
 	return true, PathResult{
 		Path:         depRel,
@@ -359,7 +412,7 @@ func tryTier1Store(worktreeRoot, depRel, lockRel, wtHash string, caller []string
 		Lockfile:     lockRel,
 		LockfileHash: wtHash,
 		Note:         fmt.Sprintf("linked from native %s content-addressed store", tool),
-	}, nil
+	}, nil, nil
 }
 
 func populateImmutablePool(homeDir, srcDir, poolContainer, depBase string) error {
@@ -854,6 +907,8 @@ func resolveInstallCmd(depRel, lockRel string, overrides map[string]string) stri
 		return "bun install"
 	case "package-lock.json":
 		return "npm ci --prefer-offline --no-audit --no-fund"
+	case "yarn.lock":
+		return "yarn install --frozen-lockfile --prefer-offline"
 	case "composer.lock":
 		return "composer install --no-interaction --prefer-dist"
 	case "uv.lock":

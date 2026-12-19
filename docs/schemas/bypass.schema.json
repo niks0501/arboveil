@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/bypass.schema.json",
+  "title": "arboveil bypass on|off|status --json",
+  "description": "JSON output of `arboveil bypass on|off|status --json` managing local gitignored bypass state and auto-breaker resets.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "action", "bypassed", "env_disabled", "global", "project", "breaker_mode"],
+      "properties": {
+        "ok": { "type": "boolean", "const": true },
+        "action": { "type": "string", "const": "status" },
+        "bypassed": { "type": "boolean" },
+        "env_disabled": { "type": "boolean" },
+        "global": { "type": "boolean" },
+        "project": { "type": "boolean" },
+        "breaker_mode": { "type": "string" },
+        "scope": { "type": "string", "enum": ["env", "global", "project", "breaker"] },
+        "reason": { "type": "string" },
+        "open_breakers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/breakerState" }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "action", "bypassed", "scope", "reason"],
+      "properties": {
+        "ok": { "type": "boolean", "const": true },
+        "action": { "type": "string", "const": "on" },
+        "bypassed": { "type": "boolean", "const": true },
+        "scope": { "type": "string", "enum": ["project", "global"] },
+        "reason": { "type": "string" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "action", "bypassed", "scope", "breakers_cleared"],
+      "properties": {
+        "ok": { "type": "boolean", "const": true },
+        "action": { "type": "string", "const": "off" },
+        "bypassed": { "type": "boolean", "const": false },
+        "scope": { "type": "string", "enum": ["project", "global"] },
+        "breakers_cleared": { "type": "integer", "minimum": 0 }
+      }
+    }
+  ],
+  "$defs": {
+    "breakerState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["open", "repo", "harness", "consecutive_failures"],
+      "properties": {
+        "open": { "type": "boolean" },
+        "repo": { "type": "string" },
+        "harness": { "type": "string" },
+        "reason": { "type": "string" },
+        "code": { "type": "string" },
+        "consecutive_failures": { "type": "integer", "minimum": 0 },
+        "tripped_at": { "type": "string" },
+        "arboveil_version": { "type": "string" },
+        "git_version": { "type": "string" }
+      }
+    }
+  }
+}

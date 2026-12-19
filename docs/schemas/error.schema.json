@@ -23,7 +23,13 @@
     },
     "details": {
       "type": "object",
-      "additionalProperties": true
+      "additionalProperties": true,
+      "properties": {
+        "category": { "type": "string" },
+        "fallback_safe": { "type": "boolean" },
+        "recommended_mode": { "type": "string" },
+        "fallback_hint": { "type": "string" }
+      }
     }
   }
 }

@@ -92,7 +92,18 @@ post_hydrate = ["echo prepared >> runs.log"]
 	call("session-start", "codex", changed)
 	check(4)
 	for _, input := range []string{`{`, fmt.Sprintf(`{"cwd":%q}`, wt), fmt.Sprintf(`{"cwd":%q,"worktree_path":%q,"worktree_path":%q}`, wt, repo, wt), fmt.Sprintf(`{"cwd":%q,"worktree_path":%q,"hook_event_name":"SessionEnd"}`, wt, wt)} {
-		call("worktree-remove", "", []byte(input))
+		cmd := exec.Command(bin, "--home", home, "hook", "worktree-remove")
+		cmd.Dir = wt
+		cmd.Stdin = bytes.NewReader([]byte(input))
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("worktree-remove %s: expected exit 0 fail-open, got %v (stderr=%s)", input, err, stderr.String())
+		}
+		if strings.TrimSpace(stdout.String()) != "" {
+			t.Fatalf("worktree-remove %s: expected empty stdout, got %q", input, stdout.String())
+		}
 	}
 	code, out, stderr := runCLI(t, bin, wt, home, "ls", "--all", "--json")
 	var leases struct{ Count int }

@@ -19,6 +19,7 @@ import (
 )
 
 var expectedSchemaFiles = []string{
+	"bypass.schema.json",
 	"clean.schema.json",
 	"daemon-start.schema.json",
 	"daemon-status.schema.json",
@@ -620,6 +621,19 @@ ready = "http://127.0.0.1:${PORT}/health"
 			t.Fatalf("skill %s: %s / %s", op, out, stderr)
 		}
 		validateAgainstSchema(t, schemas, seen, "skill.schema.json", out)
+	}
+
+	// bypass lifecycle (on / status / off)
+	for _, args := range [][]string{
+		{"bypass", "on", "--project", "--reason", "schema check", "--json"},
+		{"bypass", "status", "--json"},
+		{"bypass", "off", "--project", "--json"},
+	} {
+		code, out, stderr := runCLI(t, bin, repoDir, homeDir, args...)
+		if code != 0 {
+			t.Fatalf("%v: %s / %s", args, out, stderr)
+		}
+		validateAgainstSchema(t, schemas, seen, "bypass.schema.json", out)
 	}
 
 	for _, name := range expectedSchemaFiles {

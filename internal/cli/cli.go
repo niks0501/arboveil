@@ -13,6 +13,8 @@ import (
 
 	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/config"
+	"github.com/niks0501/arboveil/internal/gitwt"
+	"github.com/niks0501/arboveil/internal/health"
 	"github.com/niks0501/arboveil/internal/redact"
 )
 
@@ -130,8 +132,33 @@ func (r *Runner) Run(args []string) int {
 	}
 
 	ctx := context.Background()
+	// Preflight kill switch and local bypass for runtime commands.
+	// hook handles bypass and auto-breaker itself to emit harness-native output.
+	// bypass, doctor, clean, skill, version, help always remain reachable.
+	switch sub {
+	case "inspect", "init", "integrate", "hydrate", "up", "down", "exec", "logs", "trace", "inbox", "db", "gc", "status", "ls", "wt", "daemon":
+		var repoRoot string
+		if wt, gerr := gitwt.Detect(r.Cwd); gerr == nil {
+			repoRoot = wt.MainRepoPath
+		}
+		if eff := health.CheckBypass(r.HomeDir, repoRoot); eff.Bypassed {
+			if r.JSONOut {
+				r.emitJSON(map[string]any{
+					"ok":       true,
+					"bypassed": true,
+					"mode":     "harness_default",
+					"reason":   eff.Reason,
+				})
+			} else {
+				fmt.Fprintf(r.Stderr, "arboveil: bypassed (%s); using harness default workflow\n", eff.Reason)
+			}
+			return 0
+		}
+	}
 	var cmdErr error
 	switch sub {
+	case "bypass":
+		cmdErr = r.cmdBypass(rest)
 	case "inspect":
 		cmdErr = r.cmdInspect(rest)
 	case "init":
@@ -259,15 +286,30 @@ func (r *Runner) emitError(err error) int {
 	ae := aperr.From(err)
 	cleanReason := r.Masker.Scrub(ae.Reason)
 	cleanFix := r.Masker.Scrub(ae.FixCommand)
+	cls := aperr.Classify(ae.Code)
 	if r.JSONOut {
+		details := map[string]any{}
+		for k, v := range ae.Details {
+			details[k] = v
+		}
+		if _, ok := details["category"]; !ok {
+			details["category"] = cls.Category
+		}
+		if _, ok := details["fallback_safe"]; !ok {
+			details["fallback_safe"] = cls.FallbackSafe
+		}
+		if _, ok := details["recommended_mode"]; !ok {
+			details["recommended_mode"] = cls.RecommendedMode
+		}
+		if _, ok := details["fallback_hint"]; !ok {
+			details["fallback_hint"] = r.Masker.Scrub(cls.FallbackHint)
+		}
 		payload := map[string]any{
 			"ok":          false,
 			"code":        ae.Code,
 			"reason":      cleanReason,
 			"fix_command": cleanFix,
-		}
-		if len(ae.Details) > 0 {
-			payload["details"] = ae.Details
+			"details":     details,
 		}
 		r.emitJSON(payload)
 	} else {
@@ -316,6 +358,7 @@ Commands:
   db reset               Restore this worktree's database from the golden template
   ls [--all] [--refresh] List active worktrees, origins, services, DBs, and git status
   doctor                 Validate config, proxy, NTFS/CoW safety, live keys, and hooks
+  bypass on|off|status   Manage local gitignored bypass (--project|--global, --reason)
   clean                  Stop services, drop ephemeral DB, safely unlink junctions & lease
   wt new|rm <branch>     Create+hydrate or safely remove a git worktree (--force overrides guards)
   hook <event>           Quiet harness hook runner (session-start | worktree-remove | post-checkout)
