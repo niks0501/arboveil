@@ -1,0 +1,840 @@
+[
+  {
+    "branch": "auth",
+    "scene": "health",
+    "peer": "billing",
+    "command": "arboveil status --json",
+    "schema": "status",
+    "field": "preview_state",
+    "auth": {
+      "response": {
+        "path": "/health",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "worktree": "auth-054d",
+          "port": 61083,
+          "db": "C:\\lab\\shop-auth\\.arboveil\\db\\auth-054d.sqlite",
+          "redis_db": "1"
+        }
+      },
+      "status": {
+        "browser_profile_dir": "C:\\lab\\shop-auth\\.arboveil\\browser-profile",
+        "daemon_pid": 22372,
+        "database": {
+          "mode": "sqlite-backup",
+          "name": "auth-054d.sqlite",
+          "path": "C:\\lab\\shop-auth\\.arboveil\\db\\auth-054d.sqlite"
+        },
+        "inbox_unread": 0,
+        "inbox_url": "http://inbox.auth-054d.shop.localhost:1355",
+        "ok": true,
+        "origin": "http://auth-054d.shop.localhost:1355",
+        "preview_state": "running",
+        "project": "shop",
+        "proxy_port": 1355,
+        "recent_5xx": [],
+        "redis_db": 1,
+        "services": [
+          {
+            "hmr": false,
+            "name": "api",
+            "origin": "http://api.auth-054d.shop.localhost:1355",
+            "pid": 31280,
+            "port": 61083,
+            "ready_url": "http://127.0.0.1:61083/health",
+            "route": "/",
+            "started_at": "2026-12-19T13:42:08.051797Z",
+            "status": "running"
+          }
+        ],
+        "smtp_port": 61079,
+        "worktree": {
+          "branch": "auth",
+          "dirty": false,
+          "git_common_dir": "C:\\lab\\shop\\.git",
+          "is_main": false,
+          "main_repo_path": "C:\\lab\\shop",
+          "slug": "auth-054d",
+          "worktree_path": "C:\\lab\\shop-auth"
+        }
+      }
+    },
+    "billing": {
+      "response": {
+        "path": "/health",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "worktree": "billing-a18e",
+          "port": 61091,
+          "db": "C:\\lab\\shop-billing\\.arboveil\\db\\billing-a18e.sqlite",
+          "redis_db": "2"
+        }
+      },
+      "status": {
+        "browser_profile_dir": "C:\\lab\\shop-billing\\.arboveil\\browser-profile",
+        "daemon_pid": 22372,
+        "database": {
+          "mode": "sqlite-backup",
+          "name": "billing-a18e.sqlite",
+          "path": "C:\\lab\\shop-billing\\.arboveil\\db\\billing-a18e.sqlite"
+        },
+        "inbox_unread": 0,
+        "inbox_url": "http://inbox.billing-a18e.shop.localhost:1355",
+        "ok": true,
+        "origin": "http://billing-a18e.shop.localhost:1355",
+        "preview_state": "running",
+        "project": "shop",
+        "proxy_port": 1355,
+        "recent_5xx": [],
+        "redis_db": 2,
+        "services": [
+          {
+            "hmr": false,
+            "name": "api",
+            "origin": "http://api.billing-a18e.shop.localhost:1355",
+            "pid": 5796,
+            "port": 61091,
+            "ready_url": "http://127.0.0.1:61091/health",
+            "route": "/",
+            "started_at": "2026-12-19T13:42:08.2771211Z",
+            "status": "running"
+          }
+        ],
+        "smtp_port": 61081,
+        "worktree": {
+          "branch": "billing",
+          "dirty": false,
+          "git_common_dir": "C:\\lab\\shop\\.git",
+          "is_main": false,
+          "main_repo_path": "C:\\lab\\shop",
+          "slug": "billing-a18e",
+          "worktree_path": "C:\\lab\\shop-billing"
+        }
+      }
+    }
+  },
+  {
+    "branch": "auth",
+    "scene": "boom",
+    "peer": "billing",
+    "command": "arboveil trace --errors --json",
+    "schema": "trace",
+    "field": "traces[0].stderr_lines",
+    "auth": {
+      "response": {
+        "path": "/boom",
+        "status": 500,
+        "body": {
+          "ok": false,
+          "error": "internal checkout failure",
+          "worktree": "auth-054d"
+        }
+      },
+      "status": {
+        "browser_profile_dir": "C:\\lab\\shop-auth\\.arboveil\\browser-profile",
+        "daemon_pid": 16496,
+        "database": {
+          "mode": "sqlite-backup",
+          "name": "auth-054d.sqlite",
+          "path": "C:\\lab\\shop-auth\\.arboveil\\db\\auth-054d.sqlite"
+        },
+        "inbox_unread": 0,
+        "inbox_url": "http://inbox.auth-054d.shop.localhost:1355",
+        "ok": true,
+        "origin": "http://auth-054d.shop.localhost:1355",
+        "preview_state": "running",
+        "project": "shop",
+        "proxy_port": 1355,
+        "recent_5xx": [
+          {
+            "host": "auth-054d.shop.localhost:1355",
+            "id": "tr-1",
+            "is_error": true,
+            "latency_ms": 1,
+            "method": "GET",
+            "path": "/boom",
+            "response_snippet": "{\"ok\":false,\"error\":\"internal checkout failure\",\"worktree\":\"auth-054d\"}",
+            "service": "api",
+            "status": 500,
+            "stderr_lines": [
+              "ERROR [auth-054d] Unhandled exception in /boom handler: ReferenceError: checkoutToken is not defined",
+              "    at handleBoom (C:\\lab\\shop-auth\\server.js:68:11)"
+            ],
+            "timestamp": "2026-12-19T13:42:10.4002289Z",
+            "worktree": "auth-054d"
+          }
+        ],
+        "redis_db": 1,
+        "services": [
+          {
+            "hmr": false,
+            "name": "api",
+            "origin": "http://api.auth-054d.shop.localhost:1355",
+            "pid": 32252,
+            "port": 61113,
+            "ready_url": "http://127.0.0.1:61113/health",
+            "route": "/",
+            "started_at": "2026-12-19T13:42:10.0160551Z",
+            "status": "running"
+          }
+        ],
+        "smtp_port": 61109,
+        "worktree": {
+          "branch": "auth",
+          "dirty": false,
+          "git_common_dir": "C:\\lab\\shop\\.git",
+          "is_main": false,
+          "main_repo_path": "C:\\lab\\shop",
+          "slug": "auth-054d",
+          "worktree_path": "C:\\lab\\shop-auth"
+        }
+      },
+      "trace": {
+        "count": 1,
+        "errors_only": true,
+        "ok": true,
+        "traces": [
+          {
+            "host": "auth-054d.shop.localhost:1355",
+            "id": "tr-1",
+            "is_error": true,
+            "latency_ms": 1,
+            "method": "GET",
+            "path": "/boom",
+            "response_snippet": "{\"ok\":false,\"error\":\"internal checkout failure\",\"worktree\":\"auth-054d\"}",
+            "service": "api",
+            "status": 500,
+            "stderr_lines": [
+              "ERROR [auth-054d] Unhandled exception in /boom handler: ReferenceError: checkoutToken is not defined",
+              "    at handleBoom (C:\\lab\\shop-auth\\server.js:68:11)"
+            ],
+            "timestamp": "2026-12-19T13:42:10.4002289Z",
+            "worktree": "auth-054d"
+          }
+        ],
+        "worktree": "auth-054d"
+      }
+    },
+    "billing": {
+      "response": {
+        "path": "/health",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "worktree": "billing-a18e",
+          "port": 61121,
+          "db": "C:\\lab\\shop-billing\\.arboveil\\db\\billing-a18e.sqlite",
+          "redis_db": "2"
+        }
+      },
+      "status": {
+        "browser_profile_dir": "C:\\lab\\shop-billing\\.arboveil\\browser-profile",
+        "daemon_pid": 16496,
+        "database": {
+          "mode": "sqlite-backup",
+          "name": "billing-a18e.sqlite",
+          "path": "C:\\lab\\shop-billing\\.arboveil\\db\\billing-a18e.sqlite"
+        },
+        "inbox_unread": 0,
+        "inbox_url": "http://inbox.billing-a18e.shop.localhost:1355",
+        "ok": true,
+        "origin": "http://billing-a18e.shop.localhost:1355",
+        "preview_state": "running",
+        "project": "shop",
+        "proxy_port": 1355,
+        "recent_5xx": [],
+        "redis_db": 2,
+        "services": [
+          {
+            "hmr": false,
+            "name": "api",
+            "origin": "http://api.billing-a18e.shop.localhost:1355",
+            "pid": 10512,
+            "port": 61121,
+            "ready_url": "http://127.0.0.1:61121/health",
+            "route": "/",
+            "started_at": "2026-12-19T13:42:10.230361Z",
+            "status": "running"
+          }
+        ],
+        "smtp_port": 61111,
+        "worktree": {
+          "branch": "billing",
+          "dirty": false,
+          "git_common_dir": "C:\\lab\\shop\\.git",
+          "is_main": false,
+          "main_repo_path": "C:\\lab\\shop",
+          "slug": "billing-a18e",
+          "worktree_path": "C:\\lab\\shop-billing"
+        }
+      }
+    }
+  },
+  {
+    "branch": "auth",
+    "scene": "mail",
+    "peer": "billing",
+    "command": "arboveil inbox --json",
+    "schema": "inbox",
+    "field": "messages[0].subject",
+    "auth": {
+      "response": {
+        "path": "/send-mail",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "sent_to_port": 61141
+        }
+      },
+      "status": {
+        "browser_profile_dir": "C:\\lab\\shop-auth\\.arboveil\\browser-profile",
+        "daemon_pid": 6656,
+        "database": {
+          "mode": "sqlite-backup",
+          "name": "auth-054d.sqlite",
+          "path": "C:\\lab\\shop-auth\\.arboveil\\db\\auth-054d.sqlite"
+        },
+        "inbox_unread": 1,
+        "inbox_url": "http://inbox.auth-054d.shop.localhost:1355",
+        "ok": true,
+        "origin": "http://auth-054d.shop.localhost:1355",
+        "preview_state": "running",
+        "project": "shop",
+        "proxy_port": 1355,
+        "recent_5xx": [],
+        "redis_db": 1,
+        "services": [
+          {
+            "hmr": false,
+            "name": "api",
+            "origin": "http://api.auth-054d.shop.localhost:1355",
+            "pid": 10104,
+            "port": 61145,
+            "ready_url": "http://127.0.0.1:61145/health",
+            "route": "/",
+            "started_at": "2026-12-19T13:42:12.0673857Z",
+            "status": "running"
+          }
+        ],
+        "smtp_port": 61141,
+        "worktree": {
+          "branch": "auth",
+          "dirty": false,
+          "git_common_dir": "C:\\lab\\shop\\.git",
+          "is_main": false,
+          "main_repo_path": "C:\\lab\\shop",
+          "slug": "auth-054d",
+          "worktree_path": "C:\\lab\\shop-auth"
+        }
+      },
+      "inbox": {
+        "count": 1,
+        "messages": [
+          {
+            "body": "Isolated email body for auth-054d",
+            "from": "noreply@fixture.localhost",
+            "headers": {
+              "From": "noreply@fixture.localhost",
+              "Subject": "Welcome from auth-054d",
+              "To": "dev@example.test"
+            },
+            "id": "msg-1",
+            "kind": "email",
+            "size_bytes": 119,
+            "subject": "Welcome from auth-054d",
+            "timestamp": "2026-12-19T13:42:12.4594853Z",
+            "to": [
+              "dev@example.test"
+            ],
+            "worktree": "C:\\lab\\shop-auth"
+          }
+        ],
+        "ok": true,
+        "smtp_port": 61141,
+        "worktree": "auth-054d"
+      }
+    },
+    "billing": {
+      "response": {
+        "path": "/health",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "worktree": "billing-a18e",
+          "port": 61153,
+          "db": "C:\\lab\\shop-billing\\.arboveil\\db\\billing-a18e.sqlite",
+          "redis_db": "2"
+        }
+      },
+      "status": {
+        "browser_profile_dir": "C:\\lab\\shop-billing\\.arboveil\\browser-profile",
+        "daemon_pid": 6656,
+        "database": {
+          "mode": "sqlite-backup",
+          "name": "billing-a18e.sqlite",
+          "path": "C:\\lab\\shop-billing\\.arboveil\\db\\billing-a18e.sqlite"
+        },
+        "inbox_unread": 0,
+        "inbox_url": "http://inbox.billing-a18e.shop.localhost:1355",
+        "ok": true,
+        "origin": "http://billing-a18e.shop.localhost:1355",
+        "preview_state": "running",
+        "project": "shop",
+        "proxy_port": 1355,
+        "recent_5xx": [],
+        "redis_db": 2,
+        "services": [
+          {
+            "hmr": false,
+            "name": "api",
+            "origin": "http://api.billing-a18e.shop.localhost:1355",
+            "pid": 16232,
+            "port": 61153,
+            "ready_url": "http://127.0.0.1:61153/health",
+            "route": "/",
+            "started_at": "2026-12-19T13:42:12.2833284Z",
+            "status": "running"
+          }
+        ],
+        "smtp_port": 61143,
+        "worktree": {
+          "branch": "billing",
+          "dirty": false,
+          "git_common_dir": "C:\\lab\\shop\\.git",
+          "is_main": false,
+          "main_repo_path": "C:\\lab\\shop",
+          "slug": "billing-a18e",
+          "worktree_path": "C:\\lab\\shop-billing"
+        }
+      },
+      "inbox": {
+        "count": 0,
+        "messages": [],
+        "ok": true,
+        "smtp_port": 61143,
+        "worktree": "billing-a18e"
+      }
+    }
+  },
+  {
+    "branch": "billing",
+    "scene": "health",
+    "peer": "auth",
+    "command": "arboveil status --json",
+    "schema": "status",
+    "field": "preview_state",
+    "auth": {
+      "response": {
+        "path": "/health",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "worktree": "auth-054d",
+          "port": 61179,
+          "db": "C:\\lab\\shop-auth\\.arboveil\\db\\auth-054d.sqlite",
+          "redis_db": "1"
+        }
+      },
+      "status": {
+        "browser_profile_dir": "C:\\lab\\shop-auth\\.arboveil\\browser-profile",
+        "daemon_pid": 20108,
+        "database": {
+          "mode": "sqlite-backup",
+          "name": "auth-054d.sqlite",
+          "path": "C:\\lab\\shop-auth\\.arboveil\\db\\auth-054d.sqlite"
+        },
+        "inbox_unread": 0,
+        "inbox_url": "http://inbox.auth-054d.shop.localhost:1355",
+        "ok": true,
+        "origin": "http://auth-054d.shop.localhost:1355",
+        "preview_state": "running",
+        "project": "shop",
+        "proxy_port": 1355,
+        "recent_5xx": [],
+        "redis_db": 1,
+        "services": [
+          {
+            "hmr": false,
+            "name": "api",
+            "origin": "http://api.auth-054d.shop.localhost:1355",
+            "pid": 8032,
+            "port": 61179,
+            "ready_url": "http://127.0.0.1:61179/health",
+            "route": "/",
+            "started_at": "2026-12-19T13:42:14.0907972Z",
+            "status": "running"
+          }
+        ],
+        "smtp_port": 61175,
+        "worktree": {
+          "branch": "auth",
+          "dirty": false,
+          "git_common_dir": "C:\\lab\\shop\\.git",
+          "is_main": false,
+          "main_repo_path": "C:\\lab\\shop",
+          "slug": "auth-054d",
+          "worktree_path": "C:\\lab\\shop-auth"
+        }
+      }
+    },
+    "billing": {
+      "response": {
+        "path": "/health",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "worktree": "billing-a18e",
+          "port": 61187,
+          "db": "C:\\lab\\shop-billing\\.arboveil\\db\\billing-a18e.sqlite",
+          "redis_db": "2"
+        }
+      },
+      "status": {
+        "browser_profile_dir": "C:\\lab\\shop-billing\\.arboveil\\browser-profile",
+        "daemon_pid": 20108,
+        "database": {
+          "mode": "sqlite-backup",
+          "name": "billing-a18e.sqlite",
+          "path": "C:\\lab\\shop-billing\\.arboveil\\db\\billing-a18e.sqlite"
+        },
+        "inbox_unread": 0,
+        "inbox_url": "http://inbox.billing-a18e.shop.localhost:1355",
+        "ok": true,
+        "origin": "http://billing-a18e.shop.localhost:1355",
+        "preview_state": "running",
+        "project": "shop",
+        "proxy_port": 1355,
+        "recent_5xx": [],
+        "redis_db": 2,
+        "services": [
+          {
+            "hmr": false,
+            "name": "api",
+            "origin": "http://api.billing-a18e.shop.localhost:1355",
+            "pid": 23052,
+            "port": 61187,
+            "ready_url": "http://127.0.0.1:61187/health",
+            "route": "/",
+            "started_at": "2026-12-19T13:42:14.3102543Z",
+            "status": "running"
+          }
+        ],
+        "smtp_port": 61177,
+        "worktree": {
+          "branch": "billing",
+          "dirty": false,
+          "git_common_dir": "C:\\lab\\shop\\.git",
+          "is_main": false,
+          "main_repo_path": "C:\\lab\\shop",
+          "slug": "billing-a18e",
+          "worktree_path": "C:\\lab\\shop-billing"
+        }
+      }
+    }
+  },
+  {
+    "branch": "billing",
+    "scene": "boom",
+    "peer": "auth",
+    "command": "arboveil trace --errors --json",
+    "schema": "trace",
+    "field": "traces[0].stderr_lines",
+    "auth": {
+      "response": {
+        "path": "/health",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "worktree": "auth-054d",
+          "port": 61209,
+          "db": "C:\\lab\\shop-auth\\.arboveil\\db\\auth-054d.sqlite",
+          "redis_db": "1"
+        }
+      },
+      "status": {
+        "browser_profile_dir": "C:\\lab\\shop-auth\\.arboveil\\browser-profile",
+        "daemon_pid": 22992,
+        "database": {
+          "mode": "sqlite-backup",
+          "name": "auth-054d.sqlite",
+          "path": "C:\\lab\\shop-auth\\.arboveil\\db\\auth-054d.sqlite"
+        },
+        "inbox_unread": 0,
+        "inbox_url": "http://inbox.auth-054d.shop.localhost:1355",
+        "ok": true,
+        "origin": "http://auth-054d.shop.localhost:1355",
+        "preview_state": "running",
+        "project": "shop",
+        "proxy_port": 1355,
+        "recent_5xx": [],
+        "redis_db": 1,
+        "services": [
+          {
+            "hmr": false,
+            "name": "api",
+            "origin": "http://api.auth-054d.shop.localhost:1355",
+            "pid": 8216,
+            "port": 61209,
+            "ready_url": "http://127.0.0.1:61209/health",
+            "route": "/",
+            "started_at": "2026-12-19T13:42:16.1569611Z",
+            "status": "running"
+          }
+        ],
+        "smtp_port": 61205,
+        "worktree": {
+          "branch": "auth",
+          "dirty": false,
+          "git_common_dir": "C:\\lab\\shop\\.git",
+          "is_main": false,
+          "main_repo_path": "C:\\lab\\shop",
+          "slug": "auth-054d",
+          "worktree_path": "C:\\lab\\shop-auth"
+        }
+      }
+    },
+    "billing": {
+      "response": {
+        "path": "/boom",
+        "status": 500,
+        "body": {
+          "ok": false,
+          "error": "internal checkout failure",
+          "worktree": "billing-a18e"
+        }
+      },
+      "status": {
+        "browser_profile_dir": "C:\\lab\\shop-billing\\.arboveil\\browser-profile",
+        "daemon_pid": 22992,
+        "database": {
+          "mode": "sqlite-backup",
+          "name": "billing-a18e.sqlite",
+          "path": "C:\\lab\\shop-billing\\.arboveil\\db\\billing-a18e.sqlite"
+        },
+        "inbox_unread": 0,
+        "inbox_url": "http://inbox.billing-a18e.shop.localhost:1355",
+        "ok": true,
+        "origin": "http://billing-a18e.shop.localhost:1355",
+        "preview_state": "running",
+        "project": "shop",
+        "proxy_port": 1355,
+        "recent_5xx": [
+          {
+            "host": "billing-a18e.shop.localhost:1355",
+            "id": "tr-1",
+            "is_error": true,
+            "latency_ms": 2,
+            "method": "GET",
+            "path": "/boom",
+            "response_snippet": "{\"ok\":false,\"error\":\"internal checkout failure\",\"worktree\":\"billing-a18e\"}",
+            "service": "api",
+            "status": 500,
+            "stderr_lines": [
+              "ERROR [billing-a18e] Unhandled exception in /boom handler: ReferenceError: checkoutToken is not defined",
+              "    at handleBoom (C:\\lab\\shop-billing\\server.js:68:11)"
+            ],
+            "timestamp": "2026-12-19T13:42:16.5484335Z",
+            "worktree": "billing-a18e"
+          }
+        ],
+        "redis_db": 2,
+        "services": [
+          {
+            "hmr": false,
+            "name": "api",
+            "origin": "http://api.billing-a18e.shop.localhost:1355",
+            "pid": 13812,
+            "port": 61217,
+            "ready_url": "http://127.0.0.1:61217/health",
+            "route": "/",
+            "started_at": "2026-12-19T13:42:16.3765412Z",
+            "status": "running"
+          }
+        ],
+        "smtp_port": 61207,
+        "worktree": {
+          "branch": "billing",
+          "dirty": false,
+          "git_common_dir": "C:\\lab\\shop\\.git",
+          "is_main": false,
+          "main_repo_path": "C:\\lab\\shop",
+          "slug": "billing-a18e",
+          "worktree_path": "C:\\lab\\shop-billing"
+        }
+      },
+      "trace": {
+        "count": 1,
+        "errors_only": true,
+        "ok": true,
+        "traces": [
+          {
+            "host": "billing-a18e.shop.localhost:1355",
+            "id": "tr-1",
+            "is_error": true,
+            "latency_ms": 2,
+            "method": "GET",
+            "path": "/boom",
+            "response_snippet": "{\"ok\":false,\"error\":\"internal checkout failure\",\"worktree\":\"billing-a18e\"}",
+            "service": "api",
+            "status": 500,
+            "stderr_lines": [
+              "ERROR [billing-a18e] Unhandled exception in /boom handler: ReferenceError: checkoutToken is not defined",
+              "    at handleBoom (C:\\lab\\shop-billing\\server.js:68:11)"
+            ],
+            "timestamp": "2026-12-19T13:42:16.5484335Z",
+            "worktree": "billing-a18e"
+          }
+        ],
+        "worktree": "billing-a18e"
+      }
+    }
+  },
+  {
+    "branch": "billing",
+    "scene": "mail",
+    "peer": "auth",
+    "command": "arboveil inbox --json",
+    "schema": "inbox",
+    "field": "messages[0].subject",
+    "auth": {
+      "response": {
+        "path": "/health",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "worktree": "auth-054d",
+          "port": 61241,
+          "db": "C:\\lab\\shop-auth\\.arboveil\\db\\auth-054d.sqlite",
+          "redis_db": "1"
+        }
+      },
+      "status": {
+        "browser_profile_dir": "C:\\lab\\shop-auth\\.arboveil\\browser-profile",
+        "daemon_pid": 10264,
+        "database": {
+          "mode": "sqlite-backup",
+          "name": "auth-054d.sqlite",
+          "path": "C:\\lab\\shop-auth\\.arboveil\\db\\auth-054d.sqlite"
+        },
+        "inbox_unread": 0,
+        "inbox_url": "http://inbox.auth-054d.shop.localhost:1355",
+        "ok": true,
+        "origin": "http://auth-054d.shop.localhost:1355",
+        "preview_state": "running",
+        "project": "shop",
+        "proxy_port": 1355,
+        "recent_5xx": [],
+        "redis_db": 1,
+        "services": [
+          {
+            "hmr": false,
+            "name": "api",
+            "origin": "http://api.auth-054d.shop.localhost:1355",
+            "pid": 5904,
+            "port": 61241,
+            "ready_url": "http://127.0.0.1:61241/health",
+            "route": "/",
+            "started_at": "2026-12-19T13:42:18.1915913Z",
+            "status": "running"
+          }
+        ],
+        "smtp_port": 61237,
+        "worktree": {
+          "branch": "auth",
+          "dirty": false,
+          "git_common_dir": "C:\\lab\\shop\\.git",
+          "is_main": false,
+          "main_repo_path": "C:\\lab\\shop",
+          "slug": "auth-054d",
+          "worktree_path": "C:\\lab\\shop-auth"
+        }
+      },
+      "inbox": {
+        "count": 0,
+        "messages": [],
+        "ok": true,
+        "smtp_port": 61237,
+        "worktree": "auth-054d"
+      }
+    },
+    "billing": {
+      "response": {
+        "path": "/send-mail",
+        "status": 200,
+        "body": {
+          "ok": true,
+          "sent_to_port": 61239
+        }
+      },
+      "status": {
+        "browser_profile_dir": "C:\\lab\\shop-billing\\.arboveil\\browser-profile",
+        "daemon_pid": 10264,
+        "database": {
+          "mode": "sqlite-backup",
+          "name": "billing-a18e.sqlite",
+          "path": "C:\\lab\\shop-billing\\.arboveil\\db\\billing-a18e.sqlite"
+        },
+        "inbox_unread": 1,
+        "inbox_url": "http://inbox.billing-a18e.shop.localhost:1355",
+        "ok": true,
+        "origin": "http://billing-a18e.shop.localhost:1355",
+        "preview_state": "running",
+        "project": "shop",
+        "proxy_port": 1355,
+        "recent_5xx": [],
+        "redis_db": 2,
+        "services": [
+          {
+            "hmr": false,
+            "name": "api",
+            "origin": "http://api.billing-a18e.shop.localhost:1355",
+            "pid": 8920,
+            "port": 61248,
+            "ready_url": "http://127.0.0.1:61248/health",
+            "route": "/",
+            "started_at": "2026-12-19T13:42:18.3774774Z",
+            "status": "running"
+          }
+        ],
+        "smtp_port": 61239,
+        "worktree": {
+          "branch": "billing",
+          "dirty": false,
+          "git_common_dir": "C:\\lab\\shop\\.git",
+          "is_main": false,
+          "main_repo_path": "C:\\lab\\shop",
+          "slug": "billing-a18e",
+          "worktree_path": "C:\\lab\\shop-billing"
+        }
+      },
+      "inbox": {
+        "count": 1,
+        "messages": [
+          {
+            "body": "Isolated email body for billing-a18e",
+            "from": "noreply@fixture.localhost",
+            "headers": {
+              "From": "noreply@fixture.localhost",
+              "Subject": "Welcome from billing-a18e",
+              "To": "dev@example.test"
+            },
+            "id": "msg-1",
+            "kind": "email",
+            "size_bytes": 125,
+            "subject": "Welcome from billing-a18e",
+            "timestamp": "2026-12-19T13:42:18.5808169Z",
+            "to": [
+              "dev@example.test"
+            ],
+            "worktree": "C:\\lab\\shop-billing"
+          }
+        ],
+        "ok": true,
+        "smtp_port": 61239,
+        "worktree": "billing-a18e"
+      }
+    }
+  }
+]
