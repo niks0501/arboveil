@@ -101,7 +101,11 @@ jobs:
           set -euo pipefail
           cd dist
           cat *.sha256 > SHA256SUMS
-          gh release create "$TAG" --verify-tag --generate-notes *
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::notice::Release $TAG already exists; leaving its assets unchanged"
+          else
+            gh release create "$TAG" --verify-tag --generate-notes *
+          fi
 
   npm:
     name: Publish npm packages
@@ -147,5 +151,5 @@ jobs:
         run: |
           set -euo pipefail
           for pkg in arboveil-win32-x64 arboveil-win32-arm64 arboveil-darwin-x64 arboveil-darwin-arm64 arboveil-linux-x64 arboveil-linux-arm64 arboveil; do
-            npm publish --access public "npm-out/$pkg"
+            npm publish --access public "./npm-out/$pkg"
           done

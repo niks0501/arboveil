@@ -20,10 +20,10 @@
   "autoupdate": {
     "architecture": {
       "64bit": {
-        "url": "https://github.com/niks0501/arboveil/releases/download/v$version/arboveil_$version_windows_amd64.zip"
+        "url": "https://github.com/niks0501/arboveil/releases/download/v$version/arboveil_${version}_windows_amd64.zip"
       },
       "arm64": {
-        "url": "https://github.com/niks0501/arboveil/releases/download/v$version/arboveil_$version_windows_arm64.zip"
+        "url": "https://github.com/niks0501/arboveil/releases/download/v$version/arboveil_${version}_windows_arm64.zip"
       }
     }
   }
