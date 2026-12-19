@@ -340,7 +340,9 @@ func (m *Manager) launchAndProbe(
 	}
 
 	// For Laravel/Vite HMR fixtures, isolate public/hot to the worktree's *.localhost HMR origin.
-	if svcCfg.HMR {
+	// With several HMR services only the alphabetically first writes it, matching the proxy's
+	// unqualified HMR route, so the file never depends on launch order.
+	if svcCfg.HMR && name == primaryHMRService(opts.Config) {
 		hotDir := filepath.Join(opts.WorktreePath, "public")
 		if _, err := os.Stat(hotDir); err == nil {
 			_ = os.WriteFile(filepath.Join(hotDir, "hot"), []byte(serviceOrigins[name]+"\n"), 0o644)
@@ -687,4 +689,18 @@ func RunBackground(ctx context.Context, command, dir string, env []string) error
 		}
 		return nil
 	}
+}
+
+// primaryHMRService returns the alphabetically first HMR-enabled service, or "" when none.
+func primaryHMRService(cfg *config.Config) string {
+	if cfg == nil {
+		return ""
+	}
+	primary := ""
+	for name, svc := range cfg.Services {
+		if svc.HMR && (primary == "" || name < primary) {
+			primary = name
+		}
+	}
+	return primary
 }

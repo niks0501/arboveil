@@ -505,9 +505,17 @@ func selectTarget(wr *WorktreeRoutes, sub string, r *http.Request) (ServiceTarge
 		strings.HasPrefix(r.URL.Path, "/@fs/") ||
 		strings.HasPrefix(r.URL.Path, "/@react-refresh")
 
+	names := make([]string, 0, len(wr.Services))
+	for k := range wr.Services {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+
 	if isWS || isVitePath {
-		for _, t := range wr.Services {
-			if t.HMR {
+		// Sorted so several HMR services resolve to the alphabetically first one,
+		// matching the supervisor's public/hot writer. Explicit subdomains bypass this.
+		for _, name := range names {
+			if t := wr.Services[name]; t.HMR {
 				return t, true
 			}
 		}
@@ -516,11 +524,6 @@ func selectTarget(wr *WorktreeRoutes, sub string, r *http.Request) (ServiceTarge
 	// Longest path-prefix match among services declaring `route`.
 	var best ServiceTarget
 	bestLen := -1
-	names := make([]string, 0, len(wr.Services))
-	for k := range wr.Services {
-		names = append(names, k)
-	}
-	sort.Strings(names)
 
 	for _, name := range names {
 		t := wr.Services[name]
