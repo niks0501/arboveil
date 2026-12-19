@@ -3,7 +3,11 @@ import { AxeBuilder } from '@axe-core/playwright';
 import { preview } from 'astro';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { lab } from './examples/index.mjs';
+import { readFileSync } from 'node:fs';
+
+const { guides, stable, releases } = JSON.parse(readFileSync('.generated/data.json'));
+const { lab } = guides[stable];
+const totalChanges = releases.reduce((count, release) => count + release.entries.length, 0);
 
 // The public guide promises isolated, local replays and working deep links under the Pages prefix.
 process.env.ASTRO_TELEMETRY_DISABLED = '1';
@@ -37,8 +41,7 @@ try {
         await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
         `Overflow: ${name}`,
       );
-      if (process.env.SHOTS)
-        await page.screenshot({ path: join(process.env.SHOTS, `${name}-${width}.png`) });
+      if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, `${name}-${width}.png`) });
     }
     async function open(path) {
       const response = await page.goto(base + path);
@@ -130,7 +133,7 @@ try {
         assert((await el('article:visible').count()) > 0);
       }
       if (name === 'news') {
-        assert.equal(await el('article:visible').count(), 63);
+        assert.equal(await el('article:visible').count(), totalChanges);
         await el('[name=version]').selectOption('v0.2.0');
         assert.equal(await el('article:visible').count(), 13);
         await el('[name=category]').selectOption('Maintenance');
@@ -138,7 +141,7 @@ try {
         await el('[name=text]').fill('zzzzzzzz');
         assert.equal(await el('article:visible').count(), 0);
         await el('#filters button').click();
-        assert.equal(await el('article:visible').count(), 63);
+        assert.equal(await el('article:visible').count(), totalChanges);
       }
     }
     await el('#theme').click();
@@ -177,9 +180,18 @@ try {
           await page.evaluate(() => !!document.getElementById(decodeURIComponent(location.hash.slice(1)))),
         );
     }
+    for (const release of releases) {
+      await open(`docs/whats-new/${release.version}/`);
+      const label = await el('[data-release] h2').innerText();
+      assert(
+        label.includes(
+          release.prerelease ? 'Prerelease' : release.version === stable ? 'Latest stable' : 'Historical',
+        ),
+      );
+    }
     await open('docs/reference/#trace');
     await el('.versions summary').click();
-    await el('[data-edition]').last().click();
+    await el('[data-edition][href*="v0.2.0"]').click();
     assert.equal(page.url(), base + 'v0.2.0/docs/reference/#trace');
     await open('404.html');
     assert.equal(await el('h1').textContent(), 'Page not found');
@@ -192,7 +204,7 @@ try {
   for (const [path, selector, count] of [
     ['', '[data-run]', 6],
     ['docs/install/', 'article', 6],
-    ['docs/whats-new/', 'article', 63],
+    ['docs/whats-new/', 'article', totalChanges],
     ['docs/search/', '.tiles a', 10],
   ]) {
     await plain.goto(base + path);

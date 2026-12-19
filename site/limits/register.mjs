@@ -227,8 +227,8 @@ export const historical = [
 ]
 
 export const baseline = [
-  entry('older-feeds', 'Distribution', unavailable, install, 'version', ['docs/packaging/README.md', release],
-    'The December 19, 2026 channel check found v0.1.0 in the public Scoop and Homebrew manifests, not v0.2.0. Repository templates are not live feeds.',
+  entry('older-feeds', 'Distribution', unverified, install, 'version', ['docs/packaging/README.md', release],
+    'On December 19, 2026, Scoop and Homebrew updated their public manifests from v0.1.0 to v0.2.0. All six archive URLs and hashes match GitHub. We have not verified installation through either package manager.',
     'Use the exact GitHub archive, SHA256SUMS and arboveil --version instead.',
     'Recheck both public manifests, download URLs and checksums at launch and every refresh.'),
   entry('npm', 'Distribution', unavailable, install, 'version', [release, 'npm/scripts/build-packages.mjs'],

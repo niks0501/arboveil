@@ -39,16 +39,17 @@ function commands(show) {
   return roots.flatMap(name => children[name]?.map(child => `${name} ${child}`) ?? name)
 }
 
-export function readSources() {
+export function readSources(versions = pins, predecessors = {}) {
   const sources = {}
   let previous
-  for (const [version, pin] of Object.entries(pins)) {
+  for (const [version, pin] of Object.entries(versions)) {
     assert.equal(git('rev-parse', '--verify', `refs/tags/${version}^{commit}`), pin, `moved tag ${version}`)
     const files = new Set(git('ls-tree', '-r', '--name-only', pin).split('\n'))
     const show = path => git('show', `${pin}:${path}`)
     const changes = new Map()
-    if (previous) {
-      const log = git('log', '--format=@%H', '--name-only', `${previous}..${pin}`)
+    const parent = versions[predecessors[version]] ?? previous
+    if (parent) {
+      const log = git('log', '--format=@%H', '--name-only', `${parent}..${pin}`)
       for (const block of log.split('@').slice(1)) {
         const [commit, ...paths] = block.trim().split('\n')
         changes.set(commit, new Set(paths))
@@ -81,13 +82,13 @@ function evidence(paths, source, context) {
   for (const path of paths) assert.ok(source.files.has(path), `${context}: missing evidence ${path}`)
 }
 
-function checkFixes(records, sources) {
+function checkFixes(records, sources, versions) {
   unique(records.map(f => f.commit), 'fix commits')
-  same(records.map(f => f.key), ['publish-context', 'trace-privacy', 'git-refusal', 'codex-scope', 'hmr-order',
+  same(records.filter(f => f.version === 'v0.2.0').map(f => f.key), ['publish-context', 'trace-privacy', 'git-refusal', 'codex-scope', 'hmr-order',
     'webhook-privacy', 'sleep-state', 'slug-lease'], 'missing or unknown fix')
   for (const fix of records) {
     const context = `first fix for ${fix.key}`
-    const first = Object.keys(pins).find(version => sources[version].changes.has(fix.commit))
+    const first = Object.keys(versions).find(version => sources[version].changes.has(fix.commit))
     assert.ok(first && first === fix.version, `${context}: commit not introduced in ${fix.version}`)
     const source = sources[first]
     evidence(fix.evidence, source, context)
@@ -99,13 +100,13 @@ function checkFixes(records, sources) {
 }
 
 export function validateLimits({ rows = limits, mappings = reviews, resolutions = fixes,
-  sources = readSources(), versions = Object.keys(pins) } = {}) {
-  const tags = Object.keys(pins)
+  snapshots = pins, predecessors = {}, sources = readSources(snapshots, predecessors), versions = Object.keys(snapshots), expectedReviews = reviews } = {}) {
+  const tags = Object.keys(snapshots)
   same(versions, tags, 'release set differs from the reviewed limits snapshots')
   unique(rows.map(r => r.id), 'limit ids')
   same([...new Set(rows.map(r => r.version))], tags, 'limit versions')
   same([...new Set(mappings.map(r => r.version))], tags, 'review versions')
-  checkFixes(resolutions, sources)
+  checkFixes(resolutions, sources, snapshots)
   const report = []
   for (const version of tags) {
     const source = sources[version]
@@ -116,7 +117,7 @@ export function validateLimits({ rows = limits, mappings = reviews, resolutions 
     same(names('command'), source.commands, `${version}: command reviews do not match dispatch`)
     same(names('setting'), source.settings, `${version}: setting reviews do not match TOML`)
     for (const kind of ['feature', 'flag']) {
-      const expected = reviews.filter(r => r.version === version && r.kind === kind)
+      const expected = expectedReviews.filter(r => r.version === version && r.kind === kind)
       same(names(kind), expected.map(r => r.name), `${version}: ${kind} reviews`)
     }
     const flagNames = new Set(names('flag').map(name => name.split(' ').at(-1)))
@@ -125,7 +126,7 @@ export function validateLimits({ rows = limits, mappings = reviews, resolutions 
     for (const review of checks) {
       const context = `${version} ${review.kind} ${review.name}`
       assert.ok(['command', 'setting', 'feature', 'flag'].includes(review.kind), `${context}: unknown review type`)
-      assert.equal(review.reviewed, pins[version], `${context}: stale review`)
+      assert.equal(review.reviewed, snapshots[version], `${context}: stale review`)
       unique(review.keys, context)
       for (const key of review.keys) {
         assert.ok(byKey.has(key), `${context}: missing limit ${key}`)
@@ -140,7 +141,7 @@ export function validateLimits({ rows = limits, mappings = reviews, resolutions 
       const context = `${version} ${row.key}`
       assert.match(row.key, /^[a-z][a-z0-9-]*$/)
       assert.equal(row.id, `${row.key}-${version.replaceAll('.', '-')}`, `${context}: bad anchor`)
-      assert.equal(row.reviewed, pins[version], `${context}: stale snapshot`)
+      assert.equal(row.reviewed, snapshots[version], `${context}: stale snapshot`)
       assert.ok(statuses.has(row.status), `${context}: unreviewed status`)
       assert.match(row.checked, /^\d{4}-\d{2}-\d{2}$/)
       const day = new Date(`${row.checked}T00:00:00Z`)

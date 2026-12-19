@@ -15,6 +15,7 @@ const added = files('A').filter(path => /^site\/pending\/[a-z0-9-]+\.json$/.test
 assert(added.length, 'Missing new release note. A guide exemption never excuses a note.');
 const changes = files('ACDMRT').filter(path => !added.includes(path));
 const ids = new Set(releases.flatMap(r => r.entries.map(e => e.id)));
+const titles = new Set();
 const covered = new Set();
 const report = [];
 for (const path of added) {
@@ -23,6 +24,8 @@ for (const path of added) {
   assert.equal(path, `site/pending/${id}.json`);
   assert(!ids.has(id), `Duplicate note ${id}`);
   ids.add(id);
+  assert(!titles.has(title), `Duplicate change: ${title}`);
+  titles.add(title);
   assert(categories.has(category) && guides.has(guide), `Invalid category or guide: ${id}`);
   for (const field of [title, impact, example, review?.limits]) assert(field?.trim(), `Incomplete note: ${id}`);
   assert(Array.isArray(paths) && paths.length && new Set(paths).size === paths.length, `Missing or duplicate paths: ${id}`);
@@ -37,7 +40,7 @@ for (const path of added) {
     }
   }
   assert(review.guideExemption?.trim() || [...matches].some(file => file.startsWith('site/src/')), `Review guide impact: ${id}`);
-  report.push({ id, files: [...matches] });
+  report.push({ id, category, title, impact, example, guide, review, files: [...matches] });
 }
 for (const file of changes) assert(covered.has(file), `No note for ${file}`);
 console.log(JSON.stringify(report, null, 2));

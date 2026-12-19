@@ -1,0 +1,29 @@
+{
+  "renderer": "19ac3e09aa2d4c7ff3905c55b569fee5ec62b6ab",
+  "baseline": "6e923af1cb6cc50c689052a89671721225b59e9e",
+  "releases": {
+    "v0.1.0": {
+      "body": "cb9a8829ec394da4fde21bc40234ecbc4fb0b3135e37f5739ce1fc90f50d23fb",
+      "sums": "0711900c17ecd0df2371cf5d5dbb7c1c57b6b169b5e1c366105813ddc44b20e0"
+    },
+    "v0.2.0": {
+      "body": "406604284a035cd90f2d5676fa66b751740d7640ab77f72bd1eded20b012f34d",
+      "sums": "a93ee8e72ead33354fdbc508703b66ec69e187d109753d4d5d13c62621b0e6c5"
+    }
+  },
+  "channels": {
+    "version": "v0.2.0",
+    "scoop": "45ac4db027f9051221e674ed370605f06bd92361e64bb8ef515efeaffee54a4c",
+    "homebrew": "7e51412eb67b230d44290eb3bd7fd7758ad2b1b79191c8febc4f99fbd9e04466",
+    "npm": [404, 404, 404, 404, 404, 404, 404]
+  },
+  "errata": [
+    {
+      "version": "v0.2.0",
+      "path": "limits/register.mjs",
+      "blob": "d14b8a23afe6b3d43a887f5b7dd256e8cbfdf801",
+      "reason": "Both public manifests now point at the six matching archives. This does not certify installation.",
+      "evidence": "Scoop and Homebrew manifest digests under channels, checked against the GitHub archive digests."
+    }
+  ]
+}

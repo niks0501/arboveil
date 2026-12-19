@@ -1,7 +1,7 @@
 ---
-import { sample, release } from '../examples/index.mjs';
-import { base, repo, stable, downloads, slug } from './model.mjs';
-import { hostChecks } from '../limits/index.mjs';
+import { base, repo, slug } from './model.mjs';
+const { stable, edition } = Astro.props;
+const { sample, release, downloads, hostChecks } = edition;
 import { marked } from 'marked';
 import agentText from './agents.md?raw';
 import helpText from './troubleshooting.md?raw';
@@ -126,7 +126,7 @@ const rendered = marked.parse(text).replace(/<h2>(.*?)<\/h2>/g, (_, s) => `<h2 i
       binary in a directory on PATH.
     </p>
     <pre data-copy>arboveil --version</pre>
-    <p>Expect 0.2.0 and your platform. If different, check which binary your shell finds first.</p>
+    <p>Expect {stable.slice(1)} and your platform. If different, check which binary your shell finds first.</p>
     <a href={docs}>Start the sample →</a>
   </>
 ) : topic === 'guides/' ? (

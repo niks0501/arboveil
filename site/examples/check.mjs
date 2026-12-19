@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
-import { examples, lab, release } from './index.mjs';
+import { examples, lab, release as baseline } from './index.mjs';
 
 function git(...args) {
   return execFileSync('git', args, { encoding: 'utf8' }).trim();
 }
 
-function readSchemas() {
+function readSchemas(release) {
   const commit = git('rev-parse', `refs/tags/${release.tag}^{commit}`);
   assert.equal(commit, release.commit, `Unexpected ${release.tag} commit`);
   const dir = `${commit}:docs/schemas`;
@@ -91,8 +91,8 @@ function checkLab(runs, validate) {
   assert.equal(runs.length, pairs.size, 'Duplicate lab replay');
 }
 
-export function checkExamples(records = examples, runs = lab) {
-  const schemas = readSchemas();
+export function checkExamples(records = examples, runs = lab, release = baseline) {
+  const schemas = readSchemas(release);
   const ajv = new Ajv2020({ strict: true, allErrors: true });
   addFormats(ajv);
   const validators = new Map();

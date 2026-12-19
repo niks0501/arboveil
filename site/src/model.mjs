@@ -1,5 +1,5 @@
 import data from '../.generated/data.json';
-export const { stable, schemas, downloads, changed, draft } = data;
+export const { stable, guides, pins, releases, limits, reviews, fixes, draft } = data;
 export const base = '/arboveil/',
   repo = 'https://github.com/niks0501/arboveil';
 export const topics = {

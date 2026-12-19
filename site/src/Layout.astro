@@ -1,9 +1,13 @@
 ---
-import { base, stable, topics, draft, repo } from './model.mjs';
+import { base, stable as latest, guides, releases, topics, draft, repo } from './model.mjs';
 import './style.css';
+const stable = Astro.props.stable ?? latest;
 const { topic, prefix, root, docs } = Astro.props;
 const home = topic === 'home',
   path = home ? '' : 'docs/' + topic;
+const schema = topic.split('/')[2];
+const editionPath = (version) => topic.startsWith('reference/json/') && schema && !Object.hasOwn(guides[version].schemas, schema)
+  ? 'docs/reference/json/' : path;
 const name = Astro.props.title ?? (home ? 'Run two branches side by side' : (topics[topic] ?? topic.split('/').at(-2)));
 const nav = [
   ['Home', root],
@@ -37,7 +41,7 @@ const active = home
       } catch {}
     </script>
   </head>
-  <body data-root={root} data-docs={docs}>
+  <body data-version={stable} data-root={root} data-docs={docs}>
     <a class="skip" href="#main">
       Skip to content
     </a>
@@ -68,12 +72,14 @@ const active = home
           <details class="versions">
             <summary>Versions</summary>
             <div>
-              <a data-edition href={base + path}>
+              <a data-edition href={base + editionPath(latest)}>
                 Latest stable
               </a>
-              <a data-edition href={base + stable + '/' + path}>
-                {stable} · pinned
-              </a>
+              {Object.keys(guides).map(v => (
+                <a data-edition href={base + v + '/' + editionPath(v)}>
+                  {v} · {releases.find(r => r.version === v).prerelease ? 'prerelease' : 'pinned'}
+                </a>
+              ))}
               <a href={docs + 'whats-new/v0.1.0/'}>v0.1.0 · history only</a>
             </div>
           </details>
@@ -101,8 +107,9 @@ const active = home
       <main
         id="main"
         tabindex="-1"
-        data-pagefind-body={!Astro.props.title && !prefix && topic !== 'search/' && topic !== 'whats-new/' ? '' : undefined}
-        data-pagefind-ignore={prefix || topic === 'search/' || topic === 'whats-new/' ? 'all' : undefined}
+        data-pagefind-filter={'edition:' + stable}
+        data-pagefind-body={!Astro.props.title && (!prefix || stable !== latest) && topic !== 'search/' && topic !== 'whats-new/' ? '' : undefined}
+        data-pagefind-ignore={(prefix && stable === latest) || topic === 'search/' || topic === 'whats-new/' ? 'all' : undefined}
       >
         {!home && (
           <div class="kicker">

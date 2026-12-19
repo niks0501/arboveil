@@ -84,9 +84,12 @@ jobs:
   publish:
     name: Publish GitHub release
     needs: build
+    outputs:
+      commit: ${{ steps.product.outputs.commit }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        id: product
         with:
           ref: ${{ inputs.tag || github.ref }}
       - uses: actions/download-artifact@v7
@@ -153,3 +156,28 @@ jobs:
           for pkg in arboveil-win32-x64 arboveil-win32-arm64 arboveil-darwin-x64 arboveil-darwin-arm64 arboveil-linux-x64 arboveil-linux-arm64 arboveil; do
             npm publish --access public "./npm-out/$pkg"
           done
+
+  documentation:
+    name: Dispatch documentation on main
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /site/automation/github.mjs
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.16.0
+          package-manager-cache: false
+      - name: Verify publication and dispatch separately from npm
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+          COMMIT: ${{ needs.publish.outputs.commit }}
+        run: node site/automation/github.mjs dispatch

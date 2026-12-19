@@ -1,0 +1,22 @@
+{
+  "c0f871eece70ca94db1d73c461bd11fc38d8182c": [
+    {
+      "id": "npm-package-paths", "category": "Packaging", "title": "Publish local npm package directories",
+      "impact": "The publishing job uses explicit relative paths. This fixes package selection, not registry availability.",
+      "example": "The job publishes ./npm-out/arboveil after the platform directories.", "guide": "install/",
+      "paths": [".github/workflows/release.yml"]
+    },
+    {
+      "id": "existing-release-retry", "category": "Maintenance", "title": "Keep existing release assets on a retry",
+      "impact": "Rerunning the release job skips GitHub release creation if that release already exists. It can continue to the separate npm job.",
+      "example": "A retry leaves an existing GitHub archive unchanged.", "guide": "install/",
+      "paths": [".github/workflows/release.yml"]
+    },
+    {
+      "id": "packaging-manifests", "category": "Packaging", "title": "Add Scoop and Homebrew manifests and repair Scoop updates",
+      "impact": "Repository manifests include v0.2.0 archive hashes. The Scoop URL template now resolves its version. Templates do not establish live availability.",
+      "example": "Compare the expanded Scoop URL and hash against the Windows archive and SHA256SUMS.", "guide": "install/",
+      "paths": ["docs/packaging/"]
+    }
+  ]
+}
