@@ -119,6 +119,7 @@ func TestSkillProject(t *testing.T) {
 // Intent: ARBO-42 part 2 - an unchanged shipped v1 guide upgrades to v2; edits survive.
 func TestSkillV1Upgrade(t *testing.T) {
 	v1, err := os.ReadFile("testdata/skill_v1.md")
+	v1 = bytes.ReplaceAll(v1, []byte("\r\n"), []byte("\n"))
 	if err != nil {
 		t.Fatal(err)
 	}

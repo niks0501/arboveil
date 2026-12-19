@@ -625,6 +625,7 @@ ready = "http://127.0.0.1:${PORT}/health"
 
 	// A shipped v1 copy reports stale version "1" and update brings it to bundled v2 under the same contract.
 	v1, err := os.ReadFile(filepath.Join("..", "onboarding", "testdata", "skill_v1.md"))
+	v1 = []byte(strings.ReplaceAll(string(v1), "\r\n", "\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
