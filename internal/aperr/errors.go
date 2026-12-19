@@ -69,14 +69,14 @@ func Classify(code string) Classification {
 			RecommendedMode: "stop",
 			FallbackHint:    "live production credential detected; replace with test keys or keep [guard] block_live_keys = true before running",
 		}
-	case "LEASE_CHANGED", "LEASE_REPLACE_FAILED", "STALE_LEASE":
+	case "LEASE_CHANGED", "LEASE_REPLACE_FAILED":
 		return Classification{
 			Category:        "safety_guard",
 			FallbackSafe:    false,
 			RecommendedMode: "stop",
-			FallbackHint:    "worktree lease changed or is stale; stop and inspect active lease ownership before cleaning or replacing",
+			FallbackHint:    "worktree lease changed or could not be safely replaced; stop and inspect active lease ownership before cleaning or replacing",
 		}
-	case "WORKTREE_DIRTY", "WORKTREE_UNPUSHED", "WORKTREE_REMOVE_FAILED", "DEP_UNLINK_FAILED", "DEP_UNSAFE_TARGET", "UNVERIFIED_CLEANUP", "UNSAFE_CLEANUP":
+	case "WORKTREE_DIRTY", "WORKTREE_UNPUSHED_COMMITS", "WORKTREE_REMOVE_FAILED", "WORKTREE_GIT_CHECK_FAILED", "DEP_UNLINK_FAILED", "DEP_UNSAFE_TARGET":
 		return Classification{
 			Category:        "safety_guard",
 			FallbackSafe:    false,
@@ -90,12 +90,12 @@ func Classify(code string) Classification {
 			RecommendedMode: "harness_default",
 			FallbackHint:    "hook stdin JSON shape did not match expected contract; continue with harness default workflow and run arboveil doctor --json",
 		}
-	case "HOOK_TIMEOUT":
+	case "HOOK_PAYLOAD_INVALID", "HOOK_PANIC", "HOOK_TIMEOUT":
 		return Classification{
 			Category:        "runtime_unavailable",
 			FallbackSafe:    true,
 			RecommendedMode: "harness_default",
-			FallbackHint:    "hook exceeded bounded timeout; continue with harness default workflow and check arboveil doctor --json",
+			FallbackHint:    "hook failed or exceeded bounded timeout; continue with harness default workflow and check arboveil doctor --json",
 		}
 	case "GIT_CONTRACT_DRIFT", "GIT_REVPARSE_FAILED", "INVALID_GIT_POINTER", "GIT_WORKTREE_LIST_FAILED":
 		return Classification{
@@ -111,21 +111,21 @@ func Classify(code string) Classification {
 			RecommendedMode: "harness_default",
 			FallbackHint:    "dependency engine failed or package-manager flags drifted; run the project's native install command in the worktree",
 		}
-	case "STARTUP_FAILED", "DAEMON_UNAVAILABLE", "PROXY_PORT_OCCUPIED", "SERVICE_NOT_READY":
+	case "STARTUP_FAILED", "DAEMON_START_TIMEOUT", "DAEMON_LOCK_TIMEOUT", "DAEMON_SPAWN_FAILED", "DAEMON_RPC_FAILED", "DAEMON_ERROR", "PROXY_BIND_FAILED", "SERVICE_NOT_READY":
 		return Classification{
 			Category:        "runtime_unavailable",
 			FallbackSafe:    true,
 			RecommendedMode: "harness_default",
 			FallbackHint:    "Arboveil runtime unavailable; continue with harness default workflow (ask before unisolated previews if DB/mail guards are configured)",
 		}
-	case "BYPASSED", "CIRCUIT_BREAKER_OPEN", "BREAKER_OPEN":
+	case "BYPASSED", "BREAKER_OPEN":
 		return Classification{
 			Category:        "bypassed",
 			FallbackSafe:    true,
 			RecommendedMode: "harness_default",
 			FallbackHint:    "Arboveil is bypassed; use harness default workflow until bypass is turned off or versions update",
 		}
-	case "CONFIG_NOT_FOUND", "CONFIG_INVALID", "NOT_A_GIT_REPO":
+	case "CONFIG_NOT_FOUND", "CONFIG_PARSE_ERROR", "NOT_A_GIT_REPO":
 		return Classification{
 			Category:        "config",
 			FallbackSafe:    true,

@@ -11,7 +11,9 @@ import (
 
 	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/cli"
+	"github.com/niks0501/arboveil/internal/gitwt"
 	"github.com/niks0501/arboveil/internal/health"
+	"github.com/niks0501/arboveil/internal/onboarding"
 	"github.com/niks0501/arboveil/internal/redact"
 )
 
@@ -39,14 +41,15 @@ func runCLIWithInput(t *testing.T, bin, cwd, home, stdin string, extraEnv []stri
 	return code, stdout.String(), stderr.String()
 }
 
-// Intent: ARBO-42 Part 1 item 1 - ARBOVEIL_DISABLE=1 and local gitignored bypass on/off/status.
+// Intent: ARBO-42 Part 1 item 1 - ARBOVEIL_DISABLE=1 and local gitignored bypass on/off/status
+// even when the repository has no .gitignore entry for .arboveil/.
 func TestBypassAndKillSwitch(t *testing.T) {
 	bin := buildTestBinary(t)
 	homeDir := t.TempDir()
 	repoDir := t.TempDir()
 	runGitClean(t, repoDir, "init", "-b", "main")
-	mustWriteFile(t, filepath.Join(repoDir, ".gitignore"), ".arboveil/\n")
-	runGitClean(t, repoDir, "add", ".gitignore")
+	mustWriteFile(t, filepath.Join(repoDir, "README.md"), "hello\n")
+	runGitClean(t, repoDir, "add", "README.md")
 	runGitClean(t, repoDir, "commit", "-m", "init")
 
 	// Kill switch via ARBOVEIL_DISABLE=1 exits 0 with bypassed JSON.
@@ -62,7 +65,7 @@ func TestBypassAndKillSwitch(t *testing.T) {
 		t.Fatalf("unexpected kill switch output: %s", out)
 	}
 
-	// Project bypass on/status/off keeps git working tree clean.
+	// Project bypass on without a .gitignore must add .arboveil/ to .git/info/exclude so status stays clean.
 	code, out, errOut = runCLIWithInput(t, bin, repoDir, homeDir, "", nil, "bypass", "on", "--project", "--reason", "git upgrade", "--json")
 	if code != 0 {
 		t.Fatalf("bypass on failed: %d (%s / %s)", code, out, errOut)
@@ -71,7 +74,7 @@ func TestBypassAndKillSwitch(t *testing.T) {
 		t.Fatalf("expected .arboveil/bypass.json to exist: %v", err)
 	}
 	if statusOut := runGitOut(t, repoDir, "status", "--porcelain"); strings.TrimSpace(statusOut) != "" {
-		t.Fatalf("bypass on dirtied tracked files: %s", statusOut)
+		t.Fatalf("bypass on dirtied tracked/untracked files without .gitignore: %s", statusOut)
 	}
 
 	// Bypassed runtime command exits 0 with harness_default.
@@ -123,7 +126,8 @@ func runGitOut(t *testing.T, dir string, args ...string) string {
 	return string(out)
 }
 
-// Intent: ARBO-42 Part 1 items 2-3 - fail-open hook runner, HOOK_PAYLOAD_DRIFT, harness-native JSON, --strict opt-out.
+// Intent: ARBO-42 Part 1 items 2-3 - fail-open hook runner, HOOK_PAYLOAD_DRIFT vs HOOK_PAYLOAD_INVALID,
+// harness-native JSON, broken-config fallback, ARBOVEIL_HOOK_TIMEOUT, and --strict opt-out.
 func TestFailOpenHooksAndDrift(t *testing.T) {
 	bin := buildTestBinary(t)
 	homeDir := t.TempDir()
@@ -168,6 +172,16 @@ func TestFailOpenHooksAndDrift(t *testing.T) {
 		}
 	}
 
+	// Malformed JSON is classified as HOOK_PAYLOAD_INVALID (not 1-strike HOOK_PAYLOAD_DRIFT).
+	invHome := t.TempDir()
+	code, _, errOut := runCLIWithInput(t, bin, repoDir, invHome, `{not-json`, nil, "hook", "session-start", "codex")
+	if code != 0 || !strings.Contains(errOut, "HOOK_PAYLOAD_INVALID") {
+		t.Fatalf("expected exit 0 HOOK_PAYLOAD_INVALID on malformed JSON, got %d err=%q", code, errOut)
+	}
+	if open, _, _ := health.CheckBreaker(invHome, repoDir, "codex", "dev", gitwt.GitVersion()); open {
+		t.Fatalf("expected malformed JSON not to trip 1-strike drift breaker")
+	}
+
 	// Non-native --json with --strict returns exit 1 (never exit 2) and HOOK_PAYLOAD_DRIFT.
 	code, out, errOut := runCLIWithInput(t, bin, repoDir, homeDir, `{"CWD":"`+filepath.ToSlash(repoDir)+`"}`, nil, "hook", "session-start", "--strict", "--json")
 	if code != 1 {
@@ -176,37 +190,90 @@ func TestFailOpenHooksAndDrift(t *testing.T) {
 	if !strings.Contains(out, "HOOK_PAYLOAD_DRIFT") {
 		t.Fatalf("expected HOOK_PAYLOAD_DRIFT in strict JSON output, got %q", out)
 	}
+
+	// Broken arboveil.toml fails open (exit 0) in default mode and exits 1 in --strict mode.
+	badRepo := t.TempDir()
+	runGitClean(t, badRepo, "init", "-b", "main")
+	mustWriteFile(t, filepath.Join(badRepo, "arboveil.toml"), "version = [broken toml\n")
+	runGitClean(t, badRepo, "add", "arboveil.toml")
+	runGitClean(t, badRepo, "commit", "-m", "broken config")
+
+	badHome := t.TempDir()
+	code, out, errOut = runCLIWithInput(t, bin, badRepo, badHome, "", nil, "hook", "session-start", "--json")
+	if code != 0 || !strings.Contains(out, `"bypassed": true`) || !strings.Contains(errOut, "CONFIG_PARSE_ERROR") {
+		t.Fatalf("expected broken config hook to fail open, got %d out=%q err=%q", code, out, errOut)
+	}
+	code, out, _ = runCLIWithInput(t, bin, badRepo, badHome, "", nil, "hook", "session-start", "--strict", "--json")
+	if code != 1 || !strings.Contains(out, "CONFIG_PARSE_ERROR") {
+		t.Fatalf("expected broken config --strict hook exit 1, got %d out=%q", code, out)
+	}
+
+	// ARBOVEIL_HOOK_TIMEOUT cuts off a slow stdin read and fails open with HOOK_TIMEOUT.
+	var toutOut, toutErr bytes.Buffer
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pw.Close()
+	defer pr.Close()
+	t.Setenv("ARBOVEIL_HOOK_TIMEOUT", "100ms")
+	toutHome := t.TempDir()
+	runner := &cli.Runner{
+		Stdin:   pr,
+		Stdout:  &toutOut,
+		Stderr:  &toutErr,
+		Masker:  redact.NewMasker(),
+		JSONOut: true,
+		Cwd:     repoDir,
+		HomeDir: toutHome,
+	}
+	if code := runner.Run([]string{"hook", "session-start", "--json"}); code != 0 {
+		t.Fatalf("expected timed-out hook exit 0 fail-open, got %d (out=%s err=%s)", code, toutOut.String(), toutErr.String())
+	}
+	if !strings.Contains(toutErr.String(), "HOOK_TIMEOUT") || !strings.Contains(toutOut.String(), `"code": "HOOK_TIMEOUT"`) {
+		t.Fatalf("expected HOOK_TIMEOUT fallback output, got out=%q err=%q", toutOut.String(), toutErr.String())
+	}
 }
 
-// Intent: Captain selection breaker_mode=auto-breaker - trip on 1 drift or 2 runtime failures, reset on version change, doctor pass, or bypass off.
+// Intent: auto-breaker trips on 1 drift or 2 consecutive eligible runtime failures, short-circuits hooks,
+// never suppresses worktree-remove or safety guards, scrubs secrets, and resets on version change, valid
+// payload after drift, passing doctor, or bypass off.
 func TestAutoBreakerLifecycle(t *testing.T) {
+	bin := buildTestBinary(t)
 	homeDir := t.TempDir()
 	repoDir := t.TempDir()
-	masker := redact.NewMasker()
+	runGitClean(t, repoDir, "init", "-b", "main")
+	mustWriteFile(t, filepath.Join(repoDir, "arboveil.toml"), "version = 2\nproject = \"brktest\"\n[deps]\nstrategy = \"none\"\n[database]\nmode = \"none\"\n")
+	runGitClean(t, repoDir, "add", "arboveil.toml")
+	runGitClean(t, repoDir, "commit", "-m", "init")
 
-	// Safety-guard errors (fallback_safe: false) MUST NEVER trip the breaker.
-	st := health.RecordFailure(homeDir, repoDir, "claude", "LIVE_KEY_BLOCKED", "secret sk_live_1234567890abcdef", "0.1.0", "git version 2.54.0", masker)
+	masker := redact.NewMasker()
+	secret := "sk_live_test_secret_9876543210"
+
+	// Safety-guard errors (fallback_safe: false) MUST NEVER trip the breaker and secrets MUST be scrubbed in health.json.
+	st := health.RecordFailure(homeDir, repoDir, "claude", "LIVE_KEY_BLOCKED", "secret "+secret, "0.1.0", "git version 2.54.0", masker)
 	if st.Open {
 		t.Fatalf("LIVE_KEY_BLOCKED must never open the circuit breaker")
 	}
-	open, _, _ := health.CheckBreaker(homeDir, repoDir, "claude", "0.1.0", "git version 2.54.0")
-	if open {
-		t.Fatalf("expected breaker closed after safety guard error")
+	rawHealth, err := os.ReadFile(health.HealthPath(homeDir))
+	if err != nil {
+		t.Fatalf("expected health.json written: %v", err)
+	}
+	if strings.Contains(string(rawHealth), secret) {
+		t.Fatalf("secret leaked into health.json: %s", string(rawHealth))
 	}
 
-	// 1st runtime error should not trip yet; 2nd consecutive opens it.
-	health.RecordFailure(homeDir, repoDir, "codex", "HOOK_TIMEOUT", "timeout 1", "0.1.0", "git version 2.54.0", masker)
+	// Non-consecutive runtime failures must NOT trip the breaker (RecordSuccess resets the count).
+	health.RecordFailure(homeDir, repoDir, "codex", "DAEMON_START_TIMEOUT", "timeout 1", "0.1.0", "git version 2.54.0", masker)
+	health.RecordSuccess(homeDir, repoDir, "codex")
+	health.RecordFailure(homeDir, repoDir, "codex", "DAEMON_START_TIMEOUT", "timeout 2", "0.1.0", "git version 2.54.0", masker)
 	if open, _, _ := health.CheckBreaker(homeDir, repoDir, "codex", "0.1.0", "git version 2.54.0"); open {
-		t.Fatalf("expected breaker closed after 1 timeout failure")
+		t.Fatalf("expected non-consecutive timeout failures not to open breaker")
 	}
-	health.RecordFailure(homeDir, repoDir, "codex", "HOOK_TIMEOUT", "timeout 2", "0.1.0", "git version 2.54.0", masker)
+	// 2nd consecutive timeout DOES open it.
+	health.RecordFailure(homeDir, repoDir, "codex", "DAEMON_START_TIMEOUT", "timeout 3", "0.1.0", "git version 2.54.0", masker)
 	if open, _, _ := health.CheckBreaker(homeDir, repoDir, "codex", "0.1.0", "git version 2.54.0"); !open {
-		t.Fatalf("expected breaker open after 2 consecutive timeout failures")
-	}
-
-	// Scoped to repo/harness: another harness stays closed.
-	if open, _, _ := health.CheckBreaker(homeDir, repoDir, "gemini", "0.1.0", "git version 2.54.0"); open {
-		t.Fatalf("expected breaker for gemini to remain closed")
+		t.Fatalf("expected breaker open after 2 consecutive DAEMON_START_TIMEOUT failures")
 	}
 
 	// Version change auto-resets breaker.
@@ -215,33 +282,63 @@ func TestAutoBreakerLifecycle(t *testing.T) {
 		t.Fatalf("expected version change to auto-reset breaker, got open=%t autoReset=%t", open, autoReset)
 	}
 
-	// Confirmed HOOK_PAYLOAD_DRIFT trips immediately on 1 failure.
-	health.RecordFailure(homeDir, repoDir, "gemini", "HOOK_PAYLOAD_DRIFT", "missing cwd", "0.1.0", "git version 2.54.0", masker)
-	if open, _, _ := health.CheckBreaker(homeDir, repoDir, "gemini", "0.1.0", "git version 2.54.0"); !open {
-		t.Fatalf("expected HOOK_PAYLOAD_DRIFT to open breaker on 1st failure")
+	// Through built CLI: 1 HOOK_PAYLOAD_DRIFT trips claude breaker; next drifted call short-circuits with BREAKER_OPEN;
+	// a valid payload closes the drift-tripped breaker (harness update).
+	cliHome := t.TempDir()
+	code, out, errOut := runCLIWithInput(t, bin, repoDir, cliHome, `{"bad_key":1}`, nil, "hook", "session-start", "claude")
+	if code != 0 || !strings.Contains(errOut, "HOOK_PAYLOAD_DRIFT") {
+		t.Fatalf("expected initial drift fail-open, got %d out=%q err=%q", code, out, errOut)
+	}
+	code, out, errOut = runCLIWithInput(t, bin, repoDir, cliHome, `{"bad_key":1}`, nil, "hook", "session-start", "claude")
+	if code != 0 || !strings.Contains(out, "BREAKER_OPEN") {
+		t.Fatalf("expected second call short-circuited by BREAKER_OPEN, got %d out=%q err=%q", code, out, errOut)
+	}
+	validPayload, _ := json.Marshal(map[string]any{"cwd": repoDir, "hook_event_name": "SessionStart", "source": "startup", "session_id": "s1"})
+	code, out, errOut = runCLIWithInput(t, bin, repoDir, cliHome, string(validPayload), nil, "hook", "session-start", "claude")
+	if code != 0 || strings.Contains(out, "BREAKER_OPEN") {
+		t.Fatalf("expected valid payload to reset drift breaker, got %d out=%q err=%q", code, out, errOut)
 	}
 
-	// ResetRepoBreakers clears it cleanly.
-	if n := health.ResetRepoBreakers(homeDir, repoDir, "test reset"); n != 1 {
-		t.Fatalf("expected 1 breaker cleared, got %d", n)
+	// Doctor pass resets an open breaker via CLI.
+	code, _, _ = runCLIWithInput(t, bin, repoDir, cliHome, `{"bad_key":1}`, nil, "hook", "session-start", "gemini")
+	if code != 0 {
+		t.Fatalf("expected gemini drift fail-open")
 	}
-	if open, _, _ := health.CheckBreaker(homeDir, repoDir, "gemini", "0.1.0", "git version 2.54.0"); open {
-		t.Fatalf("expected breaker closed after ResetRepoBreakers")
+	code, out, errOut = runCLIWithInput(t, bin, repoDir, cliHome, "", nil, "doctor", "--json")
+	if code != 0 {
+		t.Fatalf("expected doctor pass to reset breaker, got %d (%s / %s)", code, out, errOut)
+	}
+	if open, _, _ := health.CheckBreaker(cliHome, repoDir, "gemini", "dev", gitwt.GitVersion()); open {
+		t.Fatalf("expected doctor pass to close gemini breaker")
+	}
+
+	// bypass off resets an open breaker via CLI.
+	code, _, _ = runCLIWithInput(t, bin, repoDir, cliHome, `{"bad_key":1}`, nil, "hook", "session-start", "codex")
+	if code != 0 {
+		t.Fatalf("expected codex drift fail-open")
+	}
+	code, out, errOut = runCLIWithInput(t, bin, repoDir, cliHome, "", nil, "bypass", "off", "--project", "--json")
+	if code != 0 {
+		t.Fatalf("expected bypass off to succeed, got %d (%s / %s)", code, out, errOut)
+	}
+	if open, _, _ := health.CheckBreaker(cliHome, repoDir, "codex", "dev", gitwt.GitVersion()); open {
+		t.Fatalf("expected bypass off to close codex breaker")
 	}
 }
 
-// Intent: ARBO-42 Part 1 item 7 - fallback classification keeps safety guards strictly fallback_safe=false.
+// Intent: ARBO-42 Part 1 item 7 - fallback classification keeps real safety-guard codes strictly fallback_safe=false
+// and real daemon/integration drift codes fallback_safe=true and breaker-eligible.
 func TestFallbackClassification(t *testing.T) {
 	mustStop := []string{
 		"LIVE_KEY_BLOCKED",
 		"LEASE_CHANGED",
 		"LEASE_REPLACE_FAILED",
-		"STALE_LEASE",
 		"WORKTREE_DIRTY",
+		"WORKTREE_UNPUSHED_COMMITS",
 		"WORKTREE_REMOVE_FAILED",
+		"WORKTREE_GIT_CHECK_FAILED",
 		"DEP_UNLINK_FAILED",
 		"DEP_UNSAFE_TARGET",
-		"UNVERIFIED_CLEANUP",
 	}
 	for _, code := range mustStop {
 		cls := aperr.Classify(code)
@@ -255,10 +352,18 @@ func TestFallbackClassification(t *testing.T) {
 
 	mustFailOpen := []string{
 		"HOOK_PAYLOAD_DRIFT",
+		"HOOK_PAYLOAD_INVALID",
+		"HOOK_PANIC",
 		"HOOK_TIMEOUT",
 		"GIT_CONTRACT_DRIFT",
 		"DEP_TIER1_DRIFT",
 		"STARTUP_FAILED",
+		"DAEMON_START_TIMEOUT",
+		"DAEMON_LOCK_TIMEOUT",
+		"DAEMON_SPAWN_FAILED",
+		"DAEMON_RPC_FAILED",
+		"DAEMON_ERROR",
+		"PROXY_BIND_FAILED",
 		"BYPASSED",
 		"BREAKER_OPEN",
 	}
@@ -295,5 +400,37 @@ func TestFallbackClassification(t *testing.T) {
 		if _, ok := env.Details[k]; !ok {
 			t.Fatalf("expected details.%s in error JSON, got %v", k, env.Details)
 		}
+	}
+}
+
+// Intent: ARBO-42 Part 1 item 4 - upgrading the previous managed post-checkout hook succeeds cleanly
+// without INTEGRATION_CONFLICT, does not exit early, and preserves user lines after the managed block.
+func TestGitPostCheckoutUpgradeAndFallthrough(t *testing.T) {
+	repo := t.TempDir()
+	runGitClean(t, repo, "init", "-b", "main")
+	hooksDir := filepath.Join(repo, ".git", "hooks")
+	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldHook := "#!/bin/sh\n# arboveil:start\nif command -v arboveil >/dev/null 2>&1; then\n  arboveil hook post-checkout \"$@\"\nfi\n# arboveil:end\necho after-block\n"
+	hookPath := filepath.Join(hooksDir, "post-checkout")
+	mustWriteFile(t, hookPath, oldHook)
+
+	if _, err := onboarding.Integrate(repo, []string{"git"}); err != nil {
+		t.Fatalf("expected old managed post-checkout block to upgrade cleanly, got: %v", err)
+	}
+	b, err := os.ReadFile(hookPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(b)
+	if !strings.Contains(text, "ARBOVEIL_DISABLE") {
+		t.Fatalf("expected upgraded hook to check ARBOVEIL_DISABLE, got:\n%s", text)
+	}
+	if strings.Contains(text, "exit 0") {
+		t.Fatalf("upgraded hook must not exit 0 and skip user lines after the block:\n%s", text)
+	}
+	if !strings.Contains(text, "echo after-block") {
+		t.Fatalf("expected user line after block to be preserved:\n%s", text)
 	}
 }

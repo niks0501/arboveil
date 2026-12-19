@@ -261,7 +261,7 @@ func (r *Runner) cmdDoctor(ctx context.Context, args []string) error {
 	}
 	checks = append(checks, healthItem)
 
-	// Per captain selection (auto-breaker): passing doctor resets open breakers for this repo.
+	// Passing doctor resets open breakers for this repo.
 	if !hasFail && repoRoot != "" && openCount > 0 {
 		health.ResetRepoBreakers(r.HomeDir, repoRoot, "doctor passed")
 	}
@@ -316,6 +316,7 @@ func probePackageManagers(ctx context.Context, repoRoot string) (string, bool) {
 		}
 		pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		cmd := exec.CommandContext(pctx, bin, "--version")
+		cmd.Dir = os.TempDir()
 		out, cerr := cmd.CombinedOutput()
 		cancel()
 		if cerr != nil {

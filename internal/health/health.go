@@ -3,6 +3,7 @@ package health
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -17,7 +18,7 @@ const (
 	EnvDisable = "ARBOVEIL_DISABLE"
 
 	maxFailureHistory = 50
-	// AutoBreakerMode is the active circuit-breaker policy selected by the captain.
+	// AutoBreakerMode auto-pauses a failing repo/harness until version update, valid drift payload, doctor pass, or bypass off.
 	AutoBreakerMode = "auto-breaker"
 )
 
@@ -126,6 +127,39 @@ func WriteBypass(path string, rec BypassRecord) error {
 		rec.Source = "manual"
 	}
 	return writeJSONAtomic(path, rec)
+}
+
+// EnsureLocalIgnore guarantees <repoRoot>/.arboveil/bypass.json is ignored locally via
+// .git/info/exclude when .gitignore does not already ignore it, keeping tracked files untouched.
+func EnsureLocalIgnore(repoRoot string) {
+	if repoRoot == "" {
+		return
+	}
+	check := exec.Command("git", "check-ignore", "-q", ".arboveil/bypass.json")
+	check.Dir = repoRoot
+	if err := check.Run(); err == nil {
+		return
+	}
+	wt, err := gitwt.Detect(repoRoot)
+	if err != nil || wt.GitCommonDir == "" {
+		return
+	}
+	excludePath := filepath.Join(wt.GitCommonDir, "info", "exclude")
+	_ = os.MkdirAll(filepath.Dir(excludePath), 0o755)
+	existing, _ := os.ReadFile(excludePath)
+	for _, line := range strings.Split(strings.ReplaceAll(string(existing), "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == ".arboveil/" || trimmed == ".arboveil" || trimmed == "/.arboveil/" || trimmed == "/.arboveil" {
+			return
+		}
+	}
+	var buf strings.Builder
+	buf.Write(existing)
+	if len(existing) > 0 && !strings.HasSuffix(string(existing), "\n") {
+		buf.WriteByte('\n')
+	}
+	buf.WriteString(".arboveil/\n")
+	_ = os.WriteFile(excludePath, []byte(buf.String()), 0o644)
 }
 
 // ClearBypass removes a bypass file if it exists.
@@ -337,6 +371,37 @@ func versionChanged(stamped, current string) bool {
 		return false
 	}
 	return stamped != current
+}
+
+// RecordSuccess resets consecutive failure count (and closes any open breaker) for (repoRoot, harness).
+func RecordSuccess(homeDir, repoRoot, harness string) {
+	if homeDir == "" {
+		return
+	}
+	h := LoadHealth(homeDir)
+	key := breakerKey(RepoKey(repoRoot), harness)
+	if _, ok := h.Breakers[key]; !ok {
+		return
+	}
+	delete(h.Breakers, key)
+	_ = SaveHealth(homeDir, h)
+}
+
+// ResetBreaker closes a single (repoRoot, harness) breaker entry with a reason.
+func ResetBreaker(homeDir, repoRoot, harness, why string) bool {
+	if homeDir == "" {
+		return false
+	}
+	h := LoadHealth(homeDir)
+	key := breakerKey(RepoKey(repoRoot), harness)
+	if _, ok := h.Breakers[key]; !ok {
+		return false
+	}
+	delete(h.Breakers, key)
+	h.LastResetAt = time.Now().UTC().Format(time.RFC3339)
+	h.LastResetWhy = why
+	_ = SaveHealth(homeDir, h)
+	return true
 }
 
 // ResetRepoBreakers clears open breakers for a single repo (used by passing doctor and project bypass off).

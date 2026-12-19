@@ -104,6 +104,7 @@ func (r *Runner) cmdBypass(args []string) error {
 				return aperr.New("NOT_A_GIT_REPO", "--project requires running inside a git repository", "arboveil bypass on --global --json")
 			}
 			path = health.ProjectBypassPath(repoRoot)
+			health.EnsureLocalIgnore(repoRoot)
 		} else {
 			path = health.GlobalBypassPath(r.HomeDir)
 		}

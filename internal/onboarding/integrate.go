@@ -13,16 +13,13 @@ import (
 )
 
 const (
-	settings  = ".claude/settings.json"
-	extension = ".pi/extensions/arboveil.ts"
-	gitBody   = `if [ "${ARBOVEIL_DISABLE:-0}" = "1" ]; then
-  exit 0
-fi
-if command -v arboveil >/dev/null 2>&1; then
-  arboveil hook post-checkout "$@" || {
-    echo "arboveil: post-checkout hook failed open; continuing git checkout" >&2
-    exit 0
-  }
+	settings   = ".claude/settings.json"
+	extension  = ".pi/extensions/arboveil.ts"
+	oldGitBody = `if command -v arboveil >/dev/null 2>&1; then
+  arboveil hook post-checkout "$@"
+fi`
+	gitBody = `if [ "${ARBOVEIL_DISABLE:-0}" != "1" ] && command -v arboveil >/dev/null 2>&1; then
+  arboveil hook post-checkout "$@" || echo "arboveil: post-checkout hook failed open; continuing git checkout" >&2
 fi`
 )
 
@@ -124,7 +121,7 @@ func Integrate(repo string, harnesses []string) (*IntegrateResult, error) {
 			if base == nil {
 				base = []byte("#!/bin/sh\n")
 			}
-			c.after, err = marked(base, gitStartMarker, gitEndMarker, gitBody)
+			c.after, err = markedUpgrade(base, gitStartMarker, gitEndMarker, gitBody, oldGitBody)
 			c.mode |= 0111
 		}
 		if err != nil {
@@ -139,6 +136,28 @@ func Integrate(repo string, harnesses []string) (*IntegrateResult, error) {
 		res.FilesWritten = append(res.FilesWritten, c.name)
 	}
 	return res, nil
+}
+
+func markedUpgrade(before []byte, start, end, body string, staleBodies ...string) ([]byte, error) {
+	block := start + "\n" + strings.TrimSpace(body) + "\n" + end
+	text := string(before)
+	normalized := strings.ReplaceAll(text, "\r\n", "\n")
+	if strings.Contains(text, start) || strings.Contains(text, end) {
+		if strings.Count(text, start) != 1 || strings.Count(text, end) != 1 {
+			return nil, aperr.New("INTEGRATION_CONFLICT", "modified or incomplete block: "+start, "review existing instructions before integrating")
+		}
+		if strings.Contains(normalized, block) {
+			return before, nil
+		}
+		for _, old := range staleBodies {
+			oldBlock := start + "\n" + strings.TrimSpace(old) + "\n" + end
+			if strings.Contains(normalized, oldBlock) {
+				return []byte(strings.Replace(normalized, oldBlock, block, 1)), nil
+			}
+		}
+		return nil, aperr.New("INTEGRATION_CONFLICT", "modified or incomplete block: "+start, "review existing instructions before integrating")
+	}
+	return marked(before, start, end, body)
 }
 
 func marked(before []byte, start, end, body string) ([]byte, error) {
@@ -302,7 +321,7 @@ func detectIntegrations(repo string) ([]string, map[string]string) {
 	}
 	if path, err := gitPath(repo); err == nil {
 		if b := read(path); bytes.Contains(b, []byte(gitStartMarker)) {
-			if _, err := marked(b, gitStartMarker, gitEndMarker, gitBody); err == nil {
+			if _, err := markedUpgrade(b, gitStartMarker, gitEndMarker, gitBody, oldGitBody); err == nil {
 				found = append(found, "git")
 			}
 		}

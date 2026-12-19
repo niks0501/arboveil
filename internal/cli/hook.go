@@ -25,6 +25,7 @@ type hookPayload struct {
 	Cwd, WorktreePath, Event, Source, ID string
 	Data                                 map[string]any
 	Invalid                              bool
+	Drift                                bool
 	DriftReason                          string
 	TimedOut                             bool
 }
@@ -62,7 +63,7 @@ func hookTimeout() time.Duration {
 	return defaultHookTimeout
 }
 
-func (r *Runner) cmdHook(ctx context.Context, args []string) error {
+func (r *Runner) cmdHook(ctx context.Context, args []string) (retErr error) {
 	failOpen, args := parseHookFlags(args)
 	if len(args) == 0 {
 		return aperr.New("HOOK_MISSING_EVENT", "hook event name is required", "arboveil hook <session-start|worktree-remove|post-checkout>")
@@ -71,7 +72,7 @@ func (r *Runner) cmdHook(ctx context.Context, args []string) error {
 	rest := args[1:]
 
 	nativeHost := ""
-	harness := "generic"
+	harness := event
 	if event == "session-start" && len(rest) == 1 {
 		switch strings.ToLower(strings.TrimSpace(rest[0])) {
 		case "gemini", "codex", "claude", "antigravity":
@@ -90,17 +91,28 @@ func (r *Runner) cmdHook(ctx context.Context, args []string) error {
 	arbVer := versionString()
 	gitVer := gitwt.GitVersion()
 
-	// Check env kill switch, manual bypass, and auto-breaker before doing work.
-	if eff := health.CheckBypass(r.HomeDir, repoRoot); eff.Bypassed {
-		r.emitHookFallback(event, nativeHost, "BYPASSED", eff.Reason, false)
+	handleErr := func(err error) error {
+		ae := aperr.From(err)
+		cls := aperr.Classify(ae.Code)
+		cleanMsg := r.Masker.Scrub(ae.Reason)
+		health.RecordFailure(r.HomeDir, repoRoot, harness, ae.Code, cleanMsg, arbVer, gitVer, r.Masker)
+		// Safety guards (fallback_safe: false) never fail open, even when --fail-open is enabled.
+		if !failOpen || !cls.FallbackSafe {
+			return ae
+		}
+		r.emitHookFallback(event, nativeHost, ae.Code, cleanMsg, true)
 		return nil
 	}
-	if open, st, _ := health.CheckBreaker(r.HomeDir, repoRoot, harness, arbVer, gitVer); open {
-		reason := fmt.Sprintf("circuit breaker open (%s)", st.Code)
-		if st.Reason != "" {
-			reason = fmt.Sprintf("circuit breaker open (%s): %s", st.Code, st.Reason)
+
+	defer func() {
+		if rec := recover(); rec != nil {
+			retErr = handleErr(aperr.New("HOOK_PANIC", fmt.Sprintf("hook panicked: %v", rec), "arboveil doctor --json"))
 		}
-		r.emitHookFallback(event, nativeHost, "BREAKER_OPEN", reason, false)
+	}()
+
+	// Check env kill switch and manual bypass before doing work.
+	if eff := health.CheckBypass(r.HomeDir, repoRoot); eff.Bypassed {
+		r.emitHookFallback(event, nativeHost, "BYPASSED", eff.Reason, false)
 		return nil
 	}
 
@@ -108,25 +120,49 @@ func (r *Runner) cmdHook(ctx context.Context, args []string) error {
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	handleErr := func(err error) error {
-		ae := aperr.From(err)
-		cleanMsg := r.Masker.Scrub(ae.Reason)
-		health.RecordFailure(r.HomeDir, repoRoot, harness, ae.Code, cleanMsg, arbVer, gitVer, r.Masker)
-		if !failOpen {
-			return ae
-		}
-		r.emitHookFallback(event, nativeHost, ae.Code, cleanMsg, true)
-		return nil
+	// Never let the circuit breaker short-circuit worktree-remove cleanup.
+	breakerOpen := false
+	var breakerState health.BreakerState
+	if event != "worktree-remove" {
+		breakerOpen, breakerState, _ = health.CheckBreaker(r.HomeDir, repoRoot, harness, arbVer, gitVer)
 	}
 
 	var payload hookPayload
-	if event == "session-start" || event == "worktree-remove" {
-		readLimit := timeout
-		if readLimit > 2*time.Second {
-			readLimit = 2 * time.Second
+	payloadRead := false
+	readPayload := func() {
+		if payloadRead {
+			return
 		}
-		payload = readHookPayloadWithTimeout(r.Stdin, r.IsTTY, readLimit, nativeHost)
+		payloadRead = true
+		if event == "session-start" || event == "worktree-remove" {
+			readLimit := timeout
+			if readLimit > 2*time.Second {
+				readLimit = 2 * time.Second
+			}
+			payload = readHookPayloadWithTimeout(r.Stdin, r.IsTTY, readLimit, nativeHost)
+		}
 	}
+
+	if breakerOpen {
+		// If a harness update fixed a drifted payload, re-validate stdin and close the breaker automatically.
+		if breakerState.Code == "HOOK_PAYLOAD_DRIFT" && event == "session-start" {
+			readPayload()
+			if !payload.TimedOut && !payload.Invalid {
+				health.ResetBreaker(r.HomeDir, repoRoot, harness, "valid payload received")
+				breakerOpen = false
+			}
+		}
+		if breakerOpen {
+			reason := fmt.Sprintf("circuit breaker open (%s)", breakerState.Code)
+			if breakerState.Reason != "" {
+				reason = fmt.Sprintf("circuit breaker open (%s): %s", breakerState.Code, breakerState.Reason)
+			}
+			r.emitHookFallback(event, nativeHost, "BREAKER_OPEN", reason, false)
+			return nil
+		}
+	}
+
+	readPayload()
 
 	if payload.TimedOut {
 		return handleErr(aperr.New("HOOK_TIMEOUT", "hook stdin read timed out", "arboveil doctor --json"))
@@ -136,7 +172,11 @@ func (r *Runner) cmdHook(ctx context.Context, args []string) error {
 		if reason == "" {
 			reason = "hook stdin JSON did not match expected schema"
 		}
-		return handleErr(aperr.New("HOOK_PAYLOAD_DRIFT", reason, "arboveil doctor --json"))
+		code := "HOOK_PAYLOAD_INVALID"
+		if payload.Drift {
+			code = "HOOK_PAYLOAD_DRIFT"
+		}
+		return handleErr(aperr.New(code, reason, "arboveil doctor --json"))
 	}
 
 	if event == "session-start" && len(rest) > 0 {
@@ -148,6 +188,7 @@ func (r *Runner) cmdHook(ctx context.Context, args []string) error {
 		}); err != nil {
 			return handleErr(err)
 		}
+		health.RecordSuccess(r.HomeDir, repoRoot, harness)
 		return nil
 	}
 
@@ -182,12 +223,18 @@ func (r *Runner) cmdHook(ctx context.Context, args []string) error {
 	if err != nil {
 		return handleErr(err)
 	}
+	health.RecordSuccess(r.HomeDir, repoRoot, harness)
 	return nil
 }
 
 func (r *Runner) runWithHookTimeout(ctx context.Context, fn func() error) error {
 	ch := make(chan error, 1)
 	go func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				ch <- aperr.New("HOOK_PANIC", fmt.Sprintf("hook panicked: %v", rec), "arboveil doctor --json")
+			}
+		}()
 		ch <- fn()
 	}()
 	select {
@@ -400,6 +447,8 @@ func validRemoval(cwd, target string, p hookPayload) bool {
 }
 
 // A timed-out or truncated pipe is not the same as an intentional empty stdin.
+// Invalid JSON, truncated pipes and duplicate keys report HOOK_PAYLOAD_INVALID (not 1-strike drift),
+// while valid JSON with missing, wrong-typed or case-drifted expected keys reports HOOK_PAYLOAD_DRIFT.
 func readHookPayloadWithTimeout(stdin io.Reader, isTTY bool, timeout time.Duration, nativeHost string) hookPayload {
 	if stdin == nil || isTTY {
 		return hookPayload{}
@@ -420,27 +469,27 @@ func readHookPayloadWithTimeout(stdin io.Reader, isTTY bool, timeout time.Durati
 		return hookPayload{TimedOut: true}
 	}
 	if raw == nil || len(raw) > limit {
-		return hookPayload{Invalid: true, DriftReason: "hook stdin exceeded size limit or failed to read"}
+		return hookPayload{Invalid: true, Drift: false, DriftReason: "hook stdin exceeded size limit or failed to read"}
 	}
 	if len(strings.TrimSpace(string(raw))) == 0 {
 		return hookPayload{}
 	}
 	m, ok := onboarding.DecodeObject(raw)
 	if !ok {
-		return hookPayload{Invalid: true, DriftReason: "hook stdin is not a valid JSON object"}
+		return hookPayload{Invalid: true, Drift: false, DriftReason: "hook stdin is not a valid JSON object"}
 	}
 	p := hookPayload{Data: m}
 	fields := map[string]*string{"cwd": &p.Cwd, "worktree_path": &p.WorktreePath, "hook_event_name": &p.Event, "session_id": &p.ID, "source": &p.Source}
 	for name, dest := range fields {
 		for key := range m {
 			if key != name && strings.EqualFold(key, name) {
-				return hookPayload{Invalid: true, DriftReason: fmt.Sprintf("hook payload key casing drifted for %q (got %q)", name, key)}
+				return hookPayload{Invalid: true, Drift: true, DriftReason: fmt.Sprintf("hook payload key casing drifted for %q (got %q)", name, key)}
 			}
 		}
 		if val, set := m[name]; set {
 			s, ok := val.(string)
 			if !ok || strings.TrimSpace(s) == "" {
-				return hookPayload{Invalid: true, DriftReason: fmt.Sprintf("hook payload field %q must be a non-empty string", name)}
+				return hookPayload{Invalid: true, Drift: true, DriftReason: fmt.Sprintf("hook payload field %q must be a non-empty string", name)}
 			}
 			*dest = s
 		}
@@ -448,10 +497,10 @@ func readHookPayloadWithTimeout(stdin io.Reader, isTTY bool, timeout time.Durati
 	// Detect missing expected path keys on non-empty payloads.
 	if nativeHost == "antigravity" {
 		if _, hasWS := m["workspacePaths"]; !hasWS && p.Cwd == "" {
-			return hookPayload{Invalid: true, DriftReason: "antigravity hook payload missing workspacePaths and cwd"}
+			return hookPayload{Invalid: true, Drift: true, DriftReason: "antigravity hook payload missing workspacePaths and cwd"}
 		}
 	} else if p.Cwd == "" && p.WorktreePath == "" {
-		return hookPayload{Invalid: true, DriftReason: "hook payload missing expected path key (cwd or worktree_path)"}
+		return hookPayload{Invalid: true, Drift: true, DriftReason: "hook payload missing expected path key (cwd or worktree_path)"}
 	}
 	return p
 }
