@@ -1,0 +1,99 @@
+[
+  {
+    "version": "v0.2.0", "previous": "v0.1.0", "sha": "9c894b46eb8d187d9d26d568944e844ed80d5bf1",
+    "publishedAt": "2026-12-19T12:49:21Z", "prerelease": false,
+    "notes": [14, 15, 16, 17, 19, 18, 20, 21, 22, 23, 24, 25, 26],
+    "commits": [
+      {"sha": "1307e67f72f79096f30cdb5471dc877bd3e4f8fc", "pr": 14, "changes": [{"id": "publish-context"}]},
+      {"sha": "312881297faafcbe4d502dd5056f370f45f357da", "pr": 15, "changes": [{"id": "agent-skills"}]},
+      {"sha": "9ba385b2fd081c60939e6033186b75cc36a25e46", "pr": 16, "changes": [{"id": "actions-node-24"}]},
+      {"sha": "3ad9fdc30b5ab14e3e417f61b287559887b19bde", "pr": 17, "changes": [{"id": "trusted-startup"}]},
+      {"sha": "bd2e95a1ed23c2d8ebdef7e78ae30361f0b567d1", "pr": 19, "changes": [{"id": "trace-privacy"}]},
+      {"sha": "9b9568686f592a1ff79168ec99811194065c0b6a", "pr": 18, "changes": [{"id": "removal-checks"}]},
+      {"sha": "4c83d55e69ba35cda55c6f5fbc0cbf547430495f", "pr": 20, "changes": [{"id": "codex-approval"}]},
+      {"sha": "3a3aa3044fee4140265c4a98efc4794de6080b17", "pr": 21, "changes": [{"id": "recovery"}]},
+      {"sha": "d1f2c1a7a3061b86350c426ee1c6ab4b9574d220", "pr": 22, "changes": [{"id": "hot-reload"}]},
+      {"sha": "ccd9fcd40b779cfe5009844c5bd9d1baf13a03af", "pr": 23, "changes": [{"id": "webhook-privacy"}]},
+      {"sha": "8cd9040c6e2227f507cc753b60f84ce086b56bf7", "pr": 24, "changes": [{"id": "idle-teardown"}]},
+      {"sha": "1aa6a62e085fd004293802e9d656177fb72c2423", "pr": 25, "changes": [{"id": "lease-collisions"}]},
+      {"sha": "9c894b46eb8d187d9d26d568944e844ed80d5bf1", "pr": 26, "changes": [{"id": "agent-preflight"}]}
+    ]
+  },
+  {
+    "version": "v0.1.0", "previous": null, "sha": "fe7139c09b4cc934e2a5a60075cc4461fa700662",
+    "publishedAt": "2026-12-18T18:43:06Z", "prerelease": false,
+    "notes": [1, 2, 3, 6, 5, 4, 8, 7, 9, 11, 12, 13, 10],
+    "commits": [
+      {"sha": "644de822b61a881677d544755704acd585242938", "pr": null, "changes": [{"id": "project-scope"}]},
+      {"sha": "a0202130264af2237f5d53645cef20d1efaa6d1e", "pr": 1, "changes": [
+        {"id": "project-setup", "paths": ["README.md", "internal/config/", "internal/onboarding/", "internal/shell/", "internal/gitwt/"]},
+        {"id": "json-cli", "paths": ["cmd/", "go.mod", "go.sum", "internal/cli/cli.go", "internal/aperr/"]},
+        {"id": "lease-registry", "paths": ["internal/daemon/", "internal/state/"]},
+        {"id": "proxy-routing", "paths": ["internal/proxy/"]},
+        {"id": "service-lifecycle", "paths": ["internal/supervisor/"]},
+        {"id": "run-command", "paths": ["internal/cli/cli.go"]},
+        {"id": "runtime-cleanup", "paths": ["internal/cli/cli.go", "internal/daemon/daemon.go"]},
+        {"id": "flight-recorder", "paths": ["internal/proxy/proxy.go", "internal/cli/cli.go"]},
+        {"id": "environment-guards", "paths": ["internal/envfile/", "internal/redact/"]},
+        {"id": "dependencies", "paths": ["internal/deps/"]},
+        {"id": "database-copies", "paths": ["internal/db/"]},
+        {"id": "side-effects", "paths": ["internal/sink/"]},
+        {"id": "redis-storage", "paths": ["internal/state/state.go", "internal/daemon/daemon.go"]},
+        {"id": "fixture-tests", "paths": [".github/workflows/ci.yml", "internal/cli/e2e_test.go", "internal/cli/e2e_windows_test.go", "testdata/"]}
+      ]},
+      {"sha": "a77d3e2d17c627dc6d5306f32e33b6a34ffa6893", "pr": 2, "changes": [{"id": "readme-art"}]},
+      {"sha": "d9c08e11f6ab458ddb62c703f0324f6902148b21", "pr": 3, "changes": [
+        {"id": "warm-start", "paths": ["README.md", "internal/cli/runtime.go", "internal/cli/e2e_test.go", "internal/cli/cli.go", "internal/daemon/hydrate.go", "internal/daemon/session.go", "internal/supervisor/", "internal/shell/", "internal/envfile/load.go"]},
+        {"id": "status-snapshots", "paths": ["internal/cli/fleet.go", "internal/cli/observe.go", "internal/daemon/fleet.go", "internal/daemon/fleet_test.go", "internal/gitwt/"]},
+        {"id": "daemon-recovery", "paths": ["internal/daemon/daemon.go", "internal/daemon/client.go", "internal/daemon/idle_test.go", "internal/daemon/lock_unix.go", "internal/daemon/lock_windows.go", "internal/sink/", "internal/state/"]},
+        {"id": "database-targets", "paths": ["internal/cli/database.go", "internal/cli/clean.go", "internal/db/", "internal/config/", "internal/daemon/hydrate.go"]},
+        {"id": "machine-port", "paths": ["internal/config/", "internal/cli/daemon.go", "internal/proxy/proxy.go", "internal/proxy/proxy_test.go"]},
+        {"id": "retired-ports", "paths": ["internal/cli/runtime.go", "internal/envfile/envfile.go"]},
+        {"id": "pool-eviction", "paths": ["internal/deps/", "internal/cli/fleet.go"]},
+        {"id": "doctor-checks", "paths": ["internal/cli/doctor.go", "internal/cli/diagnostics_test.go", "internal/cli/onboarding.go", "internal/onboarding/"]},
+        {"id": "latency-tests", "paths": [".github/workflows/ci.yml", "internal/cli/latency_test.go", "internal/proxy/latency_test.go"]}
+      ]},
+      {"sha": "61c8695353ee6889b4c496681e7b8f54182f3111", "pr": 6, "changes": [
+        {"id": "project-hooks", "paths": ["README.md", "internal/cli/clean.go", "internal/cli/cli.go", "internal/cli/hook.go", "internal/cli/runtime.go", "internal/cli/part3_e2e_test.go", "internal/onboarding/"]},
+        {"id": "monorepo-inspect", "paths": ["internal/onboarding/"]},
+        {"id": "worktree-launcher", "paths": ["internal/cli/wt.go", "internal/gitwt/", "internal/cli/part3_e2e_test.go"]}
+      ]},
+      {"sha": "3f682fe541d61e150116a180d55a5aef3095242f", "pr": 5, "changes": [
+        {"id": "state-boundary", "paths": ["internal/"]},
+        {"id": "vet", "paths": [".github/workflows/ci.yml"]}
+      ]},
+      {"sha": "5bbb0e1246dcb03a8a7a460e1fbacfb87cd55cb2", "pr": 4, "changes": [
+        {"id": "archives", "paths": [".github/workflows/release.yml"]},
+        {"id": "manifest-templates", "paths": ["docs/packaging/"]}
+      ]},
+      {"sha": "afdc2cda653601c4f659b0b83b3b0a847317a22d", "pr": 8, "changes": [{"id": "stop-errors"}]},
+      {"sha": "def90fe846c836ee8b4e2c74315d258397561e86", "pr": 7, "changes": [
+        {"id": "sleep-wake", "paths": ["README.md", "internal/cli/sleep_test.go", "internal/config/", "internal/daemon/preview.go", "internal/daemon/session.go", "internal/daemon/daemon.go", "internal/proxy/proxy.go", "internal/supervisor/", "internal/deps/"]},
+        {"id": "fleet-view", "paths": ["internal/cli/fleet.go", "internal/daemon/fleet.go", "internal/proxy/fleet.html", "internal/proxy/fleet.go"]},
+        {"id": "mysql-standby", "paths": ["internal/daemon/mysql.go", "internal/daemon/hydrate.go", "internal/db/standby.go", "internal/db/mysql_test.go"]},
+        {"id": "mysql-clones", "paths": ["internal/cli/database.go", "internal/daemon/internal/state/", "internal/db/clone.go", "internal/db/clone_test.go", "internal/db/db.go"]}
+      ]},
+      {"sha": "55e2ad6bf7248d9e0e78c7e23c7f5cca84c58966", "pr": 9, "changes": [{"id": "git-refresh"}]},
+      {"sha": "2f11a2118748a0c52bf162a30e86e25370e28fce", "pr": 11, "changes": [
+        {"id": "contributor-invariants", "paths": ["README.md"]},
+        {"id": "stale-cleanup-test", "paths": ["internal/daemon/fleet_stale_cleanup_test.go"]}
+      ]},
+      {"sha": "576e8ffe91cea295f77e42c0a0d86e8c1091ad20", "pr": 12, "changes": [
+        {"id": "version-stamp", "paths": ["internal/cli/", ".github/workflows/release.yml"]},
+        {"id": "license", "paths": ["LICENSE", "docs/packaging/homebrew/", "docs/packaging/scoop/"]},
+        {"id": "installation", "paths": ["README.md", "docs/packaging/README.md"]},
+        {"id": "npm-launcher", "paths": ["npm/", ".github/workflows/release.yml"]},
+        {"id": "cross-builds", "paths": [".github/workflows/ci.yml"]}
+      ]},
+      {"sha": "2767ef6a023fd076e1343ec5ffcd5303a9277288", "pr": 13, "changes": [
+        {"id": "json-contracts", "paths": ["docs/schemas/", "internal/onboarding/"]},
+        {"id": "schema-tests", "paths": ["go.mod", "go.sum", "internal/cli/schemas_test.go"]}
+      ]},
+      {"sha": "fe7139c09b4cc934e2a5a60075cc4461fa700662", "pr": 10, "changes": [
+        {"id": "macos-tests", "paths": [".github/workflows/ci.yml"]},
+        {"id": "database-tests", "paths": [".github/workflows/ci.yml", "internal/db/postgres_test.go"]},
+        {"id": "postgres-sessions", "paths": ["internal/db/db.go"]}
+      ]}
+    ]
+  }
+]

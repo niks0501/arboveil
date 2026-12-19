@@ -1,0 +1,258 @@
+{
+  "version": "v0.1.0",
+  "date": "2026-12-18",
+  "summary": "The first release runs local previews for parallel Git worktrees. It includes a single binary, configurable data isolation and machine-readable diagnostics.",
+  "upgrade": "No earlier release to migrate. Verify the archive and review project commands before setup. This version predates the URL privacy, removal and branch lease fixes in v0.2.0. Keep secrets out of URLs and verify Git status and database ownership independently.",
+  "entries": [
+    {
+      "id": "project-scope", "category": "Documentation", "title": "Define the project’s purpose",
+      "impact": "The initial README describes an isolated runtime for parallel agents in Git worktrees. This first commit contains no executable code.",
+      "example": "Two agents can work in different checkouts of the same project.", "guide": ""
+    },
+    {
+      "id": "project-setup", "category": "Added", "title": "Inspect and configure a project",
+      "impact": "Inspect detects a project’s stack. Init can write arboveil.toml, and doctor checks setup. Review detected services, setup commands and agent instructions before using a trusted repository.",
+      "example": "arboveil inspect --json", "guide": ""
+    },
+    {
+      "id": "json-cli", "category": "Added", "title": "Run the CLI from scripts",
+      "impact": "A single Go binary supports noninteractive commands. Use --json for machine output and check the exit status, error code, reason and suggested fix instead of parsing terminal text.",
+      "example": "arboveil doctor --json", "guide": "reference/"
+    },
+    {
+      "id": "lease-registry", "category": "Added", "title": "Track worktrees in a local daemon",
+      "impact": "An on-demand daemon records leases in SQLite, coordinates ports and reconciles orphaned worktrees. A lease represents a checkout, not permission to delete arbitrary files.",
+      "example": "arboveil daemon status --json", "guide": "guides/"
+    },
+    {
+      "id": "proxy-routing", "category": "Added", "title": "Route preview traffic by hostname",
+      "impact": "A loopback proxy handles local HTTP, WebSockets, streaming and hot reload. Open the returned origin or prefix the host with a service name. When several services handle hot reload, use an explicit service in this release.",
+      "example": "arboveil status --json", "guide": "guides/"
+    },
+    {
+      "id": "service-lifecycle", "category": "Added", "title": "Start, check and stop service trees",
+      "impact": "Services run under Windows Job Objects or POSIX process groups. HTTP, TCP or log pattern probes gate readiness. A ready process still needs an application check.",
+      "example": "arboveil up --json", "guide": ""
+    },
+    {
+      "id": "run-command", "category": "Added", "title": "Run one command with worktree settings",
+      "impact": "Exec prepares the worktree and runs a child process with the merged environment. Put child arguments after --. Review setup hooks first and check exit_code in JSON results.",
+      "example": "arboveil exec --json -- node --version", "guide": "reference/"
+    },
+    {
+      "id": "runtime-cleanup", "category": "Added", "title": "Separate shutdown from resource cleanup",
+      "impact": "Down stops services without deleting the checkout. Clean can run hooks, drop isolated data, unlink managed dependencies and retire the lease. Verify the target and save needed data before cleanup.",
+      "example": "Check the current lease with arboveil status --json.", "guide": "limits/"
+    },
+    {
+      "id": "flight-recorder", "category": "Added", "title": "Investigate requests and service errors",
+      "impact": "Read service logs and up to 200 recent traces per worktree. Error traces can include backend output. This release can retain unsanitized query strings, so use disposable inputs only.",
+      "example": "arboveil trace --errors --json", "guide": "troubleshooting/"
+    },
+    {
+      "id": "environment-guards", "category": "Security", "title": "Prepare local environment files and check credentials",
+      "impact": "Rewrite origins and prefixes while preserving environment file formatting. Live-key checks and output redaction reduce exposure, but project commands still inherit the shell environment. This is not a sandbox.",
+      "example": "block_live_keys = true", "guide": "limits/"
+    },
+    {
+      "id": "dependencies", "category": "Added", "title": "Reuse installed dependencies",
+      "impact": "Auto mode can use package stores, filesystem clones or a read-only pool with local writable caches. Windows uses alternatives to copy-on-write. Let Arboveil unlink junctions; never remove them recursively.",
+      "example": "strategy = \"auto\"", "guide": "guides/"
+    },
+    {
+      "id": "database-copies", "category": "Added", "title": "Provision disposable databases",
+      "impact": "Opt in to SQLite backup, PostgreSQL template or MySQL copies. Database isolation defaults to off. Verify the returned target before writing or resetting it. Avoid branches that normalize to the same label in this version.",
+      "example": "mode = \"sqlite-backup\"", "guide": "guides/"
+    },
+    {
+      "id": "side-effects", "category": "Added", "title": "Capture local mail and webhooks",
+      "impact": "Local SMTP and webhook endpoints feed a worktree inbox when the application uses them. Inspect captured messages without sending real mail. The endpoints cannot prevent other outbound requests.",
+      "example": "arboveil inbox --json", "guide": "guides/"
+    },
+    {
+      "id": "redis-storage", "category": "Added", "title": "Separate cache indices and storage paths",
+      "impact": "Configured projects can assign a worktree-specific storage directory and one of 15 Redis indices. This does not provision separate Redis servers.",
+      "example": "redis_isolate = true", "guide": "limits/"
+    },
+    {
+      "id": "fixture-tests", "category": "Testing", "title": "Exercise parallel previews with sample projects",
+      "impact": "CI and end-to-end tests cover local workflows with Node and Laravel-style fixtures. These checks change no installed behavior and do not certify every host combination.",
+      "example": "The Node fixture provides a health endpoint and a failing request.", "guide": "troubleshooting/"
+    },
+    {
+      "id": "readme-art", "category": "Documentation", "title": "Illustrate the runtime in light and dark themes",
+      "impact": "A prism logo and four diagrams show isolation, routing, dependency reuse and the worktree lifecycle. Reference tables replace the capability list without changing runtime behavior.",
+      "example": "Follow the architecture diagram from browser to service.", "guide": "guides/"
+    },
+    {
+      "id": "warm-start", "category": "Performance", "title": "Reuse matching setup and start independent services together",
+      "impact": "Warm hydration checks file stamps and up can reuse a matching stack. Independent services start in parallel. Use --fresh-deps when stamps hide changes and --restart for settings a running service has not picked up.",
+      "example": "arboveil up --json", "guide": "guides/"
+    },
+    {
+      "id": "status-snapshots", "category": "Added", "title": "Read scoped status and cached Git checks",
+      "impact": "Status shows the lease, browser profile directory, unread count and recent server errors. Use the profile to separate cookies and close it before cleanup. The worktree list returns cached Git flags; refresh before relying on them.",
+      "example": "arboveil ls --refresh --json", "guide": "reference/"
+    },
+    {
+      "id": "daemon-recovery", "category": "Fixed", "title": "Recover mail ports and keep unread captures available",
+      "impact": "After a restart the daemon can replace occupied SMTP ports. Unread captures prevent idle exit. Listing the inbox marks messages read, so save any evidence you need.",
+      "example": "arboveil inbox --json", "guide": "guides/"
+    },
+    {
+      "id": "database-targets", "category": "Changed", "title": "Verify database targets before replacing or cleaning them",
+      "impact": "Cleanup checks the original connection and configuration rather than storing passwords. Switching branches can replace local data. Use mysql for both legacy MySQL mode names and restore missing connection settings before retrying cleanup.",
+      "example": "arboveil status --json", "guide": "limits/"
+    },
+    {
+      "id": "machine-port", "category": "Changed", "title": "Configure one shared proxy port",
+      "impact": "ARBOVEIL_PROXY_PORT takes precedence over the machine configuration. The project port is only a fallback at startup. Restart the daemon after changing it.",
+      "example": "ARBOVEIL_PROXY_PORT=1355", "guide": "reference/"
+    },
+    {
+      "id": "retired-ports", "category": "Deprecated", "title": "Replace the old environment ports setting",
+      "impact": "Arboveil ignores [env].ports. Use the assigned port in service commands and the actual preview origin in environment rewrites.",
+      "example": "APP_URL = \"${ORIGIN}\"", "guide": "reference/"
+    },
+    {
+      "id": "pool-eviction", "category": "Added", "title": "Bound unused dependency pools",
+      "impact": "Dependency garbage collection can retain recent unused pools and protects live ones. Background cleanup considers age and total size. Review unused resources before removing any.",
+      "example": "The --keep 3 option retains three recent unused pools.", "guide": "limits/"
+    },
+    {
+      "id": "doctor-checks", "category": "Changed", "title": "Distinguish setup failures from warnings",
+      "impact": "Doctor reports actionable problems such as broken junctions and unreachable databases. A wildcard DNS lookup warning alone need not mean the browser cannot resolve a preview.",
+      "example": "arboveil doctor --json", "guide": "troubleshooting/"
+    },
+    {
+      "id": "latency-tests", "category": "Testing", "title": "Check warm command and proxy latency",
+      "impact": "CI checks repeated commands and loopback overhead with timing budgets. These checks do not change the binary or guarantee a particular speed on another machine.",
+      "example": "The list check covers both current and expired Git snapshots.", "guide": "reference/"
+    },
+    {
+      "id": "project-hooks", "category": "Added", "title": "Connect Claude Code, Pi and Git to a project",
+      "impact": "Project integration writes agent guidance and can enable a Pi extension, Claude events or a Git post-checkout hook. Hooks skip unconfigured projects. Review files and commands before enabling execution.",
+      "example": "arboveil inspect --json", "guide": "agents/"
+    },
+    {
+      "id": "monorepo-inspect", "category": "Added", "title": "Detect nested packages",
+      "impact": "Inspect scans nested packages in a monorepo and asks about ambiguous choices instead of treating every setup as unknown.",
+      "example": "arboveil inspect --json", "guide": ""
+    },
+    {
+      "id": "worktree-launcher", "category": "Added", "title": "Create and remove linked checkouts",
+      "impact": "wt new prepares a checkout and returns its path. wt rm checks for local edits and unpushed work, but this version can miss failed Git checks. Verify status independently before considering removal.",
+      "example": "arboveil wt new auth --json", "guide": ""
+    },
+    {
+      "id": "state-boundary", "category": "Maintenance", "title": "Keep state writes inside the daemon",
+      "impact": "A Go package boundary restricts imports of the state writer. Doctor checks state read-only. Existing registry and wire formats stay unchanged.",
+      "example": "arboveil doctor --json", "guide": "reference/"
+    },
+    {
+      "id": "vet", "category": "Testing", "title": "Check the build toolchain and run Go vet",
+      "impact": "CI selects Go from the module, checks required tools and vets the static build on Windows and Ubuntu. This does not change installed behavior.",
+      "example": "go vet ./...", "guide": "install/"
+    },
+    {
+      "id": "archives", "category": "Packaging", "title": "Download a static build with checksums",
+      "impact": "Release packaging produces six archives for Windows, macOS and Linux on amd64 and arm64. Check the matching checksum before extracting a binary.",
+      "example": "Compare the archive digest with SHA256SUMS.", "guide": "install/"
+    },
+    {
+      "id": "manifest-templates", "category": "Packaging", "title": "Prepare Scoop and Homebrew manifests",
+      "impact": "Templates and instructions describe how to use release hashes. Their presence does not mean a package feed is up to date. The binary is unchanged.",
+      "example": "Check the feed’s version against the release tag.", "guide": "install/"
+    },
+    {
+      "id": "stop-errors", "category": "Fixed", "title": "Report process and registry shutdown errors",
+      "impact": "Down reports failed termination or state updates instead of claiming success. The supervisor preserves state for a retry and rejects unsafe process groups. Check what is still running before retrying.",
+      "example": "arboveil status --json", "guide": "troubleshooting/"
+    },
+    {
+      "id": "sleep-wake", "category": "Added", "title": "Sleep idle previews and wake them on demand",
+      "impact": "After 15 idle minutes by default, service processes can stop while routes and data remain. Concurrent routed requests share a restart. Explicit shutdown disables wake. In this release a failed idle stop can leave misleading status.",
+      "example": "idle_sleep = \"0\"", "guide": "guides/"
+    },
+    {
+      "id": "fleet-view", "category": "Added", "title": "See previews together",
+      "impact": "The local proxy serves a fleet page with services, preview states and inbox links. JSON clients can still request routes. Status and ls include preview_state.",
+      "example": "arboveil ls --json", "guide": "guides/"
+    },
+    {
+      "id": "mysql-standby", "category": "Performance", "title": "Keep one migrated MySQL standby ready",
+      "impact": "With a safe migration command, MySQL and MariaDB projects can prepare one spare in the background. A checkout claims it once. A mismatch falls back to normal provisioning.",
+      "example": "Look for database.warm in the hydration result.", "guide": "guides/"
+    },
+    {
+      "id": "mysql-clones", "category": "Changed", "title": "Copy MySQL schema objects and verify lease ownership",
+      "impact": "Direct clones recreate constraints, dependent views and triggers. Reset and cleanup check the lease before changing data. Use migrations for stored routines, external dependencies or different definers.",
+      "example": "Check the database name in arboveil status --json.", "guide": "limits/"
+    },
+    {
+      "id": "git-refresh", "category": "Fixed", "title": "Avoid launching a burst of background Git processes",
+      "impact": "After returning the cached list, the daemon runs background Git checks one at a time and avoids optional index locks. Explicit refresh still waits for current results.",
+      "example": "arboveil ls --refresh --json", "guide": "reference/"
+    },
+    {
+      "id": "contributor-invariants", "category": "Documentation", "title": "Index nine runtime guarantees and their limits",
+      "impact": "The README connects contributor rules to their owners, tests and coverage gaps. It does not change runtime behavior. Later changes in this release add checks beyond that snapshot.",
+      "example": "The isolation rule prioritizes data safety over speed.", "guide": "limits/"
+    },
+    {
+      "id": "stale-cleanup-test", "category": "Testing", "title": "Test cleanup after a branch switch",
+      "impact": "A regression test verifies that cleanup using an old lease cannot tear down the new branch’s resources. Runtime behavior is unchanged.",
+      "example": "Hydrate a replacement branch and check that the old lease is refused.", "guide": "limits/"
+    },
+    {
+      "id": "version-stamp", "category": "Added", "title": "Identify the installed build",
+      "impact": "Release binaries report their version, operating system and architecture. An unstamped local checkout build normally reports dev.",
+      "example": "arboveil version --json", "guide": "install/"
+    },
+    {
+      "id": "license", "category": "Changed", "title": "Publish the MIT license",
+      "impact": "The repository and package templates identify the license for redistribution. The license changes no CLI behavior.",
+      "example": "Read LICENSE in the tagged source.", "guide": "install/"
+    },
+    {
+      "id": "installation", "category": "Documentation", "title": "Document installation choices",
+      "impact": "The README covers archives, package managers and building with Go. This adds guidance, not a guarantee that a particular channel has published the release.",
+      "example": "arboveil --version", "guide": "install/"
+    },
+    {
+      "id": "npm-launcher", "category": "Packaging", "title": "Prepare an npm launcher and platform packages",
+      "impact": "The launcher selects a platform binary. Publishing is conditional and separate from archive availability. Use a verified archive rather than assuming npm has this version.",
+      "example": "Match both OS and CPU to the release archive.", "guide": "install/"
+    },
+    {
+      "id": "cross-builds", "category": "Testing", "title": "Compile all six targets before release",
+      "impact": "Pull requests cross-compile the static binary without publishing it. This changes CI only and does not test a live host on every target.",
+      "example": "The matrix includes Windows arm64.", "guide": "install/"
+    },
+    {
+      "id": "json-contracts", "category": "Added", "title": "Validate scripts against published JSON Schemas",
+      "impact": "The release includes 24 Draft 2020-12 schemas for command outputs and structured errors. Generated agent guidance points to the contracts. Match the schema to the installed version.",
+      "example": "In v0.1.0, up.schema.json requires origin on success.", "guide": "reference/"
+    },
+    {
+      "id": "schema-tests", "category": "Testing", "title": "Check real CLI output and malformed responses",
+      "impact": "Tests compile the schemas, validate command and error output and reject invalid examples. They change no installed behavior.",
+      "example": "TestSchemasCompileAndValidateAllOutputs", "guide": "reference/"
+    },
+    {
+      "id": "macos-tests", "category": "Testing", "title": "Run the test suite on macOS",
+      "impact": "macOS joins Windows and Ubuntu in CI. This does not change the binary or establish live agent support on every architecture.",
+      "example": "Check OS test results separately from cross-builds.", "guide": "limits/"
+    },
+    {
+      "id": "database-tests", "category": "Testing", "title": "Exercise MariaDB and PostgreSQL in CI",
+      "impact": "Linux service containers let database checks run against real servers, including PostgreSQL provisioning, reset and drop. The tests do not change installed behavior.",
+      "example": "A PostgreSQL test recreates a disposable template clone.", "guide": "guides/"
+    },
+    {
+      "id": "postgres-sessions", "category": "Fixed", "title": "Wait for PostgreSQL sessions to close",
+      "impact": "Provisioning ends sessions and waits before template rename or clone. Drops can force sessions closed. Use disposable databases and close competing connections after PG_TERMINATE_TIMEOUT.",
+      "example": "arboveil doctor --json", "guide": "troubleshooting/"
+    }
+  ]
+}
