@@ -6,8 +6,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/cli"
@@ -47,6 +49,7 @@ func TestBypassAndKillSwitch(t *testing.T) {
 	bin := buildTestBinary(t)
 	homeDir := t.TempDir()
 	repoDir := t.TempDir()
+	defer func() { _, _, _ = runCLI(t, bin, repoDir, homeDir, "daemon", "stop") }()
 	runGitClean(t, repoDir, "init", "-b", "main")
 	mustWriteFile(t, filepath.Join(repoDir, "README.md"), "hello\n")
 	runGitClean(t, repoDir, "add", "README.md")
@@ -73,6 +76,12 @@ func TestBypassAndKillSwitch(t *testing.T) {
 	code, out, errOut = runCLIWithInput(t, bin, repoDir, homeDir, "", []string{"ARBOVEIL_DISABLE=1"}, "wt", "new", "feat/blocked", "--json")
 	if code != 1 || !strings.Contains(out, `"code": "BYPASSED"`) {
 		t.Fatalf("expected wt new under ARBOVEIL_DISABLE=1 to fail with BYPASSED, got %d out=%q err=%q", code, out, errOut)
+	}
+	// Read-only commands like ls still run normally under ARBOVEIL_DISABLE=1.
+	lsPort := itoa(pickFreePort(t))
+	code, out, errOut = runCLIWithInput(t, bin, repoDir, homeDir, "", []string{"ARBOVEIL_DISABLE=1", "ARBOVEIL_PROXY_PORT=" + lsPort}, "ls", "--json")
+	if code != 0 || strings.Contains(out, `"bypassed": true`) {
+		t.Fatalf("expected ls under ARBOVEIL_DISABLE=1 to run normally, got %d out=%q err=%q", code, out, errOut)
 	}
 
 	// Project bypass on without a .gitignore must add .arboveil/ to .git/info/exclude so status stays clean.
@@ -253,7 +262,7 @@ func TestAutoBreakerLifecycle(t *testing.T) {
 	homeDir := t.TempDir()
 	repoDir := t.TempDir()
 	runGitClean(t, repoDir, "init", "-b", "main")
-	mustWriteFile(t, filepath.Join(repoDir, "arboveil.toml"), "version = 2\nproject = \"brktest\"\n[deps]\nstrategy = \"none\"\n[database]\nmode = \"none\"\n")
+	mustWriteFile(t, filepath.Join(repoDir, "arboveil.toml"), "version = 2\nproject = \"brktest\"\n[proxy]\nport = "+itoa(pickFreePort(t))+"\n[deps]\nstrategy = \"none\"\n[database]\nmode = \"none\"\n")
 	runGitClean(t, repoDir, "add", "arboveil.toml")
 	runGitClean(t, repoDir, "commit", "-m", "init")
 
@@ -314,6 +323,9 @@ func TestAutoBreakerLifecycle(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("expected gemini drift fail-open")
 	}
+	if open, _, _ := health.CheckBreaker(cliHome, repoDir, "gemini", "dev", gitwt.GitVersion()); !open {
+		t.Fatalf("expected gemini breaker to be open before doctor reset")
+	}
 	code, out, errOut = runCLIWithInput(t, bin, repoDir, cliHome, "", nil, "doctor", "--json")
 	if code != 0 {
 		t.Fatalf("expected doctor pass to reset breaker, got %d (%s / %s)", code, out, errOut)
@@ -326,6 +338,9 @@ func TestAutoBreakerLifecycle(t *testing.T) {
 	code, _, _ = runCLIWithInput(t, bin, repoDir, cliHome, `{"bad_key":1}`, nil, "hook", "session-start", "codex")
 	if code != 0 {
 		t.Fatalf("expected codex drift fail-open")
+	}
+	if open, _, _ := health.CheckBreaker(cliHome, repoDir, "codex", "dev", gitwt.GitVersion()); !open {
+		t.Fatalf("expected codex breaker to be open before bypass off reset")
 	}
 	code, out, errOut = runCLIWithInput(t, bin, repoDir, cliHome, "", nil, "bypass", "off", "--project", "--json")
 	if code != 0 {
@@ -443,4 +458,52 @@ func TestGitPostCheckoutUpgradeAndFallthrough(t *testing.T) {
 	if !strings.Contains(text, "echo after-block") {
 		t.Fatalf("expected user line after block to be preserved:\n%s", text)
 	}
+}
+
+// Intent: f-hook-timeout-detach - short ARBOVEIL_HOOK_TIMEOUT returns exit 0 immediately with
+// "setup continues in the background", does not open the breaker, and detached daemon provisioning still completes.
+func TestHookTimeoutDetachesSetup(t *testing.T) {
+	bin := buildTestBinary(t)
+	homeDir := t.TempDir()
+	repoDir := t.TempDir()
+	defer func() { _, _, _ = runCLI(t, bin, repoDir, homeDir, "daemon", "stop") }()
+
+	runGitClean(t, repoDir, "init", "-b", "main")
+	marker := filepath.Join(t.TempDir(), "done.txt")
+	port := pickFreePort(t)
+	mustWriteFile(t, filepath.Join(repoDir, "arboveil.toml"),
+		"version = 2\nproject = \"detach\"\n[proxy]\nport = "+itoa(port)+"\n[deps]\nstrategy = \"none\"\n[database]\nmode = \"none\"\n[hooks]\npost_hydrate = [\"node -e \\\"setTimeout(()=>require('fs').writeFileSync('"+filepath.ToSlash(marker)+"','ok'), 1200)\\\"\"]\n")
+	runGitClean(t, repoDir, "add", "arboveil.toml")
+	runGitClean(t, repoDir, "commit", "-m", "init")
+
+	// Start daemon ahead of time so the hook hits the slow hydrate step rather than daemon startup.
+	if code, out, errOut := runCLI(t, bin, repoDir, homeDir, "daemon", "start", "--proxy-port", itoa(port), "--json"); code != 0 {
+		t.Fatalf("daemon start failed: %d out=%s err=%s", code, out, errOut)
+	}
+
+	code, out, errOut := runCLIWithInput(t, bin, repoDir, homeDir, "", []string{"ARBOVEIL_HOOK_TIMEOUT=400ms"}, "hook", "session-start", "--json")
+	if code != 0 {
+		t.Fatalf("expected timed-out hook exit 0, got %d out=%q err=%q", code, out, errOut)
+	}
+	if !strings.Contains(out, `"code": "HOOK_TIMEOUT"`) || !strings.Contains(errOut, "setup continues in the background") {
+		t.Fatalf("expected HOOK_TIMEOUT with background message, got out=%q err=%q", out, errOut)
+	}
+	// Must not trip breaker on detached setup client timeout.
+	if open, _, _ := health.CheckBreaker(homeDir, repoDir, "session-start", "dev", gitwt.GitVersion()); open {
+		t.Fatalf("expected detached setup HOOK_TIMEOUT not to open circuit breaker")
+	}
+
+	// Wait for the detached daemon provisioning to finish writing the marker file.
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		if b, err := os.ReadFile(marker); err == nil && string(b) == "ok" {
+			return
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	t.Fatalf("detached setup did not complete after hook returned (marker %s missing)", marker)
+}
+
+func itoa(n int) string {
+	return strconv.Itoa(n)
 }

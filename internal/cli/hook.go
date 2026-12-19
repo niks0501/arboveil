@@ -93,7 +93,6 @@ func (r *Runner) cmdHook(ctx context.Context, args []string) (retErr error) {
 
 	handleErr := func(err error) error {
 		ae := aperr.From(err)
-		cls := aperr.Classify(ae.Code)
 		cleanMsg := r.Masker.Scrub(ae.Reason)
 		// Detached setup continues in the daemon after the hook wait elapses;
 		// do not trip the circuit breaker for a client-wait timeout on setup.
@@ -102,7 +101,7 @@ func (r *Runner) cmdHook(ctx context.Context, args []string) (retErr error) {
 			health.RecordFailure(r.HomeDir, repoRoot, harness, ae.Code, cleanMsg, arbVer, gitVer, r.Masker)
 		}
 		// Safety guards (fallback_safe: false) never fail open, even when --fail-open is enabled.
-		if !failOpen || !cls.FallbackSafe {
+		if !hookShouldFailOpen(ae.Code, failOpen) {
 			return ae
 		}
 		r.emitHookFallback(event, nativeHost, ae.Code, cleanMsg, true)
@@ -232,6 +231,10 @@ func (r *Runner) cmdHook(ctx context.Context, args []string) (retErr error) {
 	return nil
 }
 
+func hookShouldFailOpen(code string, failOpen bool) bool {
+	return failOpen && aperr.Classify(code).FallbackSafe
+}
+
 func (r *Runner) runWithHookTimeout(ctx context.Context, fn func() error) error {
 	ch := make(chan error, 1)
 	go func() {
@@ -256,10 +259,17 @@ func (r *Runner) emitHookFallback(event, nativeHost, code, reason string, warnSt
 		cleanReason = cleanReason[:240] + "..."
 	}
 	if warnStderr {
-		fmt.Fprintf(r.Stderr, "arboveil: hook %s failed open [%s]: %s (mode=harness_default)\n", event, code, cleanReason)
+		suffix := "mode=harness_default"
+		if code == "HOOK_TIMEOUT" && (event == "session-start" || event == "post-checkout") {
+			suffix = "setup continues in the background; mode=harness_default"
+		}
+		fmt.Fprintf(r.Stderr, "arboveil: hook %s failed open [%s]: %s (%s)\n", event, code, cleanReason, suffix)
 	}
 	if nativeHost != "" {
 		msg := fmt.Sprintf("arboveil fallback [%s]: %s; using harness default workflow", code, cleanReason)
+		if code == "HOOK_TIMEOUT" && (event == "session-start" || event == "post-checkout") {
+			msg = fmt.Sprintf("arboveil fallback [%s]: %s; setup continues in the background", code, cleanReason)
+		}
 		switch nativeHost {
 		case "claude", "codex":
 			r.emitJSON(map[string]any{
