@@ -129,13 +129,27 @@ func (r *Runner) cmdDoctor(ctx context.Context, args []string) error {
 	if wt != nil {
 		for _, h := range onboarding.StartupStatus(wt, r.HomeDir) {
 			status := "ok"
+			fix := ""
+			where := "Current checkout"
+			if h.Scope == "main" {
+				where = "Main checkout"
+			}
+			msg := fmt.Sprintf("%s %s: %s, local approval=%t; host loading unknown. %s", where, h.Path, h.State, h.Approved, h.Trust)
 			if h.State == "invalid" || h.State == "unsafe" {
 				status = "fail"
 				hasFail = true
 			} else if !h.Approved && h.State != "missing" {
 				status = "warn"
+			} else if h.Host == "codex" && h.State == "missing" && onboarding.IgnoredLinkedCodexHook(wt) {
+				status = "warn"
+				fix = "arboveil integrate --startup codex"
+				msg = fmt.Sprintf("%s %s: %s, local approval=%t; linked worktree %s is ignored by Codex. %s", where, h.Path, h.State, h.Approved, h.Path, h.Trust)
+			} else if h.Host == "codex" && h.State == "configured" && onboarding.MissingLinkedCodexDir(wt) {
+				status = "warn"
+				fix = "arboveil integrate --startup codex"
+				msg = fmt.Sprintf("%s %s: %s, local approval=%t; linked worktree .codex directory is missing so Codex may skip the project hook layer. %s", where, h.Path, h.State, h.Approved, h.Trust)
 			}
-			checks = append(checks, checkItem{Name: "startup_" + h.Host, Status: status, Message: fmt.Sprintf("Current checkout %s: %s, local approval=%t; host loading unknown. %s", h.Path, h.State, h.Approved, h.Trust)})
+			checks = append(checks, checkItem{Name: "startup_" + h.Host, Status: status, Message: msg, Fix: fix})
 		}
 		if rep, err := onboarding.Inspect(wt.MainRepoPath, r.Masker); err == nil {
 			liveWarnings = rep.LiveKeyWarnings
