@@ -1,4 +1,5 @@
 ---
+import Install from './Install.astro';
 import { repo, slug } from './model.mjs';
 const { stable, edition } = Astro.props;
 const { sample, release, downloads, hostChecks } = edition;
@@ -81,7 +82,9 @@ const rendered = marked.parse(text).replace(/<h2>(.*?)<\/h2>/g, (_, s) => `<h2 i
   </>
 ) : topic === 'install/' ? (
   <>
-    <h1>Choose your archive</h1>
+    <Install {...Astro.props} />
+    <h2 id="archives">Manual archives</h2>
+    <p>For manual updates, verify the new download first, stop Arboveil and replace only your previous manual binary.</p>
     <p>
       Six GitHub builds for {stable}. Check your OS and processor in system settings. Choose amd64 for Intel
       or AMD x64, arm64 for Apple silicon or Windows and Linux on ARM64.

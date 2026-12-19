@@ -84,13 +84,14 @@ On NTFS, package junctions point to the read-only pool, never the main repositor
 
 ## Install
 
-Each tagged release publishes archives for Windows, macOS and Linux on amd64 and arm64, with `SHA256SUMS`, at [GitHub Releases](https://github.com/niks0501/arboveil/releases). Pick one method below. The Scoop, Homebrew and npm channels take effect with the first release that publishes them.
+[Install or update Arboveil](https://niks0501.github.io/arboveil/docs/install/) with a checked PowerShell or POSIX shell command, or use your existing package manager. Run inside the agent’s environment as its user, including on servers. Put the install directory on that user’s or service’s PATH and restart the agent. Update with the same method.
 
-- **GitHub release:** download the archive for your platform, verify it against `SHA256SUMS`, and put `arboveil` (or `arboveil.exe`) on your `PATH`.
-- **Scoop (Windows):** `scoop bucket add arboveil https://github.com/niks0501/scoop-arboveil` then `scoop install arboveil`.
-- **Homebrew (macOS and Linux):** `brew tap niks0501/arboveil` then `brew install arboveil`.
-- **npm (macOS, Linux, Windows):** `npm install -g arboveil`. The launcher installs the binary for your OS and CPU; no Go toolchain is needed.
+- **Scoop (Windows):** with Git, add the bucket once: `scoop bucket add arboveil https://github.com/niks0501/scoop-arboveil`. Install with `scoop install arboveil/arboveil`; update with `scoop update arboveil`.
+- **Homebrew (macOS and Linux):** `brew install niks0501/arboveil/arboveil`; update with `brew upgrade niks0501/arboveil/arboveil`.
+- **Manual:** match your OS and CPU (amd64 or arm64), verify against `SHA256SUMS` at [GitHub Releases](https://github.com/niks0501/arboveil/releases), then extract. Replace only your manual copy when updating.
 - **Go:** `go install github.com/niks0501/arboveil/cmd/arboveil@latest` (requires Go as declared in `go.mod`).
+
+Fresh installs, upgrades from v0.1.0 to v0.2.0 and repeat updates passed with Scoop on Windows x64 and Homebrew on Ubuntu x64 and macOS ARM64. Other manager CPUs, permanent PATH, GUI launches and Gatekeeper remain unverified. Direct installer tests used real archives and staged scripts on all six targets.
 
 Check the install with `arboveil --version`. Binaries built from a git checkout report `dev`.
 
@@ -102,9 +103,9 @@ Every package embeds the same [guide](internal/onboarding/SKILL.md). Installing 
 arboveil skill install --global --dry-run
 arboveil skill install --global
 arboveil skill status --global --json
-arboveil skill update --global
-arboveil skill uninstall --global
 ```
+
+After upgrading, optionally run `arboveil skill update --global`. To remove managed guides before uninstalling, run `arboveil skill uninstall --global`.
 
 The default covers all four hosts. Limit any command with `--targets codex,gemini,claude,antigravity` or a subset. Selecting or removing either shared target affects both.
 
@@ -138,13 +139,17 @@ Agents fail open only when an error is `fallback_safe: true`. They stop on `fall
 
 ### Optional startup in a trusted checkout
 
-Review the checkout, including `arboveil.toml`, dependencies and project commands, first. Hydration can run those commands with your environment. It does **not** start a preview. Put `arboveil` on the agent's PATH, then select one or more hosts explicitly in each intended worktree:
+Read the [host rules and access changes](https://niks0501.github.io/arboveil/docs/agents/#trusted-startup). Keep inherited secrets out of project commands. Never reuse agent credentials or automate trust approvals. Review the checkout, including `arboveil.toml`, dependencies and project commands, first. Hydration can run those commands with your environment. It does **not** start a preview. Put `arboveil` on the agent's PATH, then select one or more hosts explicitly in each intended worktree:
 
 ```sh
 arboveil inspect --json
 arboveil integrate --startup codex,gemini,antigravity,claude --json
 arboveil doctor --json
-# To undo the new startup integration:
+```
+
+To undo that startup integration:
+
+```sh
 arboveil integrate --remove-startup codex,gemini,antigravity,claude --json
 ```
 
@@ -165,14 +170,11 @@ Arboveil leaves Git in charge of Claude worktree creation. The legacy Claude `Wo
 
 ## Quick Start
 
-```bash
-# Build static binary
-go build -o arboveil ./cmd/arboveil
+Start in a trusted repository with Arboveil installed. Review the generated configuration before running project commands. No integration is required.
 
-# Inspect repository, generate arboveil.toml, and wire harness/Git hooks
+```bash
 arboveil inspect --json
 arboveil init --defaults --json
-arboveil integrate --harnesses universal,claude,pi,git --json
 arboveil doctor --json
 
 # Create and hydrate a worktree, then start or inspect services

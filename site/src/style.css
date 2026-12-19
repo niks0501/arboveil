@@ -727,3 +727,21 @@ footer span {
     font-size: 23px;
   }
 }
+.command {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  margin: 18px 0;
+}
+.command .copy {
+  margin: 0 0 0 8px;
+}
+.command pre {
+  grid-column: 1 / -1;
+  margin: 6px 0;
+  user-select: all;
+}
+.command [role='status'] {
+  grid-column: 1 / -1;
+  color: var(--mint);
+}

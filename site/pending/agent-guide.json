@@ -1,0 +1,10 @@
+{
+  "id": "agent-guide",
+  "category": "Documentation",
+  "title": "Separate agent instructions from trusted project startup",
+  "impact": "Quick start no longer selects legacy execution hooks. The guide explains opt-in instructions, updates and removal without changing integration behavior.",
+  "example": "Preview the shared skill destinations with arboveil skill install --global --dry-run before writing anything.",
+  "guide": "agents/",
+  "review": {"limits": "File presence does not prove discovery or eligibility. Review host rules and inherited secrets before enabling startup."},
+  "paths": ["README.md", "site/src/agents.md", "site/verify.mjs", "site/automation/review.json"]
+}

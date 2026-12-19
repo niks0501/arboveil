@@ -9,6 +9,10 @@ Each archive's adjacent `.sha256` file contains its SHA-256 digest. `SHA256SUMS`
 
 The npm packages are built by `npm/scripts/build-packages.mjs` from the same release archives. The release workflow publishes them after the GitHub release when the `NPM_TOKEN` secret is set, and skips that job otherwise: `arboveil` is the launcher, and `arboveil-<os>-<cpu>` packages carry each binary.
 
+## Installation evidence
+
+Fresh installs, upgrades from v0.1.0 to v0.2.0 and repeat updates passed with Scoop on Windows x64 and Homebrew on Ubuntu x64 and macOS ARM64. Other manager CPUs, permanent PATH, GUI launches and Gatekeeper remain unverified. See the [native checks](../../.github/native-packages/README.md) and [run](https://github.com/niks0501/arboveil/actions/runs/50520236567). Refresh feed metadata before testing. Use the [same method for upgrades](https://niks0501.github.io/arboveil/docs/install/); never replace manager files directly. [Direct checks](https://github.com/niks0501/arboveil/actions/runs/50521024019) used real release archives and staged installer responses on all six targets, not the live site.
+
 ## Optional agent guide
 
 The Go executable embeds `internal/onboarding/SKILL.md`. Archives, Scoop, Homebrew and the npm launcher use this executable; Go installs compile the same source. Do not add package scripts to install it. Preview `arboveil skill install --global --dry-run`, then explicitly enable it with `arboveil skill install --global`. See [agent skill setup](../../README.md#optional-agent-skill) for target selection and removal.

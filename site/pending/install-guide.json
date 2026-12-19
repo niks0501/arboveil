@@ -1,0 +1,10 @@
+{
+  "id": "install-guide",
+  "category": "Documentation",
+  "title": "Copy install and update commands by platform and method",
+  "impact": "The stable installation page offers verified direct commands, Scoop and Homebrew, with a selectable fallback and the six manual archives. No CLI change.",
+  "example": "On Windows add the Scoop bucket once, install arboveil/arboveil and use scoop update arboveil for the same installation.",
+  "guide": "install/",
+  "review": {"limits": "Manager checks cover Windows x64, Ubuntu x64 and macOS ARM64 only. Pinned guides link to stable for updates. Script checks are not signatures."},
+  "paths": ["README.md", "docs/packaging/README.md", "site/automation/review.json", "site/limits/register.mjs", "site/src/Guides.astro", "site/src/Install.astro", "site/src/client.js", "site/src/style.css", "site/journeys.mjs", "site/installers/journey.mjs"]
+}

@@ -1,5 +1,5 @@
 {
-  "renderer": "a8cdfba564a0266d004ed99039670eef6ff281bc",
+  "renderer": "18840dd965676f47d8dc1160683fa6e3734d3671",
   "baseline": "6e923af1cb6cc50c689052a89671721225b59e9e",
   "releases": {
     "v0.1.0": {
@@ -34,9 +34,9 @@
     {
       "version": "v0.2.0",
       "path": "limits/register.mjs",
-      "blob": "d14b8a23afe6b3d43a887f5b7dd256e8cbfdf801",
-      "reason": "Both public manifests now point at the six matching archives. This does not certify installation.",
-      "evidence": "Scoop and Homebrew manifest digests under channels, checked against the GitHub archive digests."
+      "blob": "55275dae76258a03197459e3544d7e64a2e8795a",
+      "reason": "Replace the untested-manager warning with the verified native matrix and remaining gaps.",
+      "evidence": "Reviewed channels plus GitHub Actions runs 50520236567 (native packages) and 50521024019 (staged direct installers)."
     }
   ]
 }

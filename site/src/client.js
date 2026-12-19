@@ -40,15 +40,22 @@ for (const pre of all('[data-copy]')) {
   const button = document.createElement('button');
   button.textContent = 'Copy';
   button.className = 'copy';
+  const label = pre.dataset.copy;
+  if (label) button.setAttribute('aria-label', 'Copy ' + label);
+  const status = document.createElement('span');
+  status.setAttribute('role', 'status');
   button.onclick = async () => {
+    status.textContent = '';
     try {
       await navigator.clipboard.writeText(pre.textContent);
-      button.textContent = 'Copied';
+      status.textContent = 'Copied';
     } catch {
-      button.textContent = 'Select and copy manually';
+      status.textContent = 'Select and copy manually';
+      window.getSelection()?.selectAllChildren(pre);
     }
   };
   pre.before(button);
+  pre.after(status);
 }
 if (one('#lab')) {
   const query = new URLSearchParams(location.search);
