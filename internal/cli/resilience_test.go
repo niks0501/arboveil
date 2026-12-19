@@ -511,20 +511,27 @@ func TestHookTimeoutDetachesSetup(t *testing.T) {
 	if !strings.Contains(out, `"code": "HOOK_TIMEOUT"`) || !strings.Contains(errOut, "setup continues in the background") {
 		t.Fatalf("expected HOOK_TIMEOUT with background message, got out=%q err=%q", out, errOut)
 	}
-	// Must not trip breaker on detached setup client timeout.
+	// Must not record a failure or open the breaker on detached setup client timeout.
+	hf := health.LoadHealth(homeDir)
+	for _, f := range hf.Failures {
+		if f.Harness == "session-start" {
+			t.Fatalf("expected no session-start failure recorded on detached setup timeout, got %+v", f)
+		}
+	}
 	if open, _, _ := health.CheckBreaker(homeDir, repoDir, "session-start", "dev", gitwt.GitVersion()); open {
 		t.Fatalf("expected detached setup HOOK_TIMEOUT not to open circuit breaker")
 	}
 
-	// Wait for the detached daemon provisioning to finish writing the marker file.
+	// Wait for the daemon-side lease to appear via `arboveil status --json` after the hook returned.
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
-		if b, err := os.ReadFile(marker); err == nil && string(b) == "ok" {
+		stCode, stOut, _ := runCLI(t, bin, repoDir, homeDir, "status", "--json")
+		if stCode == 0 && strings.Contains(stOut, `"ok": true`) {
 			return
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
-	t.Fatalf("detached setup did not complete after hook returned (marker %s missing)", marker)
+	t.Fatalf("detached setup did not record worktree lease after hook returned")
 }
 
 func itoa(n int) string {
