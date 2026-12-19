@@ -142,7 +142,11 @@ func (m *Manager) ReadMessages(worktreeKey string) []Message {
 	ib.readThrough = ib.seq
 	out := make([]Message, len(ib.messages))
 	for i := range ib.messages {
-		out[len(ib.messages)-1-i] = ib.messages[i]
+		msg := ib.messages[i]
+		if msg.Path != "" {
+			msg.Path = m.masker.ScrubRequestURIString(msg.Path)
+		}
+		out[len(ib.messages)-1-i] = msg
 	}
 	return out
 }
@@ -201,6 +205,9 @@ func (m *Manager) appendMessage(worktreeKey string, msg Message) bool {
 	}
 	msg.Body = m.masker.Scrub(msg.Body)
 	msg.Subject = m.masker.Scrub(msg.Subject)
+	if msg.Path != "" {
+		msg.Path = m.masker.ScrubRequestURIString(msg.Path)
+	}
 	if len(ib.messages) >= maxMessagesPerWorktree {
 		ib.messages = append(ib.messages[1:], msg)
 	} else {
@@ -379,7 +386,7 @@ func (m *Manager) ServeHTTP(worktreeKey, displaySlug, project string, w http.Res
 		accepted := m.appendMessage(worktreeKey, Message{
 			Kind:      "webhook",
 			Method:    r.Method,
-			Path:      r.URL.RequestURI(),
+			Path:      m.masker.ScrubRequestURI(r.URL),
 			Headers:   scrubHeaders(hdrs, m.masker),
 			Body:      string(bodyBytes),
 			SizeBytes: len(bodyBytes),
@@ -394,7 +401,7 @@ func (m *Manager) ServeHTTP(worktreeKey, displaySlug, project string, w http.Res
 			"ok":       true,
 			"captured": true,
 			"worktree": displaySlug,
-			"path":     r.URL.RequestURI(),
+			"path":     m.masker.ScrubRequestURI(r.URL),
 		})
 		return
 	}

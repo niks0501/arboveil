@@ -159,7 +159,7 @@ func (r *Runner) cmdInbox(ctx context.Context, args []string) error {
 		if m.Kind == "email" {
 			fmt.Fprintf(r.Stdout, "  [email] %s -> %s: %s\n", m.From, strings.Join(m.To, ","), m.Subject)
 		} else {
-			fmt.Fprintf(r.Stdout, "  [webhook] %s %s (%d bytes)\n", m.Method, m.Path, m.SizeBytes)
+			fmt.Fprintf(r.Stdout, "  [webhook] %s %s (%d bytes)\n", m.Method, r.Masker.ScrubRequestURIString(m.Path), m.SizeBytes)
 		}
 	}
 	return nil
