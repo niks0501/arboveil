@@ -18,6 +18,7 @@ import (
 
 type Startup struct {
 	Host     string `json:"host"`
+	Scope    string `json:"scope"`
 	Path     string `json:"path"`
 	State    string `json:"state"`
 	Approved bool   `json:"local_approval"`
@@ -26,10 +27,10 @@ type Startup struct {
 
 func hosts() []Startup {
 	return []Startup{
-		{Host: "codex", Path: ".codex/hooks.json", Trust: "Trust the project and review the exact hook in /hooks; inline TOML or policy may override it."},
-		{Host: "gemini", Path: ".gemini/settings.json", Trust: "Trust the folder and review project hooks in Gemini CLI; hooks may be disabled."},
-		{Host: "antigravity", Path: ".agents/hooks.json", Trust: "Trust the workspace and enable hooks in App, CLI or IDE; only one workspace is supported."},
-		{Host: "claude", Path: settings, Trust: "Review project settings before running Claude Code, including noninteractive -p which can skip workspace trust."},
+		{Host: "codex", Scope: "main", Path: ".codex/hooks.json", Trust: "Trust the project and review the exact hook in /hooks; Codex reads the main checkout's .codex/hooks.json for linked worktrees, and inline TOML or policy may override it."},
+		{Host: "gemini", Scope: "worktree", Path: ".gemini/settings.json", Trust: "Trust the folder and review project hooks in Gemini CLI; hooks may be disabled."},
+		{Host: "antigravity", Scope: "worktree", Path: ".agents/hooks.json", Trust: "Trust the workspace and enable hooks in App, CLI or IDE; only one workspace is supported."},
+		{Host: "claude", Scope: "worktree", Path: settings, Trust: "Review project settings before running Claude Code, including noninteractive -p which can skip workspace trust."},
 	}
 }
 
@@ -258,7 +259,7 @@ func (h Startup) edit(before []byte, action string) ([]byte, string) {
 // Fingerprint the same parsed configuration sent to the daemon. Reloading
 // the file after approval would allow a different set of project commands.
 func approval(wt *gitwt.Info, host string, cfg *config.Config, path string) (string, []byte) {
-	name := fmt.Sprintf("startup/%x-%s", sha256.Sum256([]byte(wt.WorktreePath)), host)
+	name := fmt.Sprintf("startup/%x-%s", sha256.Sum256([]byte(gitwt.NormalizePath(wt.WorktreePath))), host)
 	if cfg == nil {
 		return name, nil
 	}
@@ -269,6 +270,10 @@ func approval(wt *gitwt.Info, host string, cfg *config.Config, path string) (str
 	return name, []byte(fmt.Sprintf("%x\n", sha256.Sum256([]byte(wt.GitCommonDir+"\x00"+path+"\x00"+string(b)))))
 }
 
+func sameCheckoutRoot(wt *gitwt.Info) bool {
+	return wt.MainRepoPath == "" || gitwt.PathEqual(wt.WorktreePath, wt.MainRepoPath)
+}
+
 func privateHome(wt *gitwt.Info, home string) bool {
 	for _, repo := range []string{wt.WorktreePath, wt.MainRepoPath} {
 		rel, err := filepath.Rel(repo, gitwt.NormalizePath(home))
@@ -277,6 +282,68 @@ func privateHome(wt *gitwt.Info, home string) bool {
 		}
 	}
 	return true
+}
+
+// MissingLinkedCodexDir reports whether a linked worktree lacks a .codex directory.
+// Codex 0.177.3 skips the main checkout's .codex/hooks.json for a linked worktree
+// unless the linked worktree itself has a .codex directory.
+func MissingLinkedCodexDir(wt *gitwt.Info) bool {
+	if wt == nil || sameCheckoutRoot(wt) {
+		return false
+	}
+	root, err := openScope(wt.WorktreePath)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	info, err := root.Lstat(".codex")
+	return err != nil || !info.IsDir()
+}
+
+// IgnoredLinkedCodexHook reports whether a linked worktree has its own .codex/hooks.json
+// with Arboveil startup settings or invalid hook JSON that Codex ignores.
+func IgnoredLinkedCodexHook(wt *gitwt.Info) bool {
+	if wt == nil || sameCheckoutRoot(wt) {
+		return false
+	}
+	root, err := openScope(wt.WorktreePath)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	c, err := readChange(root, ".codex/hooks.json")
+	if err != nil || c.before == nil {
+		return false
+	}
+	_, state := (Startup{Host: "codex", Path: ".codex/hooks.json"}).edit(c.before, "status")
+	return state != "missing"
+}
+
+// Keep the shared main-checkout Codex hook while another registered checkout holds
+// a valid Codex approval so removing one worktree does not break siblings.
+func otherCodexApprovals(wt *gitwt.Info, user *os.Root) bool {
+	if user == nil || wt.MainRepoPath == "" {
+		return false
+	}
+	entries, err := gitwt.ListWorktrees(wt.MainRepoPath)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.Prunable || e.Bare || gitwt.PathEqual(e.Path, wt.WorktreePath) {
+			continue
+		}
+		cfg, path, err := config.Load(e.Path, wt.MainRepoPath, "")
+		if err != nil {
+			continue
+		}
+		other := &gitwt.Info{WorktreePath: e.Path, MainRepoPath: wt.MainRepoPath, GitCommonDir: wt.GitCommonDir}
+		name, want := approval(other, "codex", cfg, path)
+		if a, err := readChange(user, name); err == nil && want != nil && bytes.Equal(a.before, want) {
+			return true
+		}
+	}
+	return false
 }
 
 func StartupStatus(wt *gitwt.Info, home string) []Startup {
@@ -299,20 +366,31 @@ func ApprovedStartup(wt *gitwt.Info, home, host string) (*config.Config, string)
 
 func startupStatus(wt *gitwt.Info, home string, cfg *config.Config, path string) []Startup {
 	list := hosts()
-	root, err := openScope(wt.WorktreePath)
-	if err != nil {
-		for i := range list {
-			list[i].State = "unsafe"
-		}
-		return list
+	wtRoot, wtErr := openScope(wt.WorktreePath)
+	if wtRoot != nil {
+		defer wtRoot.Close()
 	}
-	defer root.Close()
+	mainRoot, mainErr := wtRoot, wtErr
+	if !sameCheckoutRoot(wt) {
+		mainRoot, mainErr = openScope(wt.MainRepoPath)
+		if mainRoot != nil {
+			defer mainRoot.Close()
+		}
+	}
 	home = gitwt.NormalizePath(home)
 	user, _ := openScope(home)
 	if user != nil {
 		defer user.Close()
 	}
 	for i, h := range list {
+		root, err := wtRoot, wtErr
+		if h.Scope == "main" {
+			root, err = mainRoot, mainErr
+		}
+		if err != nil {
+			list[i].State = "unsafe"
+			continue
+		}
 		c, e := readChange(root, h.Path)
 		if e != nil {
 			list[i].State = "unsafe"
@@ -341,11 +419,6 @@ func ManageStartup(wt *gitwt.Info, home, action, selection string) (*IntegrateRe
 	for _, name := range strings.Split(selection, ",") {
 		selected[strings.TrimSpace(name)] = true
 	}
-	root, err := openScope(wt.WorktreePath)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
 	user, err := openScope(home)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
@@ -353,24 +426,71 @@ func ManageStartup(wt *gitwt.Info, home, action, selection string) (*IntegrateRe
 	if user != nil {
 		defer user.Close()
 	}
+	type plannedFile struct {
+		root     *os.Root
+		change   change
+		reported string
+	}
+	var wtRoot, mainRoot *os.Root
+	defer func() {
+		if mainRoot != nil && mainRoot != wtRoot {
+			mainRoot.Close()
+		}
+		if wtRoot != nil {
+			wtRoot.Close()
+		}
+	}()
+	scopeFor := func(h Startup) (*os.Root, error) {
+		if h.Scope == "main" && !sameCheckoutRoot(wt) {
+			if mainRoot == nil {
+				r, err := openScope(wt.MainRepoPath)
+				if err != nil {
+					return nil, err
+				}
+				mainRoot = r
+			}
+			return mainRoot, nil
+		}
+		if wtRoot == nil {
+			r, err := openScope(wt.WorktreePath)
+			if err != nil {
+				return nil, err
+			}
+			wtRoot = r
+		}
+		return wtRoot, nil
+	}
 	res := &IntegrateResult{}
-	var files, receipts []change
+	var files []plannedFile
+	var receipts []change
 	cfg, path, _ := config.Load(wt.WorktreePath, wt.MainRepoPath, "")
 	for _, h := range hosts() {
 		if !selected[h.Host] {
 			continue
 		}
 		delete(selected, h.Host)
+		root, err := scopeFor(h)
+		if err != nil {
+			return nil, err
+		}
 		c, e := readChange(root, h.Path)
 		if e != nil {
 			return nil, e
 		}
+		editAction := action
+		if action == "remove" && h.Scope == "main" && otherCodexApprovals(wt, user) {
+			editAction = "status"
+		}
 		var state string
-		c.after, state = h.edit(c.before, action)
+		c.after, state = h.edit(c.before, editAction)
 		if state == "invalid" || state == "conflict" {
 			return nil, aperr.New("INTEGRATION_CONFLICT", state+": "+h.Path, "review existing startup settings")
 		}
-		files = append(files, c)
+		reported := c.name
+		if h.Scope == "main" && !sameCheckoutRoot(wt) {
+			reported = filepath.Join(wt.MainRepoPath, filepath.FromSlash(c.name))
+		}
+		files = append(files, plannedFile{root: root, change: c, reported: reported})
 		res.Harnesses = append(res.Harnesses, h.Host)
 		name, want := approval(wt, h.Host, cfg, path)
 		a := change{name: name, mode: 0600}
@@ -400,17 +520,33 @@ func ManageStartup(wt *gitwt.Info, home, action, selection string) (*IntegrateRe
 		}
 		defer user.Close()
 	}
-	for _, c := range files {
-		if err = c.apply(root); err != nil {
+	for _, f := range files {
+		if err = f.change.apply(f.root); err != nil {
 			return nil, err
 		}
-		if !bytes.Equal(c.before, c.after) {
-			res.FilesWritten = append(res.FilesWritten, c.name)
+		if !bytes.Equal(f.change.before, f.change.after) {
+			res.FilesWritten = append(res.FilesWritten, f.reported)
 		}
 	}
 	for _, a := range receipts {
 		if err = a.apply(user); err != nil {
 			return nil, err
+		}
+	}
+	// Codex 0.177.3 only loads main/.codex/hooks.json for a linked worktree when
+	// the linked worktree itself contains a .codex directory.
+	if action == "install" && !sameCheckoutRoot(wt) {
+		for _, h := range res.Harnesses {
+			if h == "codex" {
+				r, err := scopeFor(Startup{Host: "codex", Scope: "worktree"})
+				if err != nil {
+					return nil, err
+				}
+				if err := r.MkdirAll(".codex", 0755); err != nil {
+					return nil, err
+				}
+				break
+			}
 		}
 	}
 	return res, nil

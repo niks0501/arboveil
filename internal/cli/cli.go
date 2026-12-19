@@ -297,9 +297,11 @@ Commands:
   integrate              Main checkout: --harnesses universal,codex,gemini,antigravity,claude-skill
                          Existing execution targets: claude,pi,git or all
   integrate --startup codex,gemini,antigravity,claude
-                         Current checkout only: approve reviewed config for startup hydration.
-                         Repeat after config changes. Inspect with inspect or doctor.
-  integrate --remove-startup <same list>  Remove managed startup handlers and approval.
+                         Approve reviewed config for the current checkout's startup hydration.
+                         Codex writes .codex/hooks.json in the main checkout; other hosts write
+                         the current checkout. Repeat after config changes. Inspect with inspect or doctor.
+  integrate --remove-startup <same list>  Remove current checkout's startup approval and managed handlers
+                         (keeping main .codex/hooks.json while another registered checkout stays approved).
                          Host loading unknown: Codex /hooks review, Gemini trusted folder,
                          Antigravity single trusted workspace, Claude trusted project (-p may bypass).
                          Claude WorktreeRemove only covers custom-created worktrees;
