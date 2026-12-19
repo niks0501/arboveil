@@ -1,0 +1,7 @@
+{
+  "id": "docs-dispatch", "category": "Maintenance", "title": "Request documentation after GitHub publication",
+  "impact": "Tag pushes and manual releases request the main documentation workflow separately from npm. No binary or package content changes.",
+  "example": "The release summary links to the documentation run even if npm is skipped.", "guide": "install/",
+  "review": {"limits": "The tag must match the published checkout and the GitHub prerelease label.", "guideExemption": "Release job only; operators use the site README."},
+  "paths": [".github/workflows/release.yml", "site/automation/github.mjs"]
+}

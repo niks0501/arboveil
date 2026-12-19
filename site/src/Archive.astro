@@ -1,8 +1,8 @@
 ---
-import { releases } from '../history/index.mjs';
-import { limits, commitment, fixes } from '../limits/index.mjs';
-import { pins, delta, commands } from '../catalog/index.mjs';
-import { repo, stable, slug, changed, topics } from './model.mjs';
+import { commitment } from '../limits/index.mjs';
+import { repo, stable as latest, releases, limits, fixes, pins, slug, topics } from './model.mjs';
+const { stable, edition } = Astro.props;
+const { delta, commands, changed } = edition;
 const { topic, docs } = Astro.props;
 const register = topic === 'limits/',
   version = topic.split('/')[1];
@@ -80,11 +80,11 @@ const affected = {
   <section data-release={r.version}>
     <h2 id={r.version}>
       <a href={archive + r.version + '/'}>{r.version}</a> ·{' '}
-      {r.prerelease ? 'Prerelease' : r.version === stable ? 'Latest stable' : 'Historical'}
+      {r.prerelease ? 'Prerelease' : r.version === latest ? 'Latest stable' : 'Historical'}
     </h2>
-    {r.version === delta.from && (
+    {r.version === 'v0.1.0' && (
       <p>
-        Full guides begin at {stable}. See the{' '}
+        Full guides begin at v0.2.0. See the{' '}
         <a href={`${repo}/blob/${r.sha}/README.md`}>original README</a> and the{' '}
         <a href={archive + r.version + '/#comparison'}>comparison</a>.
       </p>
@@ -213,11 +213,13 @@ const affected = {
 ))}
 {!register && (
   <section>
-    <h2 id="comparison">v0.1.0 → v0.2.0</h2>
+    <h2 id="comparison">{delta.from} → {delta.to}</h2>
+    {stable === 'v0.2.0' ? (
     <p>
       24 → 26 JSON schemas. Two new contracts, eight edited. A successful <a href={ref + 'json/up/'}>up</a>{' '}
       used to include origin. Check bypassed first.
     </p>
+    ) : <p>{edition.comparison}</p>}
     {changed.map((c) => (
       <div class="row">
         <a href={ref + 'json/' + c.name + '/'}>
@@ -230,7 +232,7 @@ const affected = {
         )}
       </div>
     ))}
-    <p>New commands: {delta.addedCommands.join(', ')}. No command removals or changes to TOML key names.</p>
+    <p>New commands: {delta.addedCommands.join(', ')}.{stable === 'v0.2.0' ? ' No command removals or changes to TOML key names.' : ''}</p>
     {Object.entries(delta.addedFlags).map(([key, flags]) => (
       <p>
         {key}: {flags.join(', ')}

@@ -1,0 +1,58 @@
+name: Documentation draft
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.16.0
+          package-manager-cache: false
+      - name: Collect public release evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node automation/github.mjs draft "$RUNNER_TEMP/releases.json"
+      - run: npm ci --ignore-scripts
+      - name: Exercise release history, catalog, limits and examples
+        env:
+          GIT_AUTHOR_NAME: Documentation tests
+          GIT_AUTHOR_EMAIL: docs@example.invalid
+          GIT_COMMITTER_NAME: Documentation tests
+          GIT_COMMITTER_EMAIL: docs@example.invalid
+        run: npm test
+      - run: npm run build -- "$RUNNER_TEMP/releases.json"
+      - name: Compare the proposed branch or each main integration
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node automation/draft.mjs "$GITHUB_EVENT_NAME" "$BASE" "$HEAD"
+      - run: npx --no-install playwright install --with-deps chromium --only-shell
+      - run: npm run journeys
+        env:
+          AUDIT: '1'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: documentation-preview-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            site/dist/
+            site/.generated/coverage.json
+            site/.generated/pending.json
+          include-hidden-files: true

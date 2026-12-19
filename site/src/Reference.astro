@@ -1,8 +1,7 @@
 ---
-import { commands, globalFlags, settings, pins } from '../catalog/index.mjs';
-import { limits, reviews } from '../limits/index.mjs';
-import { examples, provenance } from '../examples/index.mjs';
-import { base, stable, repo, slug, schemas, fields, guide } from './model.mjs';
+import { base, repo, slug, fields, guide, pins, limits, reviews } from './model.mjs';
+const { stable, edition } = Astro.props;
+const { commands, globalFlags, settings, examples, provenance, schemas } = edition;
 const { topic, docs, root } = Astro.props;
 const ref = docs + 'reference/',
   json = ref + 'json/',

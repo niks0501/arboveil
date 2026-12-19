@@ -22,7 +22,7 @@ theme.onclick = () => {
 };
 for (const link of all('[data-edition]'))
   link.onclick = () => {
-    link.hash = location.hash;
+    if (!link.pathname.endsWith("/reference/json/")) link.hash = location.hash;
     link.search = location.search;
   };
 for (const heading of all('main h2[id],main h3[id]')) {
@@ -137,7 +137,9 @@ if (one('#search')) {
     feedback.textContent = 'Searching…';
     try {
       const engine = await import(/* @vite-ignore */ '/arboveil/pagefind/pagefind.js');
-      const response = await engine.search(q.value.trim().replace(/^--/, ''));
+      const response = await engine.search(q.value.trim().replace(/^--/, ''), {
+        filters: { edition: document.body.dataset.version },
+      });
       const hits = await Promise.all(response.results.slice(0, 30).map((hit) => hit.data()));
       if (id !== request) return;
       const flag = q.value.trim();
@@ -150,7 +152,8 @@ if (one('#search')) {
       for (const hit of hits) {
         const a = document.createElement('a');
         const url = new URL(hit.sub_results?.[0]?.url || hit.url, location.href);
-        a.href = root + url.pathname.replace(/^\/arboveil\//, '').replace(/index\.html$/, '') + url.hash;
+        const path = url.pathname.replace(/^\/arboveil\//, '').replace(/^v[0-9][^/]*\//, '');
+        a.href = root + path.replace(/index\.html$/, '') + url.hash;
         a.textContent = hit.meta.title;
         const p = document.createElement('p');
         p.textContent = hit.excerpt.replace(/<\/?mark>/g, '');

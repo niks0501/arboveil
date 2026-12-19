@@ -122,7 +122,9 @@ function compareReleases(delta, before, after) {
     if (before.settings[name] !== after.settings[name] || before.defaults[name] !== after.defaults[name]) changed.add(name);
   }
   // Setup bypass and execution refusal happen before the command handlers.
-  for (const name of ['init', 'integrate', 'hydrate', 'up', 'exec', 'wt new']) changed.add(name);
+  if (after.tag === 'v0.2.0') {
+    for (const name of ['init', 'integrate', 'hydrate', 'up', 'exec', 'wt new']) changed.add(name);
+  }
   for (const name of changed) text(delta.behavior, [name], 'Undocumented behavior change');
   for (const name of Object.keys(delta.behavior)) {
     assert(['global', 'error'].includes(name) || Object.hasOwn(after.commands, name) || Object.hasOwn(after.settings, name), `Obsolete behavior note: ${name}`);

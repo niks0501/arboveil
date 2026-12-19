@@ -4,32 +4,32 @@ import Home from '../Home.astro';
 import Reference from '../Reference.astro';
 import Guides from '../Guides.astro';
 import Archive from '../Archive.astro';
-import { topics, schemas, stable, base, repo } from '../model.mjs';
-import { releases } from '../../history/index.mjs';
-import { limits } from '../../limits/index.mjs';
-import { commands } from '../../catalog/index.mjs';
-import { slug } from '../model.mjs';
+import { topics, guides, stable as latest, base, repo, slug, releases, limits } from '../model.mjs';
 export function getStaticPaths() {
-  const paths = [
-    'home',
-    ...Object.keys(topics),
-    ...Object.keys(schemas).map((n) => `reference/json/${n}/`),
-    ...releases.map((r) => `whats-new/${r.version}/`),
-  ];
-  return ['', stable + '/'].flatMap((prefix) =>
-    paths.map((topic) => ({
+  return ['', ...Object.keys(guides).map(v => v + '/')].flatMap(prefix => {
+    const { schemas } = guides[prefix.slice(0, -1) || latest];
+    const paths = [
+      'home',
+      ...Object.keys(topics),
+      ...Object.keys(schemas).map((n) => `reference/json/${n}/`),
+      ...releases.map((r) => `whats-new/${r.version}/`),
+    ];
+    return paths.map((topic) => ({
       params: {
         path: (prefix + (topic === 'home' ? '' : 'docs/' + topic)).replace(/\/$/, '') || undefined,
       },
       props: { prefix, topic },
-    })),
-  );
+    }));
+  });
 }
 const { prefix, topic } = Astro.props;
 const root = base + prefix,
   docs = root + 'docs/',
   home = topic === 'home';
-const props = { root, docs, topic, prefix };
+const stable = prefix.slice(0, -1) || latest;
+const edition = guides[stable];
+const { commands } = edition;
+const props = { root, docs, topic, prefix, edition, stable };
 const related = limits.filter((l) => l.version === stable && l.guides.includes(topic));
 ---
 

@@ -1,9 +1,13 @@
+import { githubLinks, warnings } from './automation/links.mjs';
 import { load } from 'cheerio';
 import { globSync, existsSync, readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { pins } from './catalog/index.mjs';
+
 export function checkSite(coverage) {
+  const data = JSON.parse(readFileSync('.generated/data.json'));
+  const { pins, guides } = data;
+  const external = githubLinks(coverage, guides);
   const pages = new Map(),
     links = [];
   for (const file of globSync('dist/**/*.html')) {
@@ -11,6 +15,17 @@ export function checkSite(coverage) {
       ids = $('[id]')
         .map((_, e) => e.attribs.id)
         .get();
+    const page = file.replaceAll(String.fromCharCode(92), '/');
+    warnings($, page, data);
+    if (page.endsWith('/docs/guides/index.html')) {
+      const root = '/arboveil/' + page.slice(5, -'docs/guides/index.html'.length);
+      const art = $('img,link[rel=icon],a.art')
+        .map((_, el) => el.attribs.src ?? el.attribs.href)
+        .get();
+      assert.equal(new Set(art).size, 9, `${page}: expected a logo and four themed pairs`);
+      for (const link of art)
+        assert.equal(link, root + link.split('/').at(-1), `${page}: wrong edition for ${link}`);
+    }
     assert.equal(new Set(ids).size, ids.length, `Duplicate anchor in ${file}`);
     pages.set(file.replaceAll(String.fromCharCode(92), '/'), new Set(ids));
     $('[href],[src]').each((_, el) => links.push([file, el.attribs.href ?? el.attribs.src]));
@@ -21,7 +36,8 @@ export function checkSite(coverage) {
       'https://local/arboveil/' + file.slice(5).replaceAll(String.fromCharCode(92), '/'),
     );
     if (url.origin !== 'https://local') {
-      assert(link.startsWith('https://github.com/niks0501/arboveil/'), link);
+      const repo = 'https://github.com/niks0501/arboveil/';
+      assert(link.startsWith(repo) && external.has(link.slice(repo.length)), file + ' -> ' + link);
       continue;
     }
     assert(url.pathname.startsWith('/arboveil/'), link);
@@ -30,7 +46,7 @@ export function checkSite(coverage) {
     if (url.hash) assert(pages.get(dest)?.has(decodeURIComponent(url.hash.slice(1))), `${file} -> ${link}`);
   }
   for (const r of coverage.releases)
-    for (const prefix of ['', coverage.latestStable + '/']) {
+    for (const prefix of ['', ...Object.keys(guides).map((v) => v + '/')]) {
       const page = pages.get(`dist/${prefix}docs/whats-new/${r.version}/index.html`);
       for (const e of r.entries)
         for (const ids of [page, pages.get(`dist/${prefix}docs/whats-new/index.html`)])

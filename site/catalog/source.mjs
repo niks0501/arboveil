@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { pins } from './index.mjs';
+import { pins as catalogPins } from './index.mjs';
 
 const cwd = fileURLToPath(new URL('../../', import.meta.url));
 const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
 
-export function readRelease(tag) {
+export function readRelease(tag, pins = catalogPins) {
   if (!Object.hasOwn(pins, tag)) throw new Error(`Unreviewed catalog release: ${tag}`);
   const sha = git('rev-parse', '--verify', `refs/tags/${tag}^{commit}`).trim();
   if (sha !== pins[tag]) throw new Error(`${tag} moved: expected ${pins[tag]}, found ${sha}`);

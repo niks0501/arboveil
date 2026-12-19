@@ -1,0 +1,7 @@
+{
+  "id": "edition-assembly", "category": "Documentation", "title": "Build and search reviewed documentation by edition",
+  "impact": "Each guide uses its own verified commands, examples, limits, search results and schemas. Published prereleases stay separate from the stable default.",
+  "example": "Search for --limit in the pinned guide and follow its command link without changing editions.", "guide": "reference/",
+  "review": {"limits": "Full guides begin with v0.2.0. Earlier releases have history only. A missing review blocks publication."},
+  "paths": ["site/src/", "site/automation/editions.mjs", "site/automation/links.mjs", "site/build.mjs", "site/verify.mjs", "site/journeys.mjs", "site/catalog/", "site/limits/check.mjs", "site/examples/check.mjs", "site/limits/README.md", "site/history/README.md"]
+}

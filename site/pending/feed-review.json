@@ -1,0 +1,7 @@
+{
+  "id": "feed-review", "category": "Documentation", "title": "Correct the Scoop and Homebrew version warning",
+  "impact": "Both public manifests now reference the v0.2.0 archives. No package installation or npm publication is implied.",
+  "example": "Check the Windows arm64 hash in Scoop against the GitHub release.", "guide": "install/",
+  "review": {"limits": "Matching URLs and checksums are not an installation test.", "guideExemption": "The shared limits register renders this correction in Install and Limits."},
+  "paths": ["site/limits/register.mjs", "site/automation/review.json"]
+}
