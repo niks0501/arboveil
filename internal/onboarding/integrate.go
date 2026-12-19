@@ -105,7 +105,7 @@ func Integrate(repo string, harnesses []string) (*IntegrateResult, error) {
 				c.after = c.before
 			}
 		case "AGENTS.md":
-			c.after, err = marked(c.before, agentsStartMarker, agentsEndMarker, agentsWorkingAgreement)
+			c.after, err = markedUpgrade(c.before, agentsStartMarker, agentsEndMarker, agentsWorkingAgreement, oldAgentsAgreement)
 		case settings:
 			c.after, err = mergeClaude(c.before)
 		case extension:
@@ -295,7 +295,7 @@ func detectIntegrations(repo string) ([]string, map[string]string) {
 	}
 	read := func(path string) []byte { c, _ := readChange(root, path); return c.before }
 	if b := read("AGENTS.md"); bytes.Contains(b, []byte(agentsStartMarker)) {
-		if _, err := marked(b, agentsStartMarker, agentsEndMarker, agentsWorkingAgreement); err == nil {
+		if _, err := markedUpgrade(b, agentsStartMarker, agentsEndMarker, agentsWorkingAgreement, oldAgentsAgreement); err == nil {
 			found = append(found, "agents-md")
 		}
 	}
