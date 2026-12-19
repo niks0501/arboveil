@@ -337,3 +337,145 @@ func TestProxyFlushesEventStream(t *testing.T) {
 		t.Fatalf("first event %q: %v", line, e)
 	}
 }
+
+// Proxy recording must scrub captured request URLs at the recording boundary
+// and on read while forwarding the original unmodified URL and query string upstream.
+func TestProxyRecordsScrubbedRequestURLWithoutAlteringUpstream(t *testing.T) {
+	masker := redact.NewMasker()
+	masker.Add("known-env-token-42")
+	masker.Add("known/path&secret")
+
+	var receivedURIs []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		receivedURIs = append(receivedURIs, r.URL.RequestURI())
+		if strings.HasPrefix(r.URL.Path, "/boom") {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte("failed with known-env-token-42"))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer upstream.Close()
+
+	srv := New(0, nil, nil, masker)
+	port, err := srv.Start()
+	if err != nil {
+		t.Fatalf("proxy Start failed: %v", err)
+	}
+	defer srv.Shutdown(context.Background())
+
+	srv.RegisterWorktree("/wt/secret", "demo", "wt-secret")
+	srv.SetServiceRoute("/wt/secret", "demo", "wt-secret", "api", mustPort(t, upstream.URL), "/", false)
+
+	requests := []struct {
+		rawURI    string
+		wantTrace string
+		wantCode  int
+	}{
+		{
+			rawURI:    "/ok?token=known-env-token-42&code=opaque-oauth-code-77&page=2",
+			wantTrace: "/ok?token=[REDACTED]&code=[REDACTED]&page=[REDACTED]",
+			wantCode:  http.StatusOK,
+		},
+		{
+			rawURI:    "/boom/known%2Fpath%26secret?api_key=unregistered-key-99&bare_token_88",
+			wantTrace: "/boom/[REDACTED]?api_key=[REDACTED]&[REDACTED]",
+			wantCode:  http.StatusInternalServerError,
+		},
+		{
+			rawURI:    "/boom/sk_live_path_secret_987654/late-secret-value?sig=hmac_sig_555",
+			wantTrace: "/boom/[REDACTED]/late-secret-value?sig=[REDACTED]",
+			wantCode:  http.StatusInternalServerError,
+		},
+	}
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	for _, tc := range requests {
+		req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d%s", port, tc.rawURI), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = "wt-secret.demo.localhost"
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("GET %s failed: %v", tc.rawURI, err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != tc.wantCode {
+			t.Fatalf("GET %s status = %d, want %d", tc.rawURI, resp.StatusCode, tc.wantCode)
+		}
+	}
+
+	// Upstream must have received every exact unmodified URI and query value.
+	if len(receivedURIs) != len(requests) {
+		t.Fatalf("upstream received %d requests, want %d", len(receivedURIs), len(requests))
+	}
+	for i, tc := range requests {
+		if receivedURIs[i] != tc.rawURI {
+			t.Fatalf("upstream request %d altered: got %q, want %q", i, receivedURIs[i], tc.rawURI)
+		}
+	}
+
+	// Verify the in-memory ring buffer itself holds only scrubbed paths (recording boundary).
+	srv.mu.RLock()
+	ring := srv.traces["/wt/secret"]
+	srv.mu.RUnlock()
+	ring.mu.Lock()
+	stored := append([]TraceEntry(nil), ring.entries...)
+	ring.mu.Unlock()
+	if len(stored) != len(requests) {
+		t.Fatalf("stored %d traces, want %d", len(stored), len(requests))
+	}
+	forbidden := []string{
+		"known-env-token-42",
+		"opaque-oauth-code-77",
+		"known/path&secret",
+		"known%2Fpath%26secret",
+		"unregistered-key-99",
+		"bare_token_88",
+		"sk_live_path_secret_987654",
+		"hmac_sig_555",
+	}
+	for i, tc := range requests {
+		if stored[i].Path != tc.wantTrace {
+			t.Fatalf("stored trace %d path = %q, want %q", i, stored[i].Path, tc.wantTrace)
+		}
+		for _, bad := range forbidden {
+			if strings.Contains(stored[i].Path, bad) || strings.Contains(stored[i].ResponseSnippet, bad) {
+				t.Fatalf("stored trace %d leaked %q: %+v", i, bad, stored[i])
+			}
+		}
+	}
+
+	// A secret registered after capture must still be scrubbed when reading Traces.
+	masker.Add("late-secret-value")
+	traces := srv.Traces("/wt/secret", false, 10)
+	if len(traces) != len(requests) {
+		t.Fatalf("Traces returned %d entries, want %d", len(traces), len(requests))
+	}
+	if traces[0].Path != "/boom/[REDACTED]/[REDACTED]?sig=[REDACTED]" {
+		t.Fatalf("newest trace did not scrub late-registered secret: %q", traces[0].Path)
+	}
+
+	// Unmatched 502 error response must not echo a registered secret from the request path.
+	srv.ClearServices("/wt/secret")
+	missReq, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/missing/known-env-token-42?token=opaque", port), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missReq.Host = "wt-secret.demo.localhost"
+	missResp, err := client.Do(missReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missBody, _ := io.ReadAll(missResp.Body)
+	_ = missResp.Body.Close()
+	if missResp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("expected 502 when no service running, got %d", missResp.StatusCode)
+	}
+	if strings.Contains(string(missBody), "known-env-token-42") || strings.Contains(string(missBody), "opaque") {
+		t.Fatalf("502 error leaked secret from request URL: %s", string(missBody))
+	}
+}
