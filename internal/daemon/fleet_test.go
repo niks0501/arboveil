@@ -49,3 +49,23 @@ func TestExplicitGitRefreshCancelsBackground(t *testing.T) {
 		t.Fatalf("explicit Git check did not report the new file: %+v", item)
 	}
 }
+
+// A failed dirty check must leave git_checked_at unset instead of recording a clean snapshot.
+func TestGitRefreshLeavesUncheckedWhenDirtyCheckFails(t *testing.T) {
+	root := t.TempDir()
+	git := exec.Command("git", "init", "-b", "main")
+	git.Dir = root
+	if out, err := git.CombinedOutput(); err != nil {
+		t.Fatalf("initialize worktree: %v: %s", err, out)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".git", "index"), []byte("CORRUPT-INDEX"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	d := &Daemon{}
+	item := Item{WorktreeRecord: state.WorktreeRecord{WorktreePath: root, MainRepoPath: root, Branch: "main"}}
+	d.checkGit(t.Context(), &item, true)
+	if !item.Checked.IsZero() {
+		t.Fatalf("failed dirty check must not stamp git_checked_at: %+v", item)
+	}
+}
