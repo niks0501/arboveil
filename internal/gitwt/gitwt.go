@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -329,13 +330,13 @@ func pointer(path, prefix string) (string, error) {
 }
 
 // IsDirty reports whether the git worktree at dir has uncommitted changes.
-func IsDirty(ctx context.Context, dir string) bool {
+func IsDirty(ctx context.Context, dir string) (bool, error) {
 	// A read-only check must not take index.lock, which would make the user's own Git commands in that worktree fail.
 	statusOut, err := runGitContext(ctx, dir, "--no-optional-locks", "status", "--porcelain")
 	if err != nil {
-		return false
+		return false, err
 	}
-	return strings.TrimSpace(statusOut) != ""
+	return strings.TrimSpace(statusOut) != "", nil
 }
 
 // ListWorktrees reads registered paths, falling back to Git for nonstandard layouts.
@@ -448,8 +449,21 @@ func entryToInfo(repoInfo *Info, e WorktreeEntry) *Info {
 
 // HasLocalBranch reports whether refs/heads/<branch> exists in repoPath.
 func HasLocalBranch(ctx context.Context, repoPath, branch string) bool {
+	ok, _ := hasLocalBranch(ctx, repoPath, branch)
+	return ok
+}
+
+func hasLocalBranch(ctx context.Context, repoPath, branch string) (bool, error) {
 	_, err := runGitContext(ctx, repoPath, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
-	return err == nil
+	if err == nil {
+		return true, nil
+	}
+	var exitErr *exec.ExitError
+	// git show-ref --verify exits 1 when the ref is absent and 128 on repository or command failure.
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return false, nil
+	}
+	return false, err
 }
 
 // CreateWorktree creates a git worktree at wtPath for branch (creating branch from baseRef if absent).
@@ -478,42 +492,45 @@ func CreateWorktree(ctx context.Context, mainRepoPath, branch, wtPath, baseRef s
 // HasUnpushedCommits reports whether the worktree HEAD has commits not pushed to an upstream/remote (or unmerged into main/master when no remote exists).
 func HasUnpushedCommits(ctx context.Context, worktreePath, branch string) (bool, error) {
 	if _, err := runGitContext(ctx, worktreePath, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"); err == nil {
-		out, err := runGitContext(ctx, worktreePath, "rev-list", "--count", "@{u}..HEAD")
-		if err != nil {
-			return false, err
-		}
-		n, _ := strconv.Atoi(strings.TrimSpace(out))
-		return n > 0, nil
+		return revListHasCommits(ctx, worktreePath, "@{u}..HEAD")
 	}
 
 	remotes, err := runGitContext(ctx, worktreePath, "remote")
-	if err == nil && strings.TrimSpace(remotes) != "" {
-		out, rerr := runGitContext(ctx, worktreePath, "rev-list", "--count", "HEAD", "--not", "--remotes")
-		if rerr != nil {
-			return false, rerr
-		}
-		n, _ := strconv.Atoi(strings.TrimSpace(out))
-		return n > 0, nil
+	if err != nil {
+		return false, err
+	}
+	if strings.TrimSpace(remotes) != "" {
+		return revListHasCommits(ctx, worktreePath, "HEAD", "--not", "--remotes")
 	}
 
 	for _, base := range []string{"main", "master"} {
-		if branch != base && HasLocalBranch(ctx, worktreePath, base) {
-			out, rerr := runGitContext(ctx, worktreePath, "rev-list", "--count", base+"..HEAD")
-			if rerr != nil {
-				return false, rerr
+		if branch != base {
+			exists, err := hasLocalBranch(ctx, worktreePath, base)
+			if err != nil {
+				return false, err
 			}
-			n, _ := strconv.Atoi(strings.TrimSpace(out))
-			return n > 0, nil
+			if exists {
+				return revListHasCommits(ctx, worktreePath, base+"..HEAD")
+			}
 		}
 	}
 	if branch != "" && branch != "HEAD" {
-		out, rerr := runGitContext(ctx, worktreePath, "rev-list", "--count", "HEAD", "--not", "--exclude=refs/heads/"+branch, "--branches")
-		if rerr == nil {
-			n, _ := strconv.Atoi(strings.TrimSpace(out))
-			return n > 0, nil
-		}
+		return revListHasCommits(ctx, worktreePath, "HEAD", "--not", "--exclude=refs/heads/"+branch, "--branches")
 	}
-	return false, nil
+	return revListHasCommits(ctx, worktreePath, "HEAD", "--not", "--branches")
+}
+
+func revListHasCommits(ctx context.Context, worktreePath string, revArgs ...string) (bool, error) {
+	args := append([]string{"rev-list", "--count"}, revArgs...)
+	out, err := runGitContext(ctx, worktreePath, args...)
+	if err != nil {
+		return false, err
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(out))
+	if err != nil {
+		return false, fmt.Errorf("unexpected git rev-list count %q: %w", strings.TrimSpace(out), err)
+	}
+	return n > 0, nil
 }
 
 // RemoveWorktree removes the git worktree at wtPath.

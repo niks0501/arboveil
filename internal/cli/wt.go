@@ -186,7 +186,13 @@ func (r *Runner) cmdWTRemove(ctx context.Context, args []string) error {
 	}
 
 	if !force {
-		if gitwt.IsDirty(ctx, target.WorktreePath) {
+		dirty, derr := gitwt.IsDirty(ctx, target.WorktreePath)
+		if derr != nil {
+			return aperr.Wrap(derr, "WORKTREE_GIT_CHECK_FAILED",
+				fmt.Sprintf("failed to check uncommitted changes for %q: %v", target.Branch, derr),
+				fmt.Sprintf("arboveil wt rm %s --force", targetArg))
+		}
+		if dirty {
 			return aperr.New("WORKTREE_DIRTY",
 				fmt.Sprintf("worktree %q (%s) has uncommitted changes", target.Branch, target.WorktreePath),
 				fmt.Sprintf("commit or stash changes, or run: arboveil wt rm %s --force", targetArg))

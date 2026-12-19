@@ -3,6 +3,7 @@ package redact
 import (
 	"bytes"
 	"encoding/json"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -18,19 +19,21 @@ type LiveKeyFinding struct {
 }
 
 type livePattern struct {
-	name string
-	re   *regexp.Regexp
+	name   string
+	hint   string
+	minLen int
+	re     *regexp.Regexp
 }
 
 var livePatterns = []livePattern{
-	{name: "stripe_live_secret", re: regexp.MustCompile(`\bsk_live_[A-Za-z0-9_]{6,}\b`)},
-	{name: "stripe_live_restricted", re: regexp.MustCompile(`\brk_live_[A-Za-z0-9_]{6,}\b`)},
-	{name: "stripe_live_publishable", re: regexp.MustCompile(`\bpk_live_[A-Za-z0-9_]{6,}\b`)},
-	{name: "aws_access_key", re: regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`)},
-	{name: "github_pat", re: regexp.MustCompile(`\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b`)},
-	{name: "slack_token", re: regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,}\b`)},
-	{name: "sendgrid_key", re: regexp.MustCompile(`\bSG\.[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}\b`)},
-	{name: "openai_key", re: regexp.MustCompile(`\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b`)},
+	{name: "stripe_live_secret", hint: "sk_live_", minLen: 14, re: regexp.MustCompile(`\bsk_live_[A-Za-z0-9_]{6,}\b`)},
+	{name: "stripe_live_restricted", hint: "rk_live_", minLen: 14, re: regexp.MustCompile(`\brk_live_[A-Za-z0-9_]{6,}\b`)},
+	{name: "stripe_live_publishable", hint: "pk_live_", minLen: 14, re: regexp.MustCompile(`\bpk_live_[A-Za-z0-9_]{6,}\b`)},
+	{name: "aws_access_key", hint: "AKIA", minLen: 20, re: regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`)},
+	{name: "github_pat", hint: "gh", minLen: 24, re: regexp.MustCompile(`\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b`)},
+	{name: "slack_token", hint: "xox", minLen: 15, re: regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,}\b`)},
+	{name: "sendgrid_key", hint: "SG.", minLen: 28, re: regexp.MustCompile(`\bSG\.[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}\b`)},
+	{name: "openai_key", hint: "sk-", minLen: 23, re: regexp.MustCompile(`\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b`)},
 }
 
 var sensitiveKeyTokens = []string{
@@ -77,7 +80,7 @@ func DetectLiveKey(value string) (string, bool) {
 		return "", false
 	}
 	for _, p := range livePatterns {
-		if p.re.MatchString(v) {
+		if len(v) >= p.minLen && strings.Contains(v, p.hint) && p.re.MatchString(v) {
 			return p.name, true
 		}
 	}
@@ -149,17 +152,187 @@ func (m *Masker) Scrub(text string) string {
 	out := text
 	if m != nil {
 		m.mu.RLock()
-		secrets := make([]string, len(m.sorted))
-		copy(secrets, m.sorted)
-		m.mu.RUnlock()
-		for _, s := range secrets {
+		for _, s := range m.sorted {
 			out = strings.ReplaceAll(out, s, "[REDACTED]")
 		}
+		m.mu.RUnlock()
 	}
 	for _, p := range livePatterns {
-		out = p.re.ReplaceAllString(out, "[REDACTED]")
+		if len(out) >= p.minLen && strings.Contains(out, p.hint) {
+			out = p.re.ReplaceAllString(out, "[REDACTED]")
+		}
 	}
 	return out
+}
+
+// ScrubRequestURI formats u like u.RequestURI() while redacting query values,
+// bare query segments, opaque credentials, and any registered secrets or
+// live-key patterns in the path or query keys (including percent-encoded forms)
+// without mutating u.
+func (m *Masker) ScrubRequestURI(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	if u.Opaque != "" {
+		raw := u.Opaque
+		if strings.HasPrefix(raw, "//") && u.Scheme != "" {
+			raw = u.Scheme + ":" + raw
+		}
+		pathPart, embeddedQuery, hasEmbeddedQuery := strings.Cut(raw, "?")
+		cleanPath := m.scrubURLPart(stripOpaqueUserinfo(pathPart), false)
+		switch {
+		case hasEmbeddedQuery && u.RawQuery != "":
+			if embeddedQuery == "" {
+				return cleanPath + "?" + m.scrubRawQuery(u.RawQuery)
+			}
+			return cleanPath + "?" + m.scrubRawQuery(embeddedQuery) + "&" + m.scrubRawQuery(u.RawQuery)
+		case hasEmbeddedQuery:
+			return cleanPath + "?" + m.scrubRawQuery(embeddedQuery)
+		case u.RawQuery != "":
+			return cleanPath + "?" + m.scrubRawQuery(u.RawQuery)
+		case u.ForceQuery:
+			return cleanPath + "?"
+		default:
+			return cleanPath
+		}
+	}
+
+	rawPath := u.EscapedPath()
+	if rawPath == "" {
+		rawPath = "/"
+	}
+	cleanPath := m.scrubURLPart(rawPath, false)
+	if u.RawQuery != "" {
+		return cleanPath + "?" + m.scrubRawQuery(u.RawQuery)
+	}
+	if u.ForceQuery {
+		return cleanPath + "?"
+	}
+	return cleanPath
+}
+
+// ScrubRequestURIString applies the same URL protections as ScrubRequestURI to
+// an already-formatted request URI string.
+func (m *Masker) ScrubRequestURIString(rawURI string) string {
+	if rawURI == "" {
+		return ""
+	}
+	pathPart, queryPart, hasQuery := strings.Cut(rawURI, "?")
+	if !strings.HasPrefix(pathPart, "/") {
+		pathPart = stripOpaqueUserinfo(pathPart)
+	}
+	cleanPath := m.scrubURLPart(pathPart, false)
+	if !hasQuery {
+		return cleanPath
+	}
+	if queryPart == "" {
+		return cleanPath + "?"
+	}
+	return cleanPath + "?" + m.scrubRawQuery(queryPart)
+}
+
+func (m *Masker) scrubURLPart(s string, query bool) string {
+	if s == "" {
+		return ""
+	}
+	scrubbedRaw := m.Scrub(s)
+	if !strings.ContainsRune(scrubbedRaw, '%') && (!query || !strings.ContainsRune(scrubbedRaw, '+')) {
+		return scrubbedRaw
+	}
+	decoded := unescapePercent(scrubbedRaw, query)
+	scrubbedDecoded := m.Scrub(decoded)
+	if scrubbedDecoded != decoded {
+		return scrubbedDecoded
+	}
+	return scrubbedRaw
+}
+
+func (m *Masker) scrubRawQuery(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	// Scrub before splitting so registered secrets containing '&' or ';' cannot split across keys.
+	scrubbed := m.Scrub(raw)
+	var b strings.Builder
+	b.Grow(len(scrubbed))
+	for i := 0; i < len(scrubbed); {
+		j := i
+		for j < len(scrubbed) && scrubbed[j] != '&' && scrubbed[j] != ';' {
+			j++
+		}
+		part := scrubbed[i:j]
+		if part != "" {
+			if key, val, hasEq := strings.Cut(part, "="); hasEq {
+				b.WriteString(m.scrubURLPart(key, true))
+				b.WriteByte('=')
+				if val != "" {
+					b.WriteString("[REDACTED]")
+				}
+			} else {
+				b.WriteString("[REDACTED]")
+			}
+		}
+		if j < len(scrubbed) {
+			b.WriteByte(scrubbed[j])
+			i = j + 1
+		} else {
+			break
+		}
+	}
+	return b.String()
+}
+
+func stripOpaqueUserinfo(s string) string {
+	idx := strings.Index(s, "//")
+	if idx < 0 {
+		return s
+	}
+	rest := s[idx+2:]
+	end := strings.IndexAny(rest, "/?#")
+	authority := rest
+	if end >= 0 {
+		authority = rest[:end]
+	}
+	at := strings.LastIndexByte(authority, '@')
+	if at < 0 {
+		return s
+	}
+	return s[:idx+2] + "[REDACTED]@" + rest[at+1:]
+}
+
+func unescapePercent(s string, query bool) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if query && s[i] == '+' {
+			b.WriteByte(' ')
+			continue
+		}
+		if s[i] == '%' && i+2 < len(s) {
+			hi, ok1 := fromHex(s[i+1])
+			lo, ok2 := fromHex(s[i+2])
+			if ok1 && ok2 {
+				b.WriteByte(hi<<4 | lo)
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func fromHex(c byte) (byte, bool) {
+	switch {
+	case '0' <= c && c <= '9':
+		return c - '0', true
+	case 'a' <= c && c <= 'f':
+		return c - 'a' + 10, true
+	case 'A' <= c && c <= 'F':
+		return c - 'A' + 10, true
+	default:
+		return 0, false
+	}
 }
 
 // MarshalIndentedJSON scrubs all string values and map keys BEFORE JSON escaping so secrets

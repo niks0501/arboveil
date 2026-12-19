@@ -184,13 +184,14 @@ func (d *Daemon) checkGit(ctx context.Context, it *Item, refresh bool) func() {
 
 func (snap *gitSnapshot) update(ctx context.Context, it Item, parallel bool) (bool, bool, time.Time) {
 	var dirty, merged bool
+	var dirtyErr error
 	if parallel {
 		var wg sync.WaitGroup
-		wg.Go(func() { dirty = gitwt.IsDirty(ctx, it.WorktreePath) })
+		wg.Go(func() { dirty, dirtyErr = gitwt.IsDirty(ctx, it.WorktreePath) })
 		merged = gitwt.IsBranchMerged(ctx, it.MainRepoPath, it.Branch)
 		wg.Wait()
 	} else {
-		dirty = gitwt.IsDirty(ctx, it.WorktreePath)
+		dirty, dirtyErr = gitwt.IsDirty(ctx, it.WorktreePath)
 		merged = gitwt.IsBranchMerged(ctx, it.MainRepoPath, it.Branch)
 	}
 	snap.Lock()
@@ -198,7 +199,7 @@ func (snap *gitSnapshot) update(ctx context.Context, it Item, parallel bool) (bo
 	close(snap.checking)
 	snap.checking = nil
 	snap.cancelBackground = nil
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || dirtyErr != nil {
 		return false, false, time.Time{}
 	}
 	snap.dirty, snap.merged, snap.branch, snap.at = dirty, merged, it.Branch, time.Now()

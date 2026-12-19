@@ -103,12 +103,12 @@ func (r *Runner) cmdTrace(ctx context.Context, args []string) error {
 		return nil
 	}
 	for _, tr := range entries {
-		fmt.Fprintf(r.Stdout, "%d %s %s (%dms, svc=%s)\n", tr.Status, tr.Method, tr.Path, tr.LatencyMS, tr.Service)
+		fmt.Fprintf(r.Stdout, "%d %s %s (%dms, svc=%s)\n", tr.Status, tr.Method, r.Masker.Scrub(tr.Path), tr.LatencyMS, tr.Service)
 		if tr.ResponseSnippet != "" {
-			fmt.Fprintf(r.Stdout, "  body: %s\n", tr.ResponseSnippet)
+			fmt.Fprintf(r.Stdout, "  body: %s\n", r.Masker.Scrub(tr.ResponseSnippet))
 		}
 		for _, sl := range tr.StderrLines {
-			fmt.Fprintf(r.Stdout, "  stderr: %s\n", sl)
+			fmt.Fprintf(r.Stdout, "  stderr: %s\n", r.Masker.Scrub(sl))
 		}
 	}
 	return nil

@@ -298,16 +298,27 @@ func (s *Server) Traces(worktreeKey string, errorsOnly bool, limit int) []TraceE
 	if res == nil {
 		return []TraceEntry{}
 	}
-	// Correlate on trace reads rather than delaying responses for the stderr pipe.
-	if s.stderrProv != nil {
-		for i, e := range res {
-			if !e.IsError || len(e.StderrLines) > 0 {
-				continue
+	// Re-scrub on read to cover secrets registered after capture, and correlate
+	// stderr on demand rather than delaying responses for the stderr pipe.
+	for i, e := range res {
+		res[i].Path = s.masker.ScrubRequestURIString(e.Path)
+		if e.ResponseSnippet != "" {
+			res[i].ResponseSnippet = s.masker.Scrub(e.ResponseSnippet)
+		}
+		if len(e.StderrLines) > 0 {
+			lines := make([]string, len(e.StderrLines))
+			for j, line := range e.StderrLines {
+				lines[j] = s.masker.Scrub(line)
 			}
-			start, _ := time.Parse(time.RFC3339Nano, e.Timestamp)
-			for _, line := range s.stderrProv.StderrWindow(worktreeKey, e.Service, start.Add(-250*time.Millisecond), start.Add(time.Duration(e.LatencyMS)*time.Millisecond+300*time.Millisecond)) {
-				res[i].StderrLines = append(res[i].StderrLines, s.masker.Scrub(line))
-			}
+			res[i].StderrLines = lines
+			continue
+		}
+		if s.stderrProv == nil || !e.IsError {
+			continue
+		}
+		start, _ := time.Parse(time.RFC3339Nano, e.Timestamp)
+		for _, line := range s.stderrProv.StderrWindow(worktreeKey, e.Service, start.Add(-250*time.Millisecond), start.Add(time.Duration(e.LatencyMS)*time.Millisecond+300*time.Millisecond)) {
+			res[i].StderrLines = append(res[i].StderrLines, s.masker.Scrub(line))
 		}
 	}
 	return res
@@ -422,8 +433,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.mu.RUnlock()
 	}
 	if !foundSvc {
+		safePath := s.masker.ScrubRequestURI(&url.URL{Path: r.URL.Path, RawPath: r.URL.RawPath})
 		writeProxyError(w, r, http.StatusBadGateway, "SERVICE_NOT_RUNNING",
-			fmt.Sprintf("no running service matched %s%s (run `arboveil up --json`)", host, r.URL.Path))
+			fmt.Sprintf("no running service matched %s%s (run `arboveil up --json`)", host, safePath))
 		return
 	}
 
@@ -449,7 +461,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Service:         target.Name,
 			Method:          r.Method,
 			Host:            r.Host,
-			Path:            r.URL.RequestURI(),
+			Path:            s.masker.ScrubRequestURI(r.URL),
 			Status:          status,
 			LatencyMS:       end.Sub(start).Milliseconds(),
 			IsError:         isErr,

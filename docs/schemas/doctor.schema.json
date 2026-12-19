@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/doctor.schema.json",
   "title": "arboveil doctor --json",
-  "description": "JSON output of `arboveil doctor --json` covering both passing (ok: true) and failing (ok: false) diagnostics. startup_<host> checks describe current checkout configuration and local approval, not verified agent trust or execution.",
+  "description": "JSON output of `arboveil doctor --json` covering both passing (ok: true) and failing (ok: false) diagnostics. startup_<host> checks describe each host's effective hook file (main checkout for Codex, current checkout for other hosts) and current-checkout local approval, not verified agent trust or execution.",
   "type": "object",
   "additionalProperties": false,
   "required": ["ok", "checks", "live_key_warnings"],
