@@ -95,7 +95,12 @@ func (r *Runner) cmdHook(ctx context.Context, args []string) (retErr error) {
 		ae := aperr.From(err)
 		cls := aperr.Classify(ae.Code)
 		cleanMsg := r.Masker.Scrub(ae.Reason)
-		health.RecordFailure(r.HomeDir, repoRoot, harness, ae.Code, cleanMsg, arbVer, gitVer, r.Masker)
+		// Detached setup continues in the daemon after the hook wait elapses;
+		// do not trip the circuit breaker for a client-wait timeout on setup.
+		record := !(ae.Code == "HOOK_TIMEOUT" && (event == "session-start" || event == "post-checkout"))
+		if record {
+			health.RecordFailure(r.HomeDir, repoRoot, harness, ae.Code, cleanMsg, arbVer, gitVer, r.Masker)
+		}
 		// Safety guards (fallback_safe: false) never fail open, even when --fail-open is enabled.
 		if !failOpen || !cls.FallbackSafe {
 			return ae
@@ -312,9 +317,12 @@ func (r *Runner) hookHydrate(ctx context.Context, event string, payload hookPayl
 		return cfgErr
 	}
 
-	out, err := r.performHydrateAt(ctx, targetCwd, daemon.HydrateOptions{})
+	out, err := r.performHydrateAt(ctx, targetCwd, daemon.HydrateOptions{Detach: true})
 	if err != nil {
 		return err
+	}
+	if ctx.Err() != nil {
+		return nil
 	}
 	if r.JSONOut {
 		r.emitJSON(map[string]any{
@@ -369,6 +377,9 @@ func (r *Runner) hookWorktreeRemove(ctx context.Context, args []string, payload 
 		}
 	}
 
+	if ctx.Err() != nil {
+		return nil
+	}
 	if r.JSONOut {
 		r.emitJSON(map[string]any{
 			"ok":             true,
@@ -523,6 +534,9 @@ func (r *Runner) nativeStartup(ctx context.Context, host string, p hookPayload) 
 	// No agent context, permission decisions or diagnostic JSON on the hook channel.
 	r.JSONOut = false
 	emitQuiet := func() {
+		if ctx.Err() != nil {
+			return
+		}
 		if host == "gemini" || host == "antigravity" {
 			fmt.Fprintln(r.Stdout, "{}")
 		}
@@ -591,7 +605,7 @@ func (r *Runner) nativeStartup(ctx context.Context, host string, p hookPayload) 
 	}
 	cfg.Proxy.Port, err = config.MachinePort(home, cfg.Proxy.Port)
 	if err == nil {
-		_, err = daemon.Hydrate(ctx, home, wt, cfg, path, daemon.HydrateOptions{})
+		_, err = daemon.Hydrate(ctx, home, wt, cfg, path, daemon.HydrateOptions{Detach: true})
 	}
 	if err != nil {
 		return aperr.New("STARTUP_FAILED", "startup hydration failed; check the worktree explicitly", "arboveil doctor")

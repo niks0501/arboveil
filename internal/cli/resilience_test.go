@@ -52,10 +52,10 @@ func TestBypassAndKillSwitch(t *testing.T) {
 	runGitClean(t, repoDir, "add", "README.md")
 	runGitClean(t, repoDir, "commit", "-m", "init")
 
-	// Kill switch via ARBOVEIL_DISABLE=1 exits 0 with bypassed JSON.
-	code, out, errOut := runCLIWithInput(t, bin, repoDir, homeDir, "", []string{"ARBOVEIL_DISABLE=1"}, "status", "--json")
+	// Kill switch via ARBOVEIL_DISABLE=1 skips setup commands (up) with exit 0 and bypassed JSON.
+	code, out, errOut := runCLIWithInput(t, bin, repoDir, homeDir, "", []string{"ARBOVEIL_DISABLE=1"}, "up", "--json")
 	if code != 0 {
-		t.Fatalf("expected ARBOVEIL_DISABLE=1 status exit 0, got %d (%s / %s)", code, out, errOut)
+		t.Fatalf("expected ARBOVEIL_DISABLE=1 up exit 0, got %d (%s / %s)", code, out, errOut)
 	}
 	var envResp map[string]any
 	if err := json.Unmarshal([]byte(out), &envResp); err != nil {
@@ -63,6 +63,16 @@ func TestBypassAndKillSwitch(t *testing.T) {
 	}
 	if envResp["ok"] != true || envResp["bypassed"] != true || envResp["mode"] != "harness_default" {
 		t.Fatalf("unexpected kill switch output: %s", out)
+	}
+
+	// Under ARBOVEIL_DISABLE=1, exec and wt new must fail loudly (exit 1, code BYPASSED).
+	code, out, errOut = runCLIWithInput(t, bin, repoDir, homeDir, "", []string{"ARBOVEIL_DISABLE=1"}, "exec", "--json", "--", "echo", "should-not-run")
+	if code != 1 || !strings.Contains(out, `"code": "BYPASSED"`) {
+		t.Fatalf("expected exec under ARBOVEIL_DISABLE=1 to fail with BYPASSED, got %d out=%q err=%q", code, out, errOut)
+	}
+	code, out, errOut = runCLIWithInput(t, bin, repoDir, homeDir, "", []string{"ARBOVEIL_DISABLE=1"}, "wt", "new", "feat/blocked", "--json")
+	if code != 1 || !strings.Contains(out, `"code": "BYPASSED"`) {
+		t.Fatalf("expected wt new under ARBOVEIL_DISABLE=1 to fail with BYPASSED, got %d out=%q err=%q", code, out, errOut)
 	}
 
 	// Project bypass on without a .gitignore must add .arboveil/ to .git/info/exclude so status stays clean.

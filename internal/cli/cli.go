@@ -132,27 +132,43 @@ func (r *Runner) Run(args []string) int {
 	}
 
 	ctx := context.Background()
-	// Preflight kill switch and local bypass for runtime commands.
+	// Preflight kill switch and local bypass.
+	// Skip only setup commands (hydrate, up, init, integrate).
+	// Fail loudly on exec and wt new so unisolated commands never run silently or report false success.
+	// Stop and read-only commands (down, daemon, gc, ls, status, logs, trace, inbox, db, inspect, clean, doctor, wt rm) run normally.
 	// hook handles bypass and auto-breaker itself to emit harness-native output.
-	// bypass, doctor, clean, skill, version, help always remain reachable.
-	switch sub {
-	case "inspect", "init", "integrate", "hydrate", "up", "down", "exec", "logs", "trace", "inbox", "db", "gc", "status", "ls", "wt", "daemon":
+	isBypassed := func() (bool, string) {
 		var repoRoot string
 		if wt, gerr := gitwt.Detect(r.Cwd); gerr == nil {
 			repoRoot = wt.MainRepoPath
 		}
-		if eff := health.CheckBypass(r.HomeDir, repoRoot); eff.Bypassed {
+		eff := health.CheckBypass(r.HomeDir, repoRoot)
+		return eff.Bypassed, eff.Reason
+	}
+	switch sub {
+	case "hydrate", "up", "init", "integrate":
+		if bypassed, reason := isBypassed(); bypassed {
 			if r.JSONOut {
 				r.emitJSON(map[string]any{
 					"ok":       true,
 					"bypassed": true,
 					"mode":     "harness_default",
-					"reason":   eff.Reason,
+					"reason":   reason,
 				})
 			} else {
-				fmt.Fprintf(r.Stderr, "arboveil: bypassed (%s); using harness default workflow\n", eff.Reason)
+				fmt.Fprintf(r.Stderr, "arboveil: bypassed (%s); skipping %s and using harness default workflow\n", reason, sub)
 			}
 			return 0
+		}
+	case "exec":
+		if bypassed, reason := isBypassed(); bypassed {
+			return r.emitError(aperr.New("BYPASSED", fmt.Sprintf("arboveil is bypassed (%s); refusing to run exec unisolated", reason), "arboveil bypass off --json"))
+		}
+	case "wt":
+		if len(rest) > 0 && strings.ToLower(rest[0]) == "new" {
+			if bypassed, reason := isBypassed(); bypassed {
+				return r.emitError(aperr.New("BYPASSED", fmt.Sprintf("arboveil is bypassed (%s); refusing to create an unisolated worktree", reason), "arboveil bypass off --json"))
+			}
 		}
 	}
 	var cmdErr error
