@@ -27,7 +27,11 @@ export async function checkInstall(browser, base, stable, { powershell, shell })
         await row.getByText('Copied', { exact: true }).waitFor();
         assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expected);
       }
-      await page.context().grantPermissions([]);
+      await page.route(base + 'docs/install/', async route => {
+        const response = await route.fetch();
+        await route.fulfill({ response, headers: { ...response.headers(), 'permissions-policy': 'clipboard-write=()' } });
+      });
+      await page.reload();
       await rows.first().getByRole('button').click();
       await rows.first().getByText('Select and copy manually').waitFor({ timeout: 3000 });
       assert.equal(await page.evaluate(() => getSelection().toString()), powershell.install);
