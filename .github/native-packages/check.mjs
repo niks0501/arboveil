@@ -60,6 +60,7 @@ if (windows) {
   writeFileSync(system, source.replace(persist, `if ($Global -or $TargetEnvVar -ne 'PATH') { throw 'Unexpected environment change' }`))
   bin = join(scoop, 'shims')
   mkdirSync(bin)
+  mkdirSync(join(scoop, 'buckets'))
   process.env.PATH = [join(core, 'bin'), bin, process.env.PATH].join(delimiter)
   pkg('config', 'last_update', new Date().toISOString())
   pkg('--version')
@@ -89,7 +90,7 @@ function release({ version }) {
   assert.equal(matches[0], `${digest}  ${archive}`)
   const dir = join(root, version)
   mkdirSync(dir)
-  run('tar', '-xf', join(root, archive), '-C', dir, exe)
+  run(windows ? join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar', '-xf', join(root, archive), '-C', dir, exe)
   const executable = hash(readFileSync(join(dir, exe)))
   console.log({ archive, digest, executable })
   return { url: `${base}/${archive}`, digest, executable }
