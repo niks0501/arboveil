@@ -1,4 +1,5 @@
 import { githubLinks, warnings } from './automation/links.mjs';
+import { createHash } from 'node:crypto';
 import { load } from 'cheerio';
 import { globSync, existsSync, readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
@@ -7,6 +8,12 @@ import { execFileSync } from 'node:child_process';
 export function checkSite(coverage) {
   const data = JSON.parse(readFileSync('.generated/data.json'));
   const { pins, guides } = data;
+  for (const guide of Object.values(guides)) {
+    for (const { url, hash } of Object.values(guide.installers)) {
+      const path = new URL(url).pathname.slice('/arboveil/'.length);
+      assert.equal(createHash('sha256').update(readFileSync(`dist/${path}`)).digest('hex'), hash, path);
+    }
+  }
   const external = githubLinks(coverage, guides);
   const pages = new Map(),
     links = [];

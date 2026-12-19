@@ -1,3 +1,4 @@
+import { installers } from './installers/generate.mjs';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import assert from 'node:assert/strict';
@@ -77,6 +78,7 @@ for (const [version, guide] of Object.entries(guides)) {
           .map((line) => line.split(/ +/).reverse()),
       );
   assert.equal(archives.size, 6, `${version}: six archives required`);
+  guide.installers = installers(output, version, archives);
   guide.downloads = [...archives].map(([name, hash]) => {
     const [, number, os, cpu] = name.match(
       /^arboveil_([^_]+)_(darwin|windows|linux)_(amd64|arm64)\.(zip|tar\.gz)$/,
