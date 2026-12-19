@@ -84,8 +84,6 @@ function evidence(paths, source, context) {
 
 function checkFixes(records, sources, versions) {
   unique(records.map(f => f.commit), 'fix commits')
-  same(records.filter(f => f.version === 'v0.2.0').map(f => f.key), ['publish-context', 'trace-privacy', 'git-refusal', 'codex-scope', 'hmr-order',
-    'webhook-privacy', 'sleep-state', 'slug-lease'], 'missing or unknown fix')
   for (const fix of records) {
     const context = `first fix for ${fix.key}`
     const first = Object.keys(versions).find(version => sources[version].changes.has(fix.commit))
@@ -97,6 +95,8 @@ function checkFixes(records, sources, versions) {
     }
     assert.equal(fix.developmentOnly, fix.key === 'codex-scope', `${context}: wrong release scope`)
   }
+  same(records.filter(f => f.version === 'v0.2.0').map(f => f.key), ['publish-context', 'trace-privacy', 'git-refusal', 'codex-scope', 'hmr-order',
+    'webhook-privacy', 'sleep-state', 'slug-lease'], 'missing or unknown fix')
 }
 
 export function validateLimits({ rows = limits, mappings = reviews, resolutions = fixes,
