@@ -294,3 +294,134 @@ lockfiles = ["package-lock.json"]
 		t.Fatalf("expected worktree %s removed with --force", forceNew.WorktreePath)
 	}
 }
+
+// Unforced wt rm must refuse before pre_clean hooks, daemon cleanup or removal when Git status cannot verify safety.
+func TestE2E_WTRemoveRefusesOnFailedGitStatusCheck(t *testing.T) {
+	bin := buildTestBinary(t)
+	homeDir := t.TempDir()
+	defer func() { _, _, _ = runCLI(t, bin, t.TempDir(), homeDir, "daemon", "stop", "--json") }()
+
+	bareDir := t.TempDir()
+	runGitClean(t, bareDir, "init", "--bare", "-b", "main")
+
+	sandbox := t.TempDir()
+	repo := filepath.Join(sandbox, "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	preCleanMarker := filepath.Join(sandbox, "pre_clean.marker")
+	hookCmd := fmt.Sprintf(`echo ran >> "%s"`, preCleanMarker)
+	proxyPort := pickFreePort(t)
+
+	runGitClean(t, repo, "init", "-b", "main")
+	mustWriteFile(t, filepath.Join(repo, ".env"), "APP_URL=http://localhost:3000\n")
+	mustWriteFile(t, filepath.Join(repo, "arboveil.toml"), fmt.Sprintf(`version = 2
+project = "wtguard"
+
+[proxy]
+port = %d
+
+[env]
+files = [".env"]
+rewrite = { APP_URL = "${ORIGIN}" }
+
+[hooks]
+pre_clean = [%q]
+`, proxyPort, hookCmd))
+	mustWriteFile(t, filepath.Join(repo, ".gitignore"), ".env\n.arboveil/\n")
+	runGitClean(t, repo, "add", "arboveil.toml", ".gitignore")
+	runGitClean(t, repo, "commit", "-m", "init")
+	runGitClean(t, repo, "remote", "add", "origin", bareDir)
+	runGitClean(t, repo, "push", "-u", "origin", "main")
+
+	code, out, errOut := runCLI(t, bin, repo, homeDir, "wt", "new", "feat/status-fail", "--json")
+	if code != 0 {
+		t.Fatalf("wt new failed: %s / %s", out, errOut)
+	}
+	var created struct {
+		OK           bool   `json:"ok"`
+		Hydrated     bool   `json:"hydrated"`
+		WorktreePath string `json:"worktree_path"`
+		Origin       string `json:"origin"`
+		SMTPPort     int    `json:"smtp_port"`
+	}
+	if err := json.Unmarshal([]byte(out), &created); err != nil || !created.OK || !created.Hydrated || created.Origin == "" || created.SMTPPort == 0 {
+		t.Fatalf("unexpected wt new JSON: err=%v raw=%s", err, out)
+	}
+
+	localEditPath := filepath.Join(created.WorktreePath, "unsaved-work.txt")
+	const localEditContent = "important uncommitted changes\n"
+	mustWriteFile(t, localEditPath, localEditContent)
+
+	// Corrupt the linked worktree's index so `git status --porcelain` fails while commit-history checks still succeed.
+	gitFileBytes, err := os.ReadFile(filepath.Join(created.WorktreePath, ".git"))
+	if err != nil {
+		t.Fatalf("read worktree .git pointer: %v", err)
+	}
+	gitDir, ok := strings.CutPrefix(strings.TrimSpace(string(gitFileBytes)), "gitdir: ")
+	if !ok || gitDir == "" {
+		t.Fatalf("unexpected .git pointer: %q", string(gitFileBytes))
+	}
+	if !filepath.IsAbs(gitDir) {
+		gitDir = filepath.Join(created.WorktreePath, gitDir)
+	}
+	mustWriteFile(t, filepath.Join(gitDir, "index"), "CORRUPT-INDEX")
+
+	code, out, errOut = runCLI(t, bin, repo, homeDir, "wt", "rm", "feat/status-fail", "--json")
+	if code == 0 {
+		t.Fatalf("expected unforced wt rm to refuse on failed git status, got exit 0: out=%s err=%s", out, errOut)
+	}
+	var errEnv struct {
+		OK         bool   `json:"ok"`
+		Code       string `json:"code"`
+		Reason     string `json:"reason"`
+		FixCommand string `json:"fix_command"`
+	}
+	if err := json.Unmarshal([]byte(out), &errEnv); err != nil {
+		t.Fatalf("expected JSON error envelope, got err=%v raw=%s", err, out)
+	}
+	if errEnv.OK || errEnv.Code != "WORKTREE_GIT_CHECK_FAILED" || errEnv.Reason == "" || !strings.Contains(errEnv.FixCommand, "--force") {
+		t.Fatalf("unexpected error envelope: %+v", errEnv)
+	}
+	if _, err := os.Stat(preCleanMarker); !os.IsNotExist(err) {
+		t.Fatalf("pre_clean hook ran despite failed git status refusal: err=%v", err)
+	}
+	gotEdit, err := os.ReadFile(localEditPath)
+	if err != nil {
+		t.Fatalf("local edits lost after refused wt rm: %v", err)
+	}
+	if string(gotEdit) != localEditContent {
+		t.Fatalf("local edits modified after refused wt rm: got %q want %q", string(gotEdit), localEditContent)
+	}
+	if _, err := os.Stat(filepath.Join(created.WorktreePath, ".arboveil")); err != nil {
+		t.Fatalf(".arboveil directory removed despite refused wt rm: %v", err)
+	}
+
+	code, out, errOut = runCLI(t, bin, created.WorktreePath, homeDir, "status", "--json")
+	if code != 0 {
+		t.Fatalf("status after refused wt rm failed: %s / %s", out, errOut)
+	}
+	var statusRes struct {
+		OK       bool   `json:"ok"`
+		Origin   string `json:"origin"`
+		SMTPPort int    `json:"smtp_port"`
+		Worktree struct {
+			Branch       string `json:"branch"`
+			WorktreePath string `json:"worktree_path"`
+		} `json:"worktree"`
+	}
+	if err := json.Unmarshal([]byte(out), &statusRes); err != nil || !statusRes.OK || statusRes.Origin != created.Origin || statusRes.SMTPPort != created.SMTPPort || statusRes.Worktree.Branch != "feat/status-fail" {
+		t.Fatalf("expected surviving lease in status --json (origin=%q smtp=%d), got err=%v raw=%s", created.Origin, created.SMTPPort, err, out)
+	}
+
+	code, out, errOut = runCLI(t, bin, repo, homeDir, "wt", "rm", "feat/status-fail", "--force", "--json")
+	if code != 0 {
+		t.Fatalf("wt rm --force failed: %s / %s", out, errOut)
+	}
+	if _, err := os.Stat(preCleanMarker); err != nil {
+		t.Fatalf("expected pre_clean hook to run on forced removal: %v", err)
+	}
+	if _, err := os.Stat(created.WorktreePath); !os.IsNotExist(err) {
+		t.Fatalf("expected worktree %s removed with --force", created.WorktreePath)
+	}
+}

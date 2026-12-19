@@ -136,7 +136,11 @@ func TestIsDirtyLeavesIndexUnwritten(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if IsDirty(context.Background(), dir) {
+	dirty, err := IsDirty(context.Background(), dir)
+	if err != nil {
+		t.Fatalf("IsDirty failed: %v", err)
+	}
+	if dirty {
 		t.Fatal("unchanged content reported dirty")
 	}
 	after, err := os.ReadFile(index)
@@ -145,5 +149,57 @@ func TestIsDirtyLeavesIndexUnwritten(t *testing.T) {
 	}
 	if !bytes.Equal(before, after) {
 		t.Fatal("IsDirty rewrote the git index")
+	}
+}
+
+// A failed Git status or commit-history check must return an error so unforced removal cannot treat unknown state as safe.
+func TestGitSafetyChecksReturnErrorWhenGitFails(t *testing.T) {
+	ctx := context.Background()
+	bareDir := t.TempDir()
+	runGitTest(t, bareDir, "init", "--bare", "-b", "main")
+
+	repoDir := t.TempDir()
+	runGitTest(t, repoDir, "init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, repoDir, "add", "README.md")
+	runGitTest(t, repoDir, "commit", "-m", "init")
+	runGitTest(t, repoDir, "remote", "add", "origin", bareDir)
+	runGitTest(t, repoDir, "push", "-u", "origin", "main")
+
+	wtDir := filepath.Join(t.TempDir(), "wt-corrupt-index")
+	if _, err := CreateWorktree(ctx, repoDir, "feat/corrupt-index", wtDir, ""); err != nil {
+		t.Fatalf("CreateWorktree failed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(wtDir, "local-edit.txt"), []byte("unsaved\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitDir, err := pointer(filepath.Join(wtDir, ".git"), "gitdir: ")
+	if err != nil {
+		t.Fatalf("read worktree gitdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(gitDir, "index"), []byte("CORRUPT-INDEX"), 0o644); err != nil {
+		t.Fatalf("corrupt worktree index: %v", err)
+	}
+
+	dirty, err := IsDirty(ctx, wtDir)
+	if err == nil {
+		t.Fatalf("expected IsDirty error on corrupt worktree index, got dirty=%v err=nil", dirty)
+	}
+	unpushed, err := HasUnpushedCommits(ctx, wtDir, "feat/corrupt-index")
+	if err != nil || unpushed {
+		t.Fatalf("expected pushed branch commit check to succeed despite corrupt index, got unpushed=%v err=%v", unpushed, err)
+	}
+
+	nonGitDir := t.TempDir()
+	if unpushed, err := HasUnpushedCommits(ctx, nonGitDir, "feat/missing-git"); err == nil {
+		t.Fatalf("expected HasUnpushedCommits error outside a git repo, got unpushed=%v err=nil", unpushed)
+	}
+
+	unbornRepo := t.TempDir()
+	runGitTest(t, unbornRepo, "init", "-b", "trunk")
+	if unpushed, err := HasUnpushedCommits(ctx, unbornRepo, "HEAD"); err == nil {
+		t.Fatalf("expected HasUnpushedCommits error on unborn HEAD without remotes, got unpushed=%v err=nil", unpushed)
 	}
 }
