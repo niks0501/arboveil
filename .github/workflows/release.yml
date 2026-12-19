@@ -107,7 +107,9 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "::notice::Release $TAG already exists; leaving its assets unchanged"
           else
-            gh release create "$TAG" --verify-tag --generate-notes *
+            flags=(--verify-tag --generate-notes)
+            if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
+            gh release create "$TAG" "${flags[@]}" *
           fi
 
   npm:

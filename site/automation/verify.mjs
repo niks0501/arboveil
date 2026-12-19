@@ -45,15 +45,18 @@ function verifyContent(coverage) {
     corrections.set(path, blob);
   }
   for (const [path, source] of expected) {
-    const original = git('rev-parse', '--verify', `${source}:site/${path}`);
     if (path.startsWith('editions/') && !corrections.has(path)) continue;
-    const wanted = corrections.get(path) ?? original;
-    assert.equal(
-      git('hash-object', `--path=${path}`, path),
-      wanted,
-      `${path}: not the reviewed edition; record a sourced erratum`,
-    );
+    verifyFile(path, source, corrections.get(path));
   }
+}
+
+export function verifyFile(path, source, correction) {
+  const wanted = correction ?? git('rev-parse', '--verify', `${source}:site/${path}`);
+  assert.equal(
+    git('hash-object', `--path=${path}`, path),
+    wanted,
+    `${path}: not the reviewed edition; record a sourced erratum`,
+  );
 }
 
 export function verifyAssets(release, version) {

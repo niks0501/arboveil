@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { pins, limits, reviews, fixes } from './index.mjs'
+import review from '../automation/review.json' with { type: 'json' }
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true }).trimEnd()
@@ -82,7 +83,7 @@ function evidence(paths, source, context) {
   for (const path of paths) assert.ok(source.files.has(path), `${context}: missing evidence ${path}`)
 }
 
-function checkFixes(records, sources, versions) {
+function checkFixes(records, sources, versions, locks) {
   unique(records.map(f => f.commit), 'fix commits')
   for (const fix of records) {
     const context = `first fix for ${fix.key}`
@@ -95,18 +96,22 @@ function checkFixes(records, sources, versions) {
     }
     assert.equal(fix.developmentOnly, fix.key === 'codex-scope', `${context}: wrong release scope`)
   }
-  same(records.filter(f => f.version === 'v0.2.0').map(f => f.key), ['publish-context', 'trace-privacy', 'git-refusal', 'codex-scope', 'hmr-order',
-    'webhook-privacy', 'sleep-state', 'slug-lease'], 'missing or unknown fix')
+  for (const version of Object.keys(versions)) {
+    const expected = locks[version]?.fix
+    assert.ok(Array.isArray(expected), `${version}: missing independent fix checklist`)
+    if (expected.length) unique(expected, `${version}: expected fix keys`)
+    same(records.filter(f => f.version === version).map(f => f.key), expected, `${version}: missing or unknown fix`)
+  }
 }
 
 export function validateLimits({ rows = limits, mappings = reviews, resolutions = fixes,
-  snapshots = pins, predecessors = {}, sources = readSources(snapshots, predecessors), versions = Object.keys(snapshots), expectedReviews = reviews } = {}) {
+  snapshots = pins, predecessors = {}, sources = readSources(snapshots, predecessors), versions = Object.keys(snapshots), expectedReviews = reviews, locks = review.releases } = {}) {
   const tags = Object.keys(snapshots)
   same(versions, tags, 'release set differs from the reviewed limits snapshots')
   unique(rows.map(r => r.id), 'limit ids')
   same([...new Set(rows.map(r => r.version))], tags, 'limit versions')
   same([...new Set(mappings.map(r => r.version))], tags, 'review versions')
-  checkFixes(resolutions, sources, snapshots)
+  checkFixes(resolutions, sources, snapshots, locks)
   const report = []
   for (const version of tags) {
     const source = sources[version]

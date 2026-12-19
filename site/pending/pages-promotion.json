@@ -1,6 +1,6 @@
 {
   "id": "pages-promotion", "category": "Maintenance", "title": "Verify and promote a complete Pages artifact",
-  "impact": "A separate main workflow verifies published inputs and current release metadata before replacing the site. Retrying an older release does not pick the default.",
+  "impact": "A separate main workflow verifies published inputs and current release metadata before replacing the site. A reviewed correction can supply a missing edition without retagging. Retrying an older release does not pick the default.",
   "example": "Dispatch only the docs workflow for a reviewed correction. The release archives are not rewritten.", "guide": "install/",
   "review": {"limits": "Requires Pages with a main-only environment and a reviewed inventory. A rejected build leaves the old site live.", "guideExemption": "Deployment instructions belong in the site README."},
   "paths": [".github/workflows/docs-pages.yml", "site/automation/github.mjs", "site/automation/verify.mjs", "site/automation/review.json", "site/README.md"]

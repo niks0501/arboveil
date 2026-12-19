@@ -1,7 +1,7 @@
 {
   "id": "draft-evidence", "category": "Testing", "title": "Require documentation coverage before publication",
-  "impact": "Pull requests and main builds get a downloadable preview artifact and check each proposed change against notes, including non-runtime work. This does not deploy a site.",
+  "impact": "Pull requests and main builds get a downloadable preview artifact and check each proposed change against notes, including non-runtime work. Each release needs an independent list of first fixes. This does not deploy a site.",
   "example": "Removing the Actions maintenance note fails review even though it changes no CLI behavior.", "guide": "reference/",
   "review": {"limits": "Path coverage does not establish that the writing explains every effect. Review the diff and the coverage report.", "guideExemption": "Contributor workflow; documented in the site README."},
-  "paths": [".github/workflows/docs-draft.yml", "site/automation/draft.mjs", "site/history/pending.mjs", "site/automation/backfill.json", "site/README.md"]
+  "paths": [".github/workflows/docs-draft.yml", "site/automation/draft.mjs", "site/automation/release.test.mjs", "site/automation/review.json", "site/limits/check.mjs", "site/history/pending.mjs", "site/automation/backfill.json", "site/README.md"]
 }

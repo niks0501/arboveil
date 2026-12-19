@@ -1,0 +1,7 @@
+{
+  "id": "release-candidate-label", "category": "Fixed", "title": "Label candidate releases on GitHub",
+  "impact": "Creating a release for a hyphenated version marks it as a prerelease. It cannot replace the default stable guide.",
+  "example": "A version ending in -rc.1 remains a candidate in What’s new.", "guide": "install/",
+  "review": {"limits": "Existing releases are not relabeled on retry.", "guideExemption": "Release metadata only; the operator steps are in the site README."},
+  "paths": [".github/workflows/release.yml", "site/README.md"]
+}
