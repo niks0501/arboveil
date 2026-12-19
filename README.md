@@ -120,6 +120,20 @@ For a repository instead, `arboveil integrate --harnesses codex,gemini,antigravi
 
 `--harnesses` and the project and skill sections of `inspect` target the main checkout even from a linked worktree. Commit and bring the files into other checkouts to share them there. Project instructions can shadow user instructions. `inspect --json` reports project `skill_states`; `doctor` checks integration files, not whether a live agent loaded them.
 
+#### When Arboveil fails: fallback to the default workflow
+
+Bundled guide v2 adds a preflight (`arboveil version --json`, `arboveil bypass status --json`, `arboveil doctor --json`), a safety gate and a per-harness default workflow. `skill update --global` upgrades an unchanged v1 copy and still refuses edited ones.
+
+| Harness | Default workflow when Arboveil is unavailable |
+| --- | --- |
+| Infinitary | Never call `wt new`/`wt rm`; stay in the assigned task worktree, run native commands (`infinitary-load-axi` for heavy runs), preview with `infinitary-browser-axi --start` or `infinitary-stops-axi`, and note the fallback in the task report |
+| Claude Code | Native checkout, `--worktree` or plain `git worktree`, local dev server; do not rely on `WorktreeRemove` |
+| Codex | Active workspace, standard `git`, project scripts |
+| Gemini CLI | Standard checkout and terminal commands |
+| Antigravity App/CLI/IDE | Native workspace terminal and built-in browser preview |
+
+Agents fail open only when an error is `fallback_safe: true`. They stop on `fallback_safe: false` (`LIVE_KEY_BLOCKED`, stale lease ownership, unverified destructive cleanup) and never recursively delete directories that may hold Arboveil NTFS junctions. By default coding, builds and unit tests continue immediately; unisolated live previews and migrations ask first when `arboveil.toml` configures database or mail/webhook guards (the user may choose warn-and-run instead).
+
 ### Optional startup in a trusted checkout
 
 Review the checkout, including `arboveil.toml`, dependencies and project commands, first. Hydration can run those commands with your environment. It does **not** start a preview. Put `arboveil` on the agent's PATH, then select one or more hosts explicitly in each intended worktree:
