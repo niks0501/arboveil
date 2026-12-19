@@ -15,7 +15,7 @@ const coverage = checkHistory({ github: github ? JSON.parse(readFileSync(github)
 const stable = coverage.latestStable;
 assert.equal(stable, delta.to, 'Prepare a reviewed guide for the stable version');
 if (mode === 'release') {
-  assert(tag && sha && pins[tag] === sha, 'Supply reviewed tag and full commit');
+  assert(Object.hasOwn(pins, tag) && sha && pins[tag] === sha, 'Supply reviewed tag and full commit');
 }
 console.log(
   checkCatalog(),
@@ -32,7 +32,7 @@ const downloads = sums
   .split('\n')
   .map((line) => {
     const [hash, name] = line.split(/ +/);
-    const [, os, cpu] = name.match(/_([a-z]+)_([a-z0-9]+)./);
+    const [, os, cpu] = name.match(/^arboveil_0\.2\.0_(darwin|windows|linux)_(amd64|arm64)\.(zip|tar\.gz)$/);
     return { hash, name, os, cpu };
   });
 rmSync('.generated', { recursive: true, force: true });

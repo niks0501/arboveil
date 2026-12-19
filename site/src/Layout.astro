@@ -4,7 +4,7 @@ import './style.css';
 const { topic, prefix, root, docs } = Astro.props;
 const home = topic === 'home',
   path = home ? '' : 'docs/' + topic;
-const name = home ? 'Run two branches side by side' : (topics[topic] ?? topic.split('/').at(-2));
+const name = Astro.props.title ?? (home ? 'Run two branches side by side' : (topics[topic] ?? topic.split('/').at(-2)));
 const nav = [
   ['Home', root],
   ['Docs', docs],
@@ -101,7 +101,7 @@ const active = home
       <main
         id="main"
         tabindex="-1"
-        data-pagefind-body={!prefix && topic !== 'search/' && topic !== 'whats-new/' ? '' : undefined}
+        data-pagefind-body={!Astro.props.title && !prefix && topic !== 'search/' && topic !== 'whats-new/' ? '' : undefined}
         data-pagefind-ignore={prefix || topic === 'search/' || topic === 'whats-new/' ? 'all' : undefined}
       >
         {!home && (

@@ -139,10 +139,11 @@ if (one('#search')) {
       const engine = await import(/* @vite-ignore */ '/arboveil/pagefind/pagefind.js');
       const response = await engine.search(q.value.trim().replace(/^--/, ''));
       const hits = await Promise.all(response.results.slice(0, 30).map((hit) => hit.data()));
-      const flag = q.value.trim();
-      const exact = all('[data-flag]').find((link) => link.dataset.flag === flag);
-      if (exact) results.append(exact.cloneNode(true), document.createElement('hr'));
       if (id !== request) return;
+      const flag = q.value.trim();
+      for (const link of all('[hidden] [data-flag]')) {
+        if (link.dataset.flag === flag) results.append(link.cloneNode(true), document.createElement('hr'));
+      }
       feedback.textContent = hits.length
         ? `Showing ${hits.length} of ${response.results.length} results`
         : 'No results. Try a shorter term or browse by topic.';
@@ -156,7 +157,7 @@ if (one('#search')) {
         results.append(a, p);
       }
     } catch {
-      feedback.textContent = 'Search is unavailable. Browse the topics below.';
+      if (id === request) feedback.textContent = 'Search is unavailable. Browse the topics below.';
     }
   }
   form.onsubmit = (e) => {

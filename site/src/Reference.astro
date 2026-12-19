@@ -26,7 +26,7 @@ const items = topic === 'reference/' ? commands : settings;
         ? 'TOML settings'
         : 'JSON responses'}
 </h1>
-<div class="links">
+<div class="links" data-pagefind-ignore>
   <a href={ref}>CLI</a>
   <a href={config}>arboveil.toml</a>
   <a href={json}>JSON index</a>
@@ -41,7 +41,7 @@ const items = topic === 'reference/' ? commands : settings;
       </a>{' '}
       · <a href={`${repo}/blob/${pins[stable]}/docs/schemas/${stem}.schema.json`}>Pinned source ↗</a>
     </p>
-    <div class="links">
+    <div class="links" data-pagefind-ignore>
       {commands
         .filter((c) => c.schema === stem)
         .map((c) => (
@@ -131,7 +131,7 @@ const items = topic === 'reference/' ? commands : settings;
         not concatenate overlapping tables. Review commands before starting a service.
       </p>
     )}
-    <div class="links">
+    <div class="links" data-pagefind-ignore>
       {items.map((c) => (
         <a href={'#' + slug(c.name ?? c.key)}>{c.name ?? c.key}</a>
       ))}
@@ -168,11 +168,11 @@ const items = topic === 'reference/' ? commands : settings;
         ) : (
           <pre data-copy>{c.example}</pre>
         )}
-        <div class="links">
+        <div class="links" data-pagefind-ignore>
           <a href={docs + guide(c.guide)}>Related guide</a>
           {c.schema && <a href={json + c.schema + '/'}>JSON · {c.schema}</a>}
         </div>
-        <div class="links">
+        <div class="links" data-pagefind-ignore>
           Limits:{' '}
           {warnings(c.name ? 'command' : 'setting', c.name ?? c.key).map((l) => (
             <a href={docs + 'limits/#' + l.id}>{l.key.replaceAll('-', ' ')}</a>

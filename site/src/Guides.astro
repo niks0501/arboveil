@@ -72,7 +72,7 @@ const rendered = marked.parse(text).replace(/<h2>(.*?)<\/h2>/g, (_, s) => `<h2 i
     ))}
     <h2 id="cleanup">Optional cleanup</h2>
     <p>{sample.cleanup}</p>
-    <div class="links">
+    <div class="links" data-pagefind-ignore>
       {['down', 'clean', 'db reset', 'wt rm'].map((c) => (
         <a href={ref + '#' + slug(c)}>{c}</a>
       ))}
@@ -147,7 +147,7 @@ const rendered = marked.parse(text).replace(/<h2>(.*?)<\/h2>/g, (_, s) => `<h2 i
           ))}
           <figcaption>{text}</figcaption>
         </figure>
-        <div class="links">
+        <div class="links" data-pagefind-ignore>
           <a href={ref + 'config/#' + key}>Configuration</a>
           <a href={ref + '#' + cmd}>arboveil {cmd}</a>
           <a href={docs + 'troubleshooting/'}>Recovery</a>

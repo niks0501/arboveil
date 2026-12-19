@@ -37,7 +37,7 @@ const affected = {
     <p>{commitment} A design boundary or untested combination is not a promised feature.</p>
   </>
 ) : (
-  <div class="links">
+  <div class="links" data-pagefind-ignore>
     <a href={archive}>All releases</a>
     {releases.map((r) => (
       <a href={archive + r.version + '/'}>
@@ -114,7 +114,7 @@ const affected = {
               <p>Review: {l.followup}</p>
             )}
             {l.version === stable && (
-              <div class="links">
+              <div class="links" data-pagefind-ignore>
                 {l.guides.map((g) => (
                   <a href={docs + g}>{topics[g]}</a>
                 ))}
@@ -148,7 +148,7 @@ const affected = {
           <strong>Upgrading</strong>
           <p>{r.upgrade}</p>
         </div>
-        <div class="links">
+        <div class="links" data-pagefind-ignore>
           <a href={repo + '/releases/tag/' + r.version}>GitHub release</a>
           <a
             href={`${repo}/${r.previous ? 'compare/' + r.previous + '...' + r.version : 'commits/' + r.version + '/'}`}
@@ -177,7 +177,7 @@ const affected = {
                   · {warning.impact}
                 </p>
               )}
-              <div class="links">
+              <div class="links" data-pagefind-ignore>
                 <a href={docs + e.guide}>
                   {stable} · {topics[e.guide]}
                 </a>
