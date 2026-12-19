@@ -54,7 +54,7 @@ export function checkSite(coverage) {
       'https://local/arboveil/' + file.slice(5).replaceAll(String.fromCharCode(92), '/'),
     );
     if (url.origin !== 'https://local') {
-      if (file.endsWith('/docs/agents/index.html') && agentPolicies.has(link)) continue;
+      if (file.replaceAll(String.fromCharCode(92), '/').endsWith('/docs/agents/index.html') && agentPolicies.has(link)) continue;
       const repo = 'https://github.com/niks0501/arboveil/';
       assert(link.startsWith(repo) && external.has(link.slice(repo.length)), file + ' -> ' + link);
       continue;

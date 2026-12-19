@@ -228,7 +228,7 @@ export const historical = [
 
 export const baseline = [
   entry('older-feeds', 'Distribution', unverified, install, 'version', ['docs/packaging/README.md', release],
-    'December 20, 2026: Fresh installs, upgrades from v0.1.0 to v0.2.0 and repeat updates passed with Scoop on Windows x64 and Homebrew on Ubuntu x64 and macOS ARM64. Other manager CPUs, permanent PATH, GUI launches and Gatekeeper remain unverified.',
+    'Fresh installs, upgrades from v0.1.0 to v0.2.0 and repeat updates passed with Scoop on Windows x64 and Homebrew on Ubuntu x64 and macOS ARM64. Other manager CPUs, permanent PATH, GUI launches and Gatekeeper remain unverified.',
     'Keep the original method and check arboveil --version. Direct installer tests used staged scripts with real archives on all six targets. Hashes are not signatures.',
     'Recheck both public manifests, download URLs and checksums at launch and every refresh.'),
   entry('npm', 'Distribution', unavailable, install, 'version', [release, 'npm/scripts/build-packages.mjs'],

@@ -34,7 +34,7 @@
     {
       "version": "v0.2.0",
       "path": "limits/register.mjs",
-      "blob": "63bfe1fa04b7ef4b1790ad65488d6385637c779d",
+      "blob": "55275dae76258a03197459e3544d7e64a2e8795a",
       "reason": "Replace the untested-manager warning with the verified native matrix and remaining gaps.",
       "evidence": "Reviewed channels plus GitHub Actions runs 50520236567 (native packages) and 50521024019 (staged direct installers)."
     }
