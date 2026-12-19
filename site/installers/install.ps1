@@ -29,9 +29,12 @@ function Test-Regular($Path) {
     return $true
 }
 $dir = if ($env:ARBOVEIL_INSTALL_DIR) { $env:ARBOVEIL_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Arboveil\bin' }
-if ($dir -notmatch '^[A-Za-z]:\\[^:;\r\n]+$' -or [IO.Path]::GetFullPath($dir) -ne $dir) {
+if ($dir -notmatch '^[A-Za-z]:\\[^:;/\r\n]+$' -or $dir -match '\\[.]{1,2}(\\|$)') {
     throw 'Use an absolute local install directory'
 }
+# Windows can supply a short path for a user directory. Check links and resolution on its expanded spelling.
+$dir = [IO.Path]::GetFullPath($dir).TrimEnd('\')
+if ($dir.Length -le 3) { throw 'Use a user directory, not a drive root' }
 for ($parent = [IO.DirectoryInfo]::new($dir); $parent; $parent = $parent.Parent) {
     if ($parent.Exists -and ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Use a directory without links' }
 }
