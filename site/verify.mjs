@@ -5,6 +5,17 @@ import { globSync, existsSync, readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 
+const agentPolicies = new Set([
+  'https://code.claude.com/docs/en/legal-and-compliance',
+  'https://code.claude.com/docs/en/hooks',
+  'https://openai.com/policies/usage-policies/',
+  'https://developers.openai.com/codex/hooks/',
+  'https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/',
+  'https://geminicli.com/docs/resources/tos-privacy/',
+  'https://antigravity.google/terms/',
+  'https://antigravity.google/docs/workspace-trust/',
+]);
+
 export function checkSite(coverage) {
   const data = JSON.parse(readFileSync('.generated/data.json'));
   const { pins, guides } = data;
@@ -43,6 +54,7 @@ export function checkSite(coverage) {
       'https://local/arboveil/' + file.slice(5).replaceAll(String.fromCharCode(92), '/'),
     );
     if (url.origin !== 'https://local') {
+      if (file.endsWith('/docs/agents/index.html') && agentPolicies.has(link)) continue;
       const repo = 'https://github.com/niks0501/arboveil/';
       assert(link.startsWith(repo) && external.has(link.slice(repo.length)), file + ' -> ' + link);
       continue;

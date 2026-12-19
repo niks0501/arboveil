@@ -228,8 +228,8 @@ export const historical = [
 
 export const baseline = [
   entry('older-feeds', 'Distribution', unverified, install, 'version', ['docs/packaging/README.md', release],
-    'On December 19, 2026, Scoop and Homebrew updated their public manifests from v0.1.0 to v0.2.0. All six archive URLs and hashes match GitHub. We have not verified installation through either package manager.',
-    'Use the exact GitHub archive, SHA256SUMS and arboveil --version instead.',
+    'December 20, 2026: Fresh installs, upgrades from v0.1.0 to v0.2.0 and repeat updates passed with Scoop on Windows x64 and Homebrew on Ubuntu x64 and macOS ARM64. Other manager CPUs, permanent PATH, GUI launches and Gatekeeper remain unverified.',
+    'Keep the original method and check arboveil --version. Direct installer tests used staged scripts with real archives on all six targets. Hashes are not signatures.',
     'Recheck both public manifests, download URLs and checksums at launch and every refresh.'),
   entry('npm', 'Distribution', unavailable, install, 'version', [release, 'npm/scripts/build-packages.mjs'],
     'The npm launcher and first Windows package returned 404 at the December 19, 2026 check. The separate publishing job is not proof of availability.',

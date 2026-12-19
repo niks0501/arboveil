@@ -1,0 +1,43 @@
+---
+import { base } from './model.mjs';
+const { edition: { installers }, stable, docs, prefix } = Astro.props;
+const methods = [
+  { id: 'powershell', title: 'Windows · PowerShell', direct: installers.powershell,
+    needs: 'Use PowerShell with script permission and .NET ZIP support. Keep execution policy enabled.',
+    path: '$env:Path = "$env:LOCALAPPDATA\Arboveil\bin;$env:Path"' },
+  { id: 'shell', title: 'Linux, servers & macOS · POSIX shell', direct: installers.shell,
+    needs: 'Use sh with curl, mktemp, tar with gzip and either sha256sum or shasum.',
+    path: 'export PATH="$HOME/.local/bin:$PATH"' },
+  { id: 'scoop', title: 'Windows · Scoop', needs: 'Requires Scoop and Git. Skip setup if you already added this bucket.',
+    setup: 'scoop bucket add arboveil https://github.com/niks0501/scoop-arboveil',
+    install: 'scoop install arboveil/arboveil', update: 'scoop update arboveil', uninstall: 'scoop uninstall arboveil' },
+  { id: 'brew', title: 'macOS & Linux · Homebrew', needs: 'Requires Homebrew. Review the formula before trusting it. Use its full name.',
+    install: 'brew install niks0501/arboveil/arboveil', update: 'brew upgrade niks0501/arboveil/arboveil', uninstall: 'brew uninstall niks0501/arboveil/arboveil' },
+].filter(m => m.direct || (!prefix && m.install));
+---
+<h1>Install Arboveil</h1>
+<p class="callout">{prefix ? 'Pinned edition' : 'Current stable'} · <strong>{stable}</strong> · x64 and ARM64.
+  {prefix ? <a href={base + 'docs/install/'}> Use current stable for updates and package managers →</a> : ' Choose one method. Update with the same method, not a second copy.'}</p>
+<p>Run as the agent’s user, inside its machine, container or remote session. The CLI includes the agent guide, not Git, agents or project dependencies. Nothing enables hooks.</p>
+<div class="tiles">{methods.map(m => <a href={'#' + m.id}>{m.title}</a>)}<a href="#archives">Manual archives</a></div>
+{installers.shell && <p>Direct commands check the script and archive with SHA-256, not a publisher signature. Inspect before pasting. Use a private writable directory. {!prefix && 'Update repeats the current install command and replaces only a managed copy.'}</p>}
+{methods.map(m => (
+  <section>
+    <h2 id={m.id}>{m.title}</h2>
+    <p>{m.needs} {m.direct && <a href={new URL(m.direct.url).pathname}>Inspect installer ↗</a>}</p>
+    {[
+      ['Set up once', m.setup], ['Install', (m.direct ?? m).install],
+      ['Update', !prefix && (m.direct ?? m).update], ['PATH for this session (default directory)', m.path],
+    ].map(([label, command]) => command && <div class="command"><strong>{label}</strong><pre data-copy={label + ' · ' + m.title}>{command}</pre></div>)}
+  </section>
+))}
+<h2 id="check">Check the agent’s environment</h2>
+<p>Direct installs don’t edit profiles. For future sessions add <code>%LOCALAPPDATA%\Arboveil\bin</code> to your Windows user PATH or <code>$HOME/.local/bin</code> to your shell profile’s PATH. For a custom install set <code>ARBOVEIL_INSTALL_DIR</code> to the same absolute directory for every operation and use that directory on PATH instead.</p>
+<p>For a service or GUI, set PATH in its launcher or use the absolute executable. Restart the shell, agent or service. Check from that environment:</p>
+<div class="command"><strong>Verify version</strong><pre data-copy="Verify version">arboveil --version</pre></div>
+<p>Expect {stable.slice(1)} and your OS and CPU. Managers follow their feeds, not a pin. If different, refresh manager metadata and check <code>Get-Command arboveil -All</code> or <code>command -v arboveil</code> for another copy.</p>
+<p><a href={docs + 'agents/'}>Enable or refresh the optional guide →</a> Updating the CLI does not update installed instructions.</p>
+<details><summary>Remove Arboveil safely</summary>
+  <p>Revoke startup in each checkout and uninstall managed guides first. Stop running instances. Use only the original method. For manual installs remove only the verified executable. Undo your own PATH edits; keep project files and runtime data.</p>
+  {methods.map(m => <div class="command"><strong>{m.title}</strong><pre data-copy={'Uninstall · ' + m.title}>{(m.direct ?? m).uninstall}</pre></div>)}
+</details>
