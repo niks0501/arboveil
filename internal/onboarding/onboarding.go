@@ -756,4 +756,16 @@ const agentsWorkingAgreement = `## Worktree Runtime Isolation (arboveil)
 - Visit the ` + "`*.localhost`" + ` URL and pass ` + "`browser_profile_dir`" + ` as the browser user-data directory; close the browser before ` + "`arboveil clean --json`" + ` or ` + "`arboveil wt rm`" + `.
 - Diagnose HTTP 5xx failures via ` + "`arboveil status --json`" + ` or ` + "`arboveil trace --errors --json`" + `, and inspect captured emails/webhooks via ` + "`arboveil inbox --json`" + `.
 - Use ` + "`arboveil wt new <branch>`" + ` and ` + "`arboveil wt rm <branch> [--force]`" + ` to create or safely remove worktrees, and never delete dependency directories manually with recursive traversal on Windows—use ` + "`arboveil clean --json`" + `.
+- Fail open: if Arboveil is missing, bypassed (` + "`ARBOVEIL_DISABLE=1`, `arboveil bypass status --json`" + `) or fails with ` + "`fallback_safe: true`" + `, continue with your harness default workflow and say so in your report. Infinitary: stay in the assigned task worktree, never call ` + "`arboveil wt new`/`wt rm`" + `, use native commands with ` + "`infinitary-load-axi`, `infinitary-browser-axi`, `infinitary-stops-axi`" + `. Claude Code, Codex, Gemini CLI and Antigravity: use their native checkout, terminal and browser preview.
+- Never fall back on ` + "`fallback_safe: false`, `LIVE_KEY_BLOCKED`" + `, stale lease ownership or unverified destructive cleanup, and never recursively delete directories that may hold Arboveil junctions. Ask before unisolated live previews or migrations when ` + "`arboveil.toml`" + ` configures database, mail, webhook, Redis or storage isolation guards.
+`
+
+// oldAgentsAgreement is the released agreement body; integrate upgrades it in place.
+const oldAgentsAgreement = `## Worktree Runtime Isolation (arboveil)
+
+- Run ` + "`arboveil up --json`" + ` inside any git worktree to hydrate and start isolated services; ` + "`up`" + ` is idempotent (` + "`\"reused\": true`" + ` when healthy—pass ` + "`--restart`" + ` only after non-HMR code changes).
+- Use ` + "`arboveil status --json`" + ` to fetch the current Verification Manifest (` + "`origin`" + `, ` + "`services`" + `, ` + "`database`" + `, ` + "`recent_5xx`" + `, ` + "`inbox_unread`" + `, and ` + "`browser_profile_dir`" + `) in one call without restarting services.
+- Visit the ` + "`*.localhost`" + ` URL and pass ` + "`browser_profile_dir`" + ` as the browser user-data directory; close the browser before ` + "`arboveil clean --json`" + ` or ` + "`arboveil wt rm`" + `.
+- Diagnose HTTP 5xx failures via ` + "`arboveil status --json`" + ` or ` + "`arboveil trace --errors --json`" + `, and inspect captured emails/webhooks via ` + "`arboveil inbox --json`" + `.
+- Use ` + "`arboveil wt new <branch>`" + ` and ` + "`arboveil wt rm <branch> [--force]`" + ` to create or safely remove worktrees, and never delete dependency directories manually with recursive traversal on Windows—use ` + "`arboveil clean --json`" + `.
 `

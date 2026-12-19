@@ -1,8 +1,8 @@
 ---
 name: arboveil
-description: Use Arboveil for isolated Git worktree previews, service status, browser profiles and 5xx diagnostics in configured projects.
+description: Use Arboveil for isolated Git worktree previews, service status, browser profiles and 5xx diagnostics in configured projects, with a preflight and a per-harness fallback to the default workflow when Arboveil fails.
 ---
-<!-- managed by arboveil skill v1 -->
+<!-- managed by arboveil skill v2 -->
 
 # Isolated worktree previews
 
@@ -13,7 +13,60 @@ stop and ask before initializing. Never install hooks or run untrusted project
 commands just because this skill is present. Integration writes the main checkout;
 uncommitted instructions there do not appear in linked checkouts.
 
-1. For an explicitly requested new worktree use `arboveil wt new <branch> --json`.
+## Preflight
+
+Before the first Arboveil command of a task:
+
+1. Run `arboveil version --json` and `arboveil bypass status --json`. If the binary is
+   missing, `ARBOVEIL_DISABLE=1` is set, a bypass is on or the breaker is open, use
+   the default workflow below. Do not turn bypass off or reset a breaker unasked.
+2. If Arboveil commands were healthy, run `arboveil doctor --json` once when anything
+   looks wrong (parse errors, hook drift, package-manager or Git changes). Read
+   `fallback_safe`, `recommended_mode` and `fallback_hint` in its output and in
+   error `details`; they are advice to review, not commands to run blindly.
+3. Arboveil is optional tooling. A failure never justifies skipping your task.
+
+## Safety gate
+
+Fail open (use the default workflow) only when the error says `fallback_safe: true`,
+or has no classification and is plainly a tooling failure: missing binary, hook
+timeout or payload drift, Git metadata parse error, daemon or proxy startup failure,
+dependency-engine failure.
+
+Always stop and report, never fall back, when `fallback_safe` is `false` or the code is
+`LIVE_KEY_BLOCKED`, a stale or changed lease (`LEASE_CHANGED`, `LEASE_REPLACE_FAILED`),
+or a removal that could not be verified (dirty or unpushed worktree, failed Git check,
+unsafe dependency target). Falling back would skip the protection the guard gave.
+Never recursively delete a directory that may hold Arboveil dependency links (NTFS
+junctions or symlinks): recursive deletion can follow them into shared stores.
+Use `arboveil clean --json` or leave the directory in place.
+
+Guard policy while Arboveil is unavailable (default ask-when-guarded):
+
+- Coding, builds, linting and unit tests: continue immediately in the default workflow.
+- Live previews without Arboveil isolation, and database migrations: if `arboveil.toml`
+  configures `[database]` (mode other than `none`) or `[guard]` mail, webhook, Redis or
+  storage isolation, ask the user first. Without those guards, continue and note it.
+- If the user chose warn-and-run, continue and state the missing isolation in your report.
+
+## Default workflow per harness
+
+Use the harness's own workflow, and say in your final report that Arboveil was bypassed and why.
+
+| Harness | Fallback |
+| --- | --- |
+| Infinitary | Never call `arboveil wt new` or `wt rm`. Stay in the assigned task worktree. Run the project's native build, test and dev commands; wrap heavy runs in `infinitary-load-axi run`. Preview with `infinitary-browser-axi open <url> --start '<command>'` or register cleanup with `infinitary-stops-axi add`. |
+| Claude Code | Use the native checkout or `claude --worktree`, or plain `git worktree add`; run the project's dev server locally. Do not rely on a WorktreeRemove hook for cleanup; remove with `git worktree remove` after checking status. |
+| Codex | Work in the active workspace with standard `git` and the project's scripts directly. |
+| Gemini CLI | Use the standard checkout and terminal commands. |
+| Antigravity App, CLI, IDE | Use the native workspace terminal and the built-in browser preview. |
+
+Fallback never skips verification: run the project's tests and check the result yourself.
+
+## Normal workflow
+
+1. For an explicitly requested new worktree use `arboveil wt new <branch> --json`
+   (not under Infinitary, which assigns its own worktree).
    Read `worktree_path` from the result; for an existing checkout verify its path.
    Use that exact quoted path as `--cwd` on every worktree command, not the parent repository.
 2. For an authorized preview run `arboveil --cwd "<worktree_path>" up --json`.
@@ -21,7 +74,8 @@ uncommitted instructions there do not appear in linked checkouts.
    Check `arboveil --cwd "<worktree_path>" status --json` without starting services.
 3. Read the actual `origin` and `browser_profile_dir` from the JSON. Open that origin
    with that isolated browser user-data directory. Never guess a port, substitute
-   a raw localhost URL or use a personal profile. Stop if the values are missing.
+   a raw localhost URL or use a personal profile. If the values are missing, treat
+   it as an Arboveil failure and apply the safety gate.
 4. For HTTP 5xx inspect `recent_5xx` and `arboveil --cwd "<worktree_path>" trace --errors --json`.
    Correlate backend stderr and response snippets; keep secrets out of reports.
    Use `doctor --json` for setup failures and `inbox --json` for captured mail or webhooks.

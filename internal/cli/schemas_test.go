@@ -623,6 +623,35 @@ ready = "http://127.0.0.1:${PORT}/health"
 		validateAgainstSchema(t, schemas, seen, "skill.schema.json", out)
 	}
 
+	// A shipped v1 copy reports stale version "1" and update brings it to bundled v2 under the same contract.
+	v1, err := os.ReadFile(filepath.Join("..", "onboarding", "testdata", "skill_v1.md"))
+	v1 = []byte(strings.ReplaceAll(string(v1), "\r\n", "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1Home := t.TempDir()
+	v1Path := filepath.Join(v1Home, ".agents", "skills", "arboveil", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(v1Path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(v1Path, v1, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range []string{"status", "update"} {
+		code, out, stderr := runCLI(t, bin, t.TempDir(), homeDir, "skill", op, "--global", "--targets", "codex", "--user-home", v1Home, "--json")
+		if code != 0 {
+			t.Fatalf("v1 skill %s: %s / %s", op, out, stderr)
+		}
+		validateAgainstSchema(t, schemas, seen, "skill.schema.json", out)
+		want := `"version":"1"`
+		if op == "update" {
+			want = `"bundled_version":"2"`
+		}
+		if !strings.Contains(strings.ReplaceAll(out, " ", ""), want) {
+			t.Fatalf("skill %s lacks %s: %s", op, want, out)
+		}
+	}
+
 	// bypass lifecycle (on / bypassed up / status / off)
 	for _, args := range [][]string{
 		{"bypass", "on", "--project", "--reason", "schema check", "--json"},

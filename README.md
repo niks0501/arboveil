@@ -114,11 +114,25 @@ The default covers all four hosts. Limit any command with `--targets codex,gemin
 
 `~` means the OS user home (`USERPROFILE` on Windows, `HOME` on Unix). For a scoped install use `--user-home` with an existing absolute directory. For skill commands it overrides explicit `--home`, then the OS home. `ARBOVEIL_HOME` is runtime state, not a skill destination.
 
-[Skill JSON](docs/schemas/skill.schema.json) shows the starting state and planned or performed action per destination, plus resulting Antigravity shadowing. Run status after upgrading the binary. Install fills missing locations; update only replaces known stale copies. Ownership is recorded in the guide, not an external registry. Arboveil recognizes exact bundled bytes and the original generator’s SHA-256. It refuses edited, unknown or unsafe destinations; back up and reconcile them yourself. Uninstall before removing the package: package managers leave these files behind. No command here sets global hooks or writes global `AGENTS.md`.
+[Skill JSON](docs/schemas/skill.schema.json) shows the starting state and planned or performed action per destination, plus resulting Antigravity shadowing. Run status after upgrading the binary. Install fills missing locations; update only replaces known stale copies. Ownership is recorded in the guide, not an external registry. Arboveil recognizes exact bundled bytes, the SHA-256 of the earlier shipped v1 guide and the original generator’s SHA-256. It refuses edited, unknown or unsafe destinations; back up and reconcile them yourself. Uninstall before removing the package: package managers leave these files behind. No command here sets global hooks or writes global `AGENTS.md`.
 
 For a repository instead, `arboveil integrate --harnesses codex,gemini,antigravity,claude-skill --json` adds the shared guide, a marked `AGENTS.md` agreement and the Claude guide without hooks. `universal` (default), `agents`, `infinitary`, `codex`, `gemini`, `gemini-cli` and `antigravity` share one target. `claude-code` aliases `claude-skill`. The existing `claude` target also configures hooks; `all` includes Claude, Pi and Git execution. Use those only in trusted projects.
 
 `--harnesses` and the project and skill sections of `inspect` target the main checkout even from a linked worktree. Commit and bring the files into other checkouts to share them there. Project instructions can shadow user instructions. `inspect --json` reports project `skill_states`; `doctor` checks integration files, not whether a live agent loaded them.
+
+#### When Arboveil fails: fallback to the default workflow
+
+Bundled guide v2 adds a preflight (`arboveil version --json`, `arboveil bypass status --json`, `arboveil doctor --json`), a safety gate and a per-harness default workflow. `skill update --global` upgrades an unchanged v1 copy and still refuses edited ones.
+
+| Harness | Default workflow when Arboveil is unavailable |
+| --- | --- |
+| Infinitary | Never call `wt new`/`wt rm`; stay in the assigned task worktree, run native commands (`infinitary-load-axi` for heavy runs), preview with `infinitary-browser-axi --start` or `infinitary-stops-axi`, and note the fallback in the task report |
+| Claude Code | Native checkout, `--worktree` or plain `git worktree`, local dev server; do not rely on `WorktreeRemove` |
+| Codex | Active workspace, standard `git`, project scripts |
+| Gemini CLI | Standard checkout and terminal commands |
+| Antigravity App/CLI/IDE | Native workspace terminal and built-in browser preview |
+
+Agents fail open only when an error is `fallback_safe: true`. They stop on `fallback_safe: false` (`LIVE_KEY_BLOCKED`, stale lease ownership, unverified destructive cleanup) and never recursively delete directories that may hold Arboveil NTFS junctions. By default coding, builds and unit tests continue immediately; unisolated live previews and migrations ask first when `arboveil.toml` configures database, mail, webhook, Redis or storage isolation guards (the user may choose warn-and-run instead).
 
 ### Optional startup in a trusted checkout
 

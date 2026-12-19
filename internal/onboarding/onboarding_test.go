@@ -341,3 +341,25 @@ func mustWrite(t *testing.T, path, content string) {
 		t.Fatal(err)
 	}
 }
+
+// Intent: ARBO-42 part 2 review F1 - a repository holding the released agreement block upgrades in place.
+func TestIntegrateUpgradesReleasedAgreement(t *testing.T) {
+	repo := t.TempDir()
+	old := "# Mine\n\n" + agentsStartMarker + "\n" + strings.TrimSpace(oldAgentsAgreement) + "\n" + agentsEndMarker + "\n"
+	if err := os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte(old), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Integrate(repo, []string{"codex"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(filepath.Join(repo, "AGENTS.md"))
+	if !strings.Contains(string(got), strings.TrimSpace(agentsWorkingAgreement)) || strings.Count(string(got), agentsStartMarker) != 1 || !strings.HasPrefix(string(got), "# Mine\n") {
+		t.Fatalf("not upgraded in place: %s", got)
+	}
+	// A locally edited block is still refused.
+	edited := strings.Replace(old, "idempotent", "mine", 1)
+	os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte(edited), 0600)
+	if _, err := Integrate(repo, []string{"codex"}); err == nil {
+		t.Fatal("overwrote edited block")
+	}
+}

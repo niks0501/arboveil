@@ -18,12 +18,14 @@ var guide string
 var content = []byte(strings.ReplaceAll(guide, "\r\n", "\n"))
 
 const (
-	guideVersion = "1"
+	guideVersion = "2"
 	sharedSkill  = ".agents/skills/arboveil/SKILL.md"
 	claudeSkill  = ".claude/skills/arboveil/SKILL.md"
 	nativeSkill  = ".gemini/config/skills/arboveil/SKILL.md"
 	// The original project generator wrote this exact unversioned document.
 	legacyHash = "fa9672cb7371427bc62350cbc46338cd95a1f43168b4d4fc72d813937e7588a6"
+	// Shipped v1 guide (fail-closed wording), upgradable by skill update.
+	v1Hash = "0c714c4b2ab0bb1b02cdb3ca8c8d09c914e06310a3029ef5385d93d821c40182"
 )
 
 func digest(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
@@ -36,6 +38,8 @@ func classify(data []byte) (state, version string) {
 		return "missing", ""
 	case bytes.Equal(data, content):
 		return "current", guideVersion
+	case digest(data) == v1Hash:
+		return "stale", "1"
 	case digest(data) == legacyHash:
 		return "stale", "legacy"
 	case bytes.Contains(data, []byte("<!-- managed by arboveil skill ")):
