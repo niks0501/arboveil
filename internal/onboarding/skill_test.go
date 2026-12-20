@@ -2,8 +2,11 @@ package onboarding
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -207,6 +210,59 @@ func TestFallbackContract(t *testing.T) {
 	for _, want := range []string{"Preflight", "Safety gate", "Claude Code", "Codex", "Gemini CLI", "Antigravity", "ask the user first", "<!-- managed by arboveil skill v3 -->", "parallel_config", "branch-only", "unknown", "cleanup"} {
 		if !strings.Contains(string(installed), want) {
 			t.Errorf("skill lacks %q", want)
+		}
+	}
+}
+
+// Enforces the SKILL.md upgrade contract: the managed version marker matches guideVersion and every prior version fixture retains its LF SHA-256.
+func TestSkillVersionAndFixtureHashes(t *testing.T) {
+	current, err := strconv.Atoi(guideVersion)
+	if err != nil || current < 1 {
+		t.Fatalf("guideVersion %q must be a positive integer", guideVersion)
+	}
+	if bytes.Contains(content, []byte("\r")) {
+		t.Fatal("embedded SKILL.md content must be LF-normalized without carriage returns")
+	}
+	markerRe := regexp.MustCompile(`<!-- managed by arboveil skill v([^> ]+) -->`)
+	matches := markerRe.FindAllSubmatch(content, -1)
+	if len(matches) != 1 || string(matches[0][1]) != guideVersion {
+		t.Fatalf("embedded SKILL.md must carry exactly one managed version marker for v%s, found %d", guideVersion, len(matches))
+	}
+	if state, version := classify(content); state != "current" || version != guideVersion {
+		t.Fatalf("classify(content) = (%q, %q), want (\"current\", %q)", state, version, guideVersion)
+	}
+
+	expectedFixtures := map[string]bool{}
+	for v := 1; v < current; v++ {
+		ver := strconv.Itoa(v)
+		name := fmt.Sprintf("skill_v%d.md", v)
+		expectedFixtures[name] = true
+		raw, err := os.ReadFile(filepath.Join("testdata", name))
+		if err != nil {
+			t.Fatalf("missing retained prior-version fixture testdata/%s: %v", name, err)
+		}
+		lf := bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
+		if bytes.Contains(lf, []byte("\r")) {
+			t.Fatalf("testdata/%s contains stray carriage return", name)
+		}
+		fm := markerRe.FindAllSubmatch(lf, -1)
+		if len(fm) != 1 || string(fm[0][1]) != ver {
+			t.Fatalf("testdata/%s must carry managed version marker v%s", name, ver)
+		}
+		state, gotVersion := classify(lf)
+		if state != "stale" || gotVersion != ver {
+			t.Fatalf("testdata/%s (lf sha256 %s) classified as (%q, %q), want (\"stale\", %q); retain its LF SHA-256 in skill.go", name, digest(lf), state, gotVersion, ver)
+		}
+	}
+
+	entries, err := os.ReadDir("testdata")
+	if err != nil {
+		t.Fatalf("read testdata: %v", err)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, "skill_v") && strings.HasSuffix(name, ".md") && !expectedFixtures[name] {
+			t.Fatalf("unexpected fixture testdata/%s for guideVersion %s", name, guideVersion)
 		}
 	}
 }

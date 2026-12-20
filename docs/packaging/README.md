@@ -1,13 +1,8 @@
 # Release package templates
 
-The release workflow publishes version-tagged archives and `SHA256SUMS`. The manifest templates are intentionally not auto-published: replace every `VERSION` and `SHA256_*` placeholder using that release's assets, validate the generated manifest, then submit it to the Scoop bucket or Homebrew tap you maintain. Never publish a template with placeholder hashes.
+Scoop (`scoop/arboveil.json.template`) and Homebrew (`homebrew/arboveil.rb.template`) manifests are not auto-published: validate each generated manifest against the release assets before submitting it to the bucket or tap you maintain.
 
-- `scoop/arboveil.json.template`: Windows amd64 and arm64; replace `VERSION` and both architecture hash placeholders.
-- `homebrew/arboveil.rb.template`: macOS and Linux amd64 and arm64; replace `VERSION` and all four hash placeholders.
-
-Each archive's adjacent `.sha256` file contains its SHA-256 digest. `SHA256SUMS` in the GitHub release lists all six archives. To create a release, push a `v*` tag. A maintainer can also dispatch the workflow with an existing tag; the workflow verifies that tag before publishing. The build uses Go's module version, `CGO_ENABLED=0`, `-trimpath`, and stripped symbols.
-
-The npm packages are built by `npm/scripts/build-packages.mjs` from the same release archives. The release workflow publishes them after the GitHub release when the `NPM_TOKEN` secret is set, and skips that job otherwise: `arboveil` is the launcher, and `arboveil-<os>-<cpu>` packages carry each binary.
+See [`.github/workflows/release.yml`](../../.github/workflows/release.yml) and [`npm/scripts/build-packages.mjs`](../../npm/scripts/build-packages.mjs) for release builds, checksums and npm packaging.
 
 ## Installation evidence
 
@@ -15,6 +10,6 @@ Fresh installs, upgrades from v0.1.0 to v0.2.0 and repeat updates passed with Sc
 
 ## Optional agent guide
 
-The Go executable embeds `internal/onboarding/SKILL.md`. Archives, Scoop, Homebrew and the npm launcher use this executable; Go installs compile the same source. Do not add package scripts to install it. Preview `arboveil skill install --global --dry-run`, then explicitly enable it with `arboveil skill install --global`. See [agent skill setup](../../README.md#optional-agent-skill) for target selection and removal.
+The Go executable embeds `internal/onboarding/SKILL.md`. Archives, Scoop, Homebrew and the npm launcher use this executable; Go installs compile the same source. Preview `arboveil skill install --global --dry-run`, then explicitly enable it with `arboveil skill install --global`. See [agent skill setup](../../README.md#optional-agent-skill) for target selection and removal.
 
-When revising the guide, bump the managed version and retain the preceding version and its exact LF SHA-256 in the known-copy list. Compare `bundled_sha256` from `arboveil skill status --global --json` across builds of the same source in disposable homes before distribution.
+Compare `bundled_sha256` from `arboveil skill status --global --json` across builds of the same source in disposable homes before distribution.
