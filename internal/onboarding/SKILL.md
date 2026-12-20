@@ -2,7 +2,7 @@
 name: arboveil
 description: Use Arboveil for isolated Git worktree previews, service status, browser profiles and 5xx diagnostics in configured projects, with a preflight and a per-harness fallback to the default workflow when Arboveil fails.
 ---
-<!-- managed by arboveil skill v2 -->
+<!-- managed by arboveil skill v3 -->
 
 # Isolated worktree previews
 
@@ -87,3 +87,34 @@ Fallback never skips verification: run the project's tests and check the result 
 6. Close the isolated browser before teardown. Require explicit intent and verify the
    target before `down`, `db reset`, `clean`, orphan cleanup or `wt rm`. Never infer
    permission to use `--force`, discard changes or recursively delete dependency links.
+
+## Parallel preview or test reply
+
+Only for an authorized parallel check in a configured project. Keep solo work
+unchanged. Stay in the host-assigned checkout. Test combined changes only on
+request in a separate checkout supplied by the host; never merge to make one.
+
+- For requested conflict diagnosis, use `doctor --parallel --json` **instead of**
+  ordinary doctor, not as an extra probe. A pass can reset project breakers;
+  never run it to clear one unasked. Older binaries may ignore the flag:
+  missing `parallel_config` means unknown, `warn` unavailable, `ok` only a
+  static review. Check individual warnings; none prove isolation.
+- At the verified root, check `git rev-parse --verify HEAD` and independently run
+  `git status --porcelain=v1 --untracked-files=all --ignore-submodules=none`
+  before and after testing. Only successful empty status means clean; changes
+  mean dirty. Failed or incomplete readings are unknown. Keep filenames private.
+- Match the running service and checked local origin to the assignment. For
+  Playwright Test, use the opt-in `docs/integrations/arboveil-preview` example
+  when adopted (exec can hydrate; check trust first). Otherwise use the project's
+  own runner bound to that origin. Verify the actual destination and a fresh
+  app/build marker tied to the tested revision and any edits. Status, Git and a
+  matching URL alone cannot prove what ran. Recheck after changes or reuse;
+  rebuild/restart only if authorized and retest. Without proof report unknown,
+  not a pass. Preserve observed failures.
+
+Reply to the lead in the existing task, not a new file or channel. Use a safe
+label, actual revision and checkout state, checked local origin (scheme, host
+and port only), short test ID and result, scope, and cleanup state and owner.
+Use unknown for missing or sensitive fields. No paths, arguments, logs or secrets.
+
+> billing · 42ac19d dirty · http://billing.shop.localhost:1355 · cart failed · branch-only (combined untested) · cleanup pending: host

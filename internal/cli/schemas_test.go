@@ -623,32 +623,34 @@ ready = "http://127.0.0.1:${PORT}/health"
 		validateAgainstSchema(t, schemas, seen, "skill.schema.json", out)
 	}
 
-	// A shipped v1 copy reports stale version "1" and update brings it to bundled v2 under the same contract.
-	v1, err := os.ReadFile(filepath.Join("..", "onboarding", "testdata", "skill_v1.md"))
-	v1 = []byte(strings.ReplaceAll(string(v1), "\r\n", "\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	v1Home := t.TempDir()
-	v1Path := filepath.Join(v1Home, ".agents", "skills", "arboveil", "SKILL.md")
-	if err := os.MkdirAll(filepath.Dir(v1Path), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(v1Path, v1, 0600); err != nil {
-		t.Fatal(err)
-	}
-	for _, op := range []string{"status", "update"} {
-		code, out, stderr := runCLI(t, bin, t.TempDir(), homeDir, "skill", op, "--global", "--targets", "codex", "--user-home", v1Home, "--json")
-		if code != 0 {
-			t.Fatalf("v1 skill %s: %s / %s", op, out, stderr)
+	// The guide upgrade retains the lifecycle schema across both shipped versions.
+	for _, version := range []string{"1", "2"} {
+		old, err := os.ReadFile(filepath.Join("..", "onboarding", "testdata", "skill_v"+version+".md"))
+		old = []byte(strings.ReplaceAll(string(old), "\r\n", "\n"))
+		if err != nil {
+			t.Fatal(err)
 		}
-		validateAgainstSchema(t, schemas, seen, "skill.schema.json", out)
-		want := `"version":"1"`
-		if op == "update" {
-			want = `"bundled_version":"2"`
+		oldHome := t.TempDir()
+		oldPath := filepath.Join(oldHome, ".agents", "skills", "arboveil", "SKILL.md")
+		if err := os.MkdirAll(filepath.Dir(oldPath), 0700); err != nil {
+			t.Fatal(err)
 		}
-		if !strings.Contains(strings.ReplaceAll(out, " ", ""), want) {
-			t.Fatalf("skill %s lacks %s: %s", op, want, out)
+		if err := os.WriteFile(oldPath, old, 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, op := range []string{"status", "update"} {
+			code, out, stderr := runCLI(t, bin, t.TempDir(), homeDir, "skill", op, "--global", "--targets", "codex", "--user-home", oldHome, "--json")
+			if code != 0 {
+				t.Fatalf("old skill %s: %s / %s", op, out, stderr)
+			}
+			validateAgainstSchema(t, schemas, seen, "skill.schema.json", out)
+			want := `"version":"` + version + `"`
+			if op == "update" {
+				want = `"bundled_version":"3"`
+			}
+			if !strings.Contains(strings.ReplaceAll(out, " ", ""), want) {
+				t.Fatalf("skill %s lacks %s: %s", op, want, out)
+			}
 		}
 	}
 

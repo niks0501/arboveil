@@ -123,15 +123,25 @@ The default covers all four hosts. Limit any command with `--targets codex,gemin
 
 `~` means the OS user home (`USERPROFILE` on Windows, `HOME` on Unix). For a scoped install use `--user-home` with an existing absolute directory. For skill commands it overrides explicit `--home`, then the OS home. `ARBOVEIL_HOME` is runtime state, not a skill destination.
 
-[Skill JSON](docs/schemas/skill.schema.json) shows the starting state and planned or performed action per destination, plus resulting Antigravity shadowing. Run status after upgrading the binary. Install fills missing locations; update only replaces known stale copies. Ownership is recorded in the guide, not an external registry. Arboveil recognizes exact bundled bytes, the SHA-256 of the earlier shipped v1 guide and the original generator’s SHA-256. It refuses edited, unknown or unsafe destinations; back up and reconcile them yourself. Uninstall before removing the package: package managers leave these files behind. No command here sets global hooks or writes global `AGENTS.md`.
+[Skill JSON](docs/schemas/skill.schema.json) shows the starting state and planned or performed action per destination, plus resulting Antigravity shadowing. Run status after upgrading the binary. Install fills missing locations; update only replaces known stale copies. Ownership is recorded in the guide, not an external registry. Arboveil recognizes exact bundled bytes, the SHA-256 digests of unchanged v1 and v2 guides and the original generator’s SHA-256. It refuses edited, unknown or unsafe destinations; back up and reconcile them yourself. Uninstall before removing the package: package managers leave these files behind. No command here sets global hooks or writes global `AGENTS.md`.
 
 For a repository instead, `arboveil integrate --harnesses codex,gemini,antigravity,claude-skill --json` adds the shared guide, a marked `AGENTS.md` agreement and the Claude guide without hooks. `universal` (default), `agents`, `infinitary`, `codex`, `gemini`, `gemini-cli` and `antigravity` share one target. `claude-code` aliases `claude-skill`. The existing `claude` target also configures hooks; `all` includes Claude, Pi and Git execution. Use those only in trusted projects.
 
 `--harnesses` and the project and skill sections of `inspect` target the main checkout even from a linked worktree. Commit and bring the files into other checkouts to share them there. Project instructions can shadow user instructions. `inspect --json` reports project `skill_states`; `doctor` checks integration files, not whether a live agent loaded them.
 
+#### Parallel check replies (guide v3)
+
+For an authorized parallel preview or test in a configured project, the worker replies in the existing task. No extra service, saved report or hook. Skip unrelated tasks; solo workflows stay the same.
+
+> billing · 42ac19d dirty · http://billing.shop.localhost:1355 · cart failed · branch-only (combined untested) · cleanup pending: host
+
+Use a safe label and test ID, not paths, arguments, logs or secrets. Read HEAD and check Git status including untracked files before and after. Verify the actual local target and a fresh build marker covering the revision and edits. Recheck after changes or process reuse. If attribution is uncertain, report **unknown** even if the test exited successfully. Preserve failures. Only check combined changes when requested in a host-supplied checkout; never merge. Naming a cleanup owner does not authorize teardown.
+
+Use the project's runner or the [optional Playwright example](docs/integrations/arboveil-preview). For requested [parallel diagnostics](#troubleshooting-parallel-previews), substitute `doctor --parallel --json` for ordinary doctor, not an additional probe. A passing doctor can reset project breakers; never clear one unasked.
+
 #### When Arboveil fails: fallback to the default workflow
 
-Bundled guide v2 adds a preflight (`arboveil version --json`, `arboveil bypass status --json`, `arboveil doctor --json`), a safety gate and a per-harness default workflow. `skill update --global` upgrades an unchanged v1 copy and still refuses edited ones.
+Guide v3 keeps the preflight (`arboveil version --json`, `arboveil bypass status --json`, `arboveil doctor --json` when indicated), safety gate and per-harness default workflow.
 
 | Harness | Default workflow when Arboveil is unavailable |
 | --- | --- |
