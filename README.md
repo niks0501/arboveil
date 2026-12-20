@@ -97,6 +97,8 @@ Check the install with `arboveil --version`. Binaries built from a git checkout 
 
 Using Orca? Save [project Quick Commands](https://niks0501.github.io/arboveil/docs/agents/#orca-quick-commands) to preview, check and stop services from a linked worktree’s tab bar without startup hooks.
 
+Using T3 Code? Append the three Bash actions from [the template](docs/integrations/t3.json) to your project’s `t3.json` scripts without replacing other settings. [Import them individually or use PowerShell](https://niks0501.github.io/arboveil/docs/agents/#t3-code-actions) for linked worktree threads.
+
 ### Optional agent skill
 
 Every package embeds the same [guide](internal/onboarding/SKILL.md). Installing or starting Arboveil does not install instructions or hooks. Run these commands anywhere, even offline outside Git:

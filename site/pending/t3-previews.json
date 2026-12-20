@@ -1,0 +1,10 @@
+{
+  "id": "t3-previews",
+  "category": "Documentation",
+  "title": "Share on-demand preview actions in T3 Code",
+  "impact": "The agent guide adds a Bash template and PowerShell commands for linked worktree threads. No runtime or default settings change.",
+  "example": "Import Preview from the project’s t3.json and run it from a verified Worktree thread to get its origin and browser profile.",
+  "guide": "agents/",
+  "review": {"limits": "Local threads are unsupported. Check project overrides and shell paths. Stop retains one of 15 leases until manual cleanup."},
+  "paths": ["README.md", "docs/integrations/t3.json", "site/src/agents.md", "site/verify.mjs", "site/automation/review.json"]
+}
