@@ -1,0 +1,17 @@
+{
+  "id": "skill-manifest-guards",
+  "category": "Testing",
+  "title": "Guard skill version fixtures and packaging manifests with Go tests",
+  "impact": "No runtime or CLI behavior changes for users. Fast Go tests now enforce SKILL.md managed version alignment, placeholder-free committed manifests, and opt-in skill packaging while trimming redundant reminder prose from docs/packaging/README.md.",
+  "example": "Run go test -v -count=1 ./internal/onboarding/... to verify SKILL.md prior-version fixture hashes, committed Scoop and Homebrew manifests, and the absence of package install hooks for the skill.",
+  "guide": "install/",
+  "review": {
+    "limits": "Static tests check repository manifests, templates, and npm scripts; live Scoop, Homebrew, and npm registry packages still require separate channel verification before release.",
+    "guideExemption": "Adds internal test guards and trims maintainer reminder prose in docs/packaging/README.md without changing user-facing install or agent guide behavior."
+  },
+  "paths": [
+    "docs/packaging/README.md",
+    "internal/onboarding/skill_test.go",
+    "internal/onboarding/packaging_test.go"
+  ]
+}
