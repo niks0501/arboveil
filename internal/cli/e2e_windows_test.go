@@ -5,6 +5,9 @@ package cli_test
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -103,4 +106,89 @@ route = "/"
 	}
 	t.Fatalf("JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE FAILED: parent(%d)=%v grandchild(%d)=%v survived daemon kill!",
 		parentPID, supervisor.IsPIDAlive(parentPID), grandPID, supervisor.IsPIDAlive(grandPID))
+}
+
+func TestE2E_WindowsRemoveDaemonLaunchingWorktree(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("Node required for previews")
+	}
+	bin := buildTestBinary(t)
+	root := t.TempDir()
+	repo := filepath.Join(root, "main")
+	a := filepath.Join(root, "first tree")
+	b := filepath.Join(root, "second tree")
+	home := filepath.Join(root, "private", "runtime")
+	port := pickFreePort(t)
+	t.Setenv("ARBOVEIL_PROXY_PORT", fmt.Sprint(port))
+	runGitClean(t, root, "init", "-b", "main", repo)
+	mustWriteFile(t, filepath.Join(repo, ".gitignore"), ".arboveil/\n.env\n")
+	mustWriteFile(t, filepath.Join(repo, "arboveil.toml"), `version = 2
+project = "shop"
+[services.web]
+cmd = "node server.js"
+ready = "http://127.0.0.1:${PORT}/"
+route = "/"
+[deps]
+strategy = "none"
+`)
+	mustWriteFile(t, filepath.Join(repo, "server.js"), `require('http').createServer((req,res)=>res.end(require('path').basename(process.cwd())+':'+process.pid)).listen(+process.env.PORT,'127.0.0.1')`)
+	runGitClean(t, repo, "add", ".")
+	runGitClean(t, repo, "commit", "-m", "Preview fixture")
+	runGitClean(t, repo, "worktree", "add", "-b", "alpha", a)
+	runGitClean(t, repo, "worktree", "add", "-b", "beta", b)
+	t.Cleanup(func() {
+		if code, _, stderr := runCLI(t, bin, repo, home, "daemon", "stop", "--json"); code != 0 {
+			t.Errorf("stop daemon: %s", stderr)
+		}
+	})
+	// --cwd alone does not change the OS directory inherited by a detached process.
+	run := func(dir, action string) []byte {
+		t.Helper()
+		cmd := exec.Command(bin, "--home", filepath.Join("..", "private", "runtime"), action, "--json")
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s in %s: %v\n%s", action, dir, err, out)
+		}
+		return out
+	}
+	run(a, "up")
+	var sibling struct {
+		Origin   string
+		Services []struct{ PID int }
+	}
+	if err := json.Unmarshal(run(b, "up"), &sibling); err != nil || len(sibling.Services) != 1 {
+		t.Fatalf("invalid sibling preview: %+v, %v", sibling, err)
+	}
+	origin, err := url.Parse(sibling.Origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkSibling := func() {
+		t.Helper()
+		req, err := http.NewRequest("GET", fmt.Sprintf("http://127.0.0.1:%d/", port), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = origin.Host
+		resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != 200 || string(body) != fmt.Sprintf("second tree:%d", sibling.Services[0].PID) {
+			t.Fatalf("sibling returned %s %q: %v", resp.Status, body, err)
+		}
+	}
+	checkSibling()
+	run(a, "down")
+	run(a, "clean")
+	runGitClean(t, repo, "worktree", "remove", a)
+	if _, err := os.Stat(a); !os.IsNotExist(err) {
+		t.Fatalf("first worktree not removed: %v", err)
+	}
+	checkSibling()
+	run(b, "down")
+	run(b, "clean")
 }

@@ -4,43 +4,31 @@ package daemon
 
 import (
 	"errors"
-	"os"
 	"os/exec"
+	"path/filepath"
 	"syscall"
 
 	"golang.org/x/sys/windows"
 )
 
-func startDetachedDaemon(exePath string, args []string) error {
+func startDetachedDaemon(exePath, homeDir string, proxyPort int) error {
+	// Windows holds the process working directory open. Resolve --home before
+	// moving the daemon there so a relative override still names the same state.
+	home, err := filepath.Abs(homeDir)
+	if err != nil {
+		return err
+	}
+	start := func(flags uint32) error {
+		cmd := exec.Command(exePath, daemonArgs(home, proxyPort)...)
+		cmd.Dir = home
+		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags, HideWindow: true}
+		return cmd.Start()
+	}
 	baseFlags := uint32(windows.CREATE_NEW_PROCESS_GROUP | windows.DETACHED_PROCESS | windows.CREATE_NO_WINDOW)
-
-	// Prefer breaking away from a calling agent harness's kill-on-close Job Object so closing one
-	// harness command does not tear down the shared local daemon and sibling worktrees.
-	cmd := exec.Command(exePath, args...)
-	cmd.Stdin = nil
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-	cmd.Env = os.Environ()
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		CreationFlags: baseFlags | windows.CREATE_BREAKAWAY_FROM_JOB,
-		HideWindow:    true,
-	}
-	err := cmd.Start()
-	if err == nil {
-		return nil
-	}
-	// If the caller's Job Object forbids breakaway (ERROR_ACCESS_DENIED), retry without breakaway.
+	// Escape a harness's kill-on-close Job Object when it permits breakaway.
+	err = start(baseFlags | windows.CREATE_BREAKAWAY_FROM_JOB)
 	if errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, syscall.EACCES) {
-		retry := exec.Command(exePath, args...)
-		retry.Stdin = nil
-		retry.Stdout = nil
-		retry.Stderr = nil
-		retry.Env = os.Environ()
-		retry.SysProcAttr = &syscall.SysProcAttr{
-			CreationFlags: baseFlags,
-			HideWindow:    true,
-		}
-		return retry.Start()
+		return start(baseFlags)
 	}
 	return err
 }
