@@ -95,6 +95,8 @@ Fresh installs, upgrades from v0.1.0 to v0.2.0 and repeat updates passed with Sc
 
 Check the install with `arboveil --version`. Binaries built from a git checkout report `dev`.
 
+Using Orca? Save [project Quick Commands](https://niks0501.github.io/arboveil/docs/agents/#orca-quick-commands) to preview, check and stop services from a linked worktree’s tab bar without startup hooks.
+
 ### Optional agent skill
 
 Every package embeds the same [guide](internal/onboarding/SKILL.md). Installing or starting Arboveil does not install instructions or hooks. Run these commands anywhere, even offline outside Git:

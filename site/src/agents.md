@@ -10,6 +10,39 @@ arboveil doctor --json</pre>
 
 Expect the intended binary and no blocking failures. Read `bypassed` before trusting a successful setup. Stop if a check or `details.fallback_safe` is false; a missing safety decision is not permission. Never work around live credentials, stale ownership or uncertain cleanup.
 
+## Orca Quick Commands
+
+In Orca v1.4.315, open **Settings → Quick Commands**. Save three **terminal commands** (not agent prompts) with **Project** scope for this repository, not Global. Use each bold label and copy its command separately.
+
+**Preview**
+
+<pre data-copy="Orca Preview">arboveil up --json</pre>
+
+**Status**
+
+<pre data-copy="Orca Status">arboveil status --json</pre>
+
+**Stop**
+
+<pre data-copy="Orca Stop">arboveil down --json</pre>
+
+Follow [Parallel previews](#parallel-previews) before running anything. Choose the command from the **local worktree’s tab bar** to open a fresh terminal. Project scope controls visibility, not the working directory. Don’t insert into an existing shell, use a floating or remote terminal, or rely on setup variables. If shell startup changes directories, use a terminal at the verified root instead.
+
+Skip `orca.yaml` setup and archive hooks. Archive can run from the primary checkout, and removal can skip hooks. To remove the shortcuts, delete these three Project entries in Quick Commands. That doesn’t stop services or free leases.
+
+## Parallel previews
+
+Let the host manage Git. Give each independent preview its own local linked worktree. Agents in one checkout share a stack. Arboveil manages only the runtime resources you configure.
+
+1. **Verify the target before each action.** In a fresh worktree terminal, compare `git rev-parse --show-toplevel` with the host’s selected path and `git worktree list --porcelain`. Require an exact linked entry, not the first (main) checkout. Stop if the path is missing, points to an ordinary folder or doesn’t match.
+2. **Review trust and isolation.** Check the effective `arboveil.toml`, dependencies, hooks and inherited environment. Keep trust prompts. Remove live credentials and connection strings. Don’t link shared data directories. Services must use `PORT`, the isolated database and storage paths, `MAIL_PORT` and `ARBOVEIL_WEBHOOK_URL`. Hard-coded URLs, external databases, Docker names and third-party services aren’t automatically isolated.
+3. **Run [Preflight](#preflight).** Check existing startup automation first. Run **Preview** only on demand: it already prepares the checkout. Don’t add another setup step or start a second dev server.
+4. **Check Preview and Status.** Require successful JSON (`ok: true`, not `bypassed`) even on exit zero. Match `worktree.worktree_path` to the verified root. Confirm services are ready and data targets are private. Open the returned `origin` with `browser_profile_dir` as the browser’s user data directory, never a guessed port or personal profile. Use `arboveil exec --` for commands needing injected settings.
+5. **Close the browser profile, then Stop.** Check that `stopped` is true and `worktree` matches. Stop keeps the lease and data. Even setup alone uses one of 15 leases per project, with or without Redis. The sixteenth fails rather than sharing.
+6. **Before host removal**, confirm ownership and that everyone is finished. Only then run `arboveil clean --json` manually at that root. It can run hooks and drop the clone. Verify `ok: true`, the matching `worktree` and expected cleanup before letting the host remove it. Never automate cleanup or use `wt rm`. Stop if anything is uncertain.
+
+If tooling is missing or fallback is explicitly safe, continue ordinary coding. Ask before unprotected previews or migrations when guards apply. Never bypass a safety refusal. See [fallback paths](#five-fallback-paths).
+
 ## Choose a scope
 
 Arboveil v0.2.0 embeds guide v2. To preview the user-wide destinations without writing:
