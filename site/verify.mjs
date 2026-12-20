@@ -6,7 +6,9 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 
 const t3Template = 'https://github.com/niks0501/arboveil/blob/main/docs/integrations/t3.json';
+const previewFolder = 'https://github.com/niks0501/arboveil/tree/main/docs/integrations/arboveil-preview';
 const agentPolicies = new Set([
+  previewFolder,
   t3Template,
   'https://code.claude.com/docs/en/legal-and-compliance',
   'https://code.claude.com/docs/en/hooks',
@@ -38,6 +40,15 @@ export function checkSite(coverage) {
     const page = file.replaceAll(String.fromCharCode(92), '/');
     warnings($, page, data);
     if (page.endsWith('/docs/agents/index.html')) {
+      // The copied launcher must take the host assignment, not infer it from the current directory.
+      const preview = $('#playwright-test').nextUntil('h2');
+      assert.equal(preview.find('a').first().attr('href'), previewFolder);
+      assert.equal(
+        preview.filter('pre[data-copy="Playwright preview"]').text(),
+        'node arboveil-preview/run.mjs "$HOST_ROOT" "billing"',
+        `${page}: Playwright preview`,
+      );
+
       // Orca's Project shortcuts must copy one terminal command each, never a cleanup sequence.
       const recipe = $('#orca-quick-commands').nextUntil('h2', 'pre[data-copy]');
       assert.deepEqual(

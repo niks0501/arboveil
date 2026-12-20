@@ -67,6 +67,24 @@ Let the host manage Git. Give each independent preview its own local linked work
 
 If tooling is missing or fallback is explicitly safe, continue ordinary coding. Ask before unprotected previews or migrations when guards apply. Never bypass a safety refusal. See [fallback paths](#five-fallback-paths).
 
+## Playwright Test
+
+Test the assigned preview, not another branch already listening on a familiar port. This optional example is for JS or TS projects with Node 24, `@playwright/test` and Chromium already installed.
+
+1. Review and copy the [four example files](https://github.com/niks0501/arboveil/tree/main/docs/integrations/arboveil-preview) into a new `arboveil-preview/` at the project root. Keep native and CI commands unchanged. Check custom discovery rules first: only the separate config should collect `preview.check.mjs`.
+2. In `target.mjs`, replace `web` with the expected service serving `/`. Adapt the `h1` assertion to a visible change unique to this build. Choose the expected text independently of the page.
+3. Follow [Parallel previews](#parallel-previews) through step 4, including trust review and [Preflight](#preflight). Only after explicit preview approval and a successful `up`, run from the verified linked root. In Bash, `HOST_ROOT` must come from the host’s absolute assignment, not the current directory. Replace `billing` with your expected heading.
+
+<pre data-copy="Playwright preview">node arboveil-preview/run.mjs "$HOST_ROOT" "billing"</pre>
+
+The launcher checks Git, bypass and current status before `arboveil --cwd <root> exec -- …`. **Exec can hydrate**, including installs, hooks and migrations. Review the effective config including main fallback, the trusted CLI on `PATH`, and environment overrides. Reserve `PREVIEW_TARGET` and `PREVIEW_HEADING` for the launcher. Never set `ARBOVEIL_ORIGIN` yourself.
+
+The launcher selects `--config arboveil-preview/preview.config.mjs`. It rechecks the running service and matches the injected origin before setting `use.baseURL` for `page.goto('/')`. There’s no `webServer`, server reuse option or localhost fallback. Use fresh test contexts, never shared `storageState` or a personal profile. Keep `browser_profile_dir` for manual browsing.
+
+**A matching address doesn’t prove the build.** Absolute URLs, redirects and project or fixture overrides can leave the preview. Check destinations before testing: a final URL assertion cannot prevent a request. A reused process may serve stale files. Rebuild and request an approved restart if needed. A branch pass doesn’t test combined changes.
+
+On refusal, stop this check and follow [fallback guidance](#five-fallback-paths). After testing, close browsers and return to steps 5–6 for explicit stop and cleanup. Removing the example folder does neither. On Windows, a daemon started inside a worktree can block its removal. Don’t force deletion or stop a shared daemon while others use it.
+
 ## Choose a scope
 
 Arboveil v0.2.0 embeds guide v2. To preview the user-wide destinations without writing:

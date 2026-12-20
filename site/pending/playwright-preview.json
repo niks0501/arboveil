@@ -1,0 +1,10 @@
+{
+  "id": "playwright-preview",
+  "category": "Documentation",
+  "title": "Check the assigned preview with Playwright Test",
+  "impact": "Existing Playwright projects can opt into a separate linked-worktree check. No runtime, dependency or default command changes.",
+  "example": "From the verified root after preview approval and startup, run node arboveil-preview/run.mjs \"$HOST_ROOT\" \"billing\" in Bash to check the heading.",
+  "guide": "agents/",
+  "review": {"limits": "Exec can hydrate trusted code. The example checks local routing and process identity, not build freshness or redirect safety. Use isolated contexts and explicit teardown."},
+  "paths": ["README.md", "docs/integrations/arboveil-preview/", "site/src/agents.md", "site/examples/preview.test.mjs", "site/verify.mjs", "site/automation/review.json"]
+}
