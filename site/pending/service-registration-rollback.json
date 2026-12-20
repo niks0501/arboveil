@@ -1,0 +1,13 @@
+{
+  "id": "service-registration-rollback",
+  "category": "Fixed",
+  "title": "Keep service records when startup rollback cannot stop services",
+  "impact": "If startup cannot save a service and cleanup also fails, Arboveil reports both errors. A failed stop leaves earlier service records available for recovery.",
+  "example": "If the second service cannot be registered and stopping fails, the first record remains. After resolving the stop failure, retry arboveil down --json.",
+  "guide": "troubleshooting/",
+  "review": {
+    "limits": "Only previously saved records survive. The failed registration still needs a successful startup.",
+    "guideExemption": "Recovery uses the existing doctor and down commands without new options or configuration."
+  },
+  "paths": ["internal/daemon/daemon.go", "internal/daemon/rollback_test.go"]
+}
