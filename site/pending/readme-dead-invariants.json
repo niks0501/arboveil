@@ -1,0 +1,13 @@
+{
+  "id": "readme-dead-invariants",
+  "category": "Documentation",
+  "title": "Remove four stale coverage-gap claims from README contributor invariants",
+  "impact": "Removes four outdated coverage-gap claims from the README.md contributor invariants table that are already covered by passing sink, proxy, and daemon tests and the Windows, macOS, and Ubuntu CI matrix, while keeping runtime boundary, safe-reuse, and cross-compile caveats intact. No runtime behavior changes.",
+  "example": "go test -count=1 ./internal/sink ./internal/proxy ./internal/daemon",
+  "guide": "limits/",
+  "review": {
+    "limits": "Updates only the README.md contributor invariants coverage column; privacy bypass boundaries, local MariaDB/MySQL test prerequisites, lost-reply replay, file-stamp reuse limits, and cross-compile runtime scope remain documented.",
+    "guideExemption": "Contributor invariants table cleanup in README.md only; CLI behavior, configuration, schemas, and published user guides are unchanged."
+  },
+  "paths": ["README.md"]
+}
