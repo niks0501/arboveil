@@ -1,0 +1,13 @@
+{
+  "id": "windows-lifecycle",
+  "category": "Testing",
+  "title": "Measure Windows service startup and verified cleanup",
+  "impact": "Contributors can compare native Node and managed previews in disposable worktrees without changing runtime defaults.",
+  "example": "Compare the time to stop five services with the time to verify ownership, remove their database copies and stop the daemon.",
+  "guide": "limits/",
+  "review": {
+    "limits": "The opt-in benchmark uses a small Node and SQLite fixture. Results do not establish a performance guarantee for other workloads.",
+    "guideExemption": "The repository README documents this contributor benchmark. No installed commands or runtime settings change."
+  },
+  "paths": ["README.md", "bench/windows-lifecycle.mjs"]
+}

@@ -270,3 +270,27 @@ Set `ARBOVEIL_PROXY_PORT` or put `[proxy]` and `port = 1355` on separate lines i
 ### Measuring warm paths
 
 Run `go test -bench . -run '^$' ./internal/cli ./internal/proxy` for benchmarks. On an idle development machine with Git and Node, set `ARBOVEIL_LATENCY=1` and run `go test -v -count=1 -run 'TestWarmCommands|TestLoopbackOverhead' ./internal/cli ./internal/proxy` to enforce timing budgets. The CI gate runs packages serially and enforces relaxed timing budgets: 2 ms detection, 25 ms hydration and reuse, 50 ms list, and 1 ms proxy overhead. The warm test measures the Go command runner, including JSON and loopback RPC, without OS process launch. It targets medians below 0.5 ms for cached detection, 12 ms for hydration, 15 ms for service reuse and 40 ms for a five-worktree list with current or expired Git snapshots (not `ls --refresh`). The proxy test reports the direct and routed p99 for each of five fixed sample windows and budgets their median delta in CI. The strict run instead budgets the aggregate p99 delta at 0.5 ms.
+
+### Measuring Windows launches and shutdowns
+
+On an idle Windows machine with Git, Node 24 and Go, run this opt-in benchmark from a trusted checkout in PowerShell. It uses the Node/SQLite fixture and five linked worktrees in a new temporary repository, with no remotes, npm or installation.
+
+```powershell
+$exe = Join-Path $env:TEMP ("arboveil-" + [guid]::NewGuid() + ".exe")
+go build -o $exe ./cmd/arboveil
+if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+try {
+    node bench/windows-lifecycle.mjs $exe 20
+    if ($LASTEXITCODE -ne 0) { throw "Benchmark failed" }
+} finally { Remove-Item -LiteralPath $exe }
+```
+
+Each round measures five services and then one. Native Node and managed starts alternate order. For paired trials, append a second trusted executable path after the round count; baseline and candidate alternate order with separate private homes. Use a multiple of four rounds to balance order against rollback width. The default is 12. Nothing runs in normal use or CI.
+
+Read stdout as JSON Lines. Match rows by `round` and `size`. Durations are milliseconds. Final groups are `mode/size/rollback-width` with medians, nearest-rank p95 and maxima; p95 can equal the maximum for small samples. Require a successful exit and `fixtureRemoval` before using results.
+
+- `fixtureSetup` builds the repository once. Native `setup` picks ports and copies databases. Managed `boot` starts the daemon separately. `start` runs from launch through all healthy responses, including managed CLI startup and provisioning but excluding those setup steps. `hydrate` reports the CLI's internal times. `reuse` checks the same service identities on a second `up`.
+- `spawn`, `listen` and `healthy` are offsets from launch, with first and last values. Native uses spawn return, stdout and direct HTTP; managed uses service and log timestamps, then routed HTTP after all `up` calls return. `health` is the longest native probe or the managed batch of probes. These intervals overlap; launch spread does not measure lock contention.
+- Managed rollback runs Git checks, live `status`, `down` through confirmed exits, stopped-lease checks (`lease`) and `clean` in separate phases, serially or up to five shops at once. `exits` samples PID disappearance every 2 ms from each CLI launch. `empty`, `shutdown` and `verify` cover zero leases, daemon exit and final checks of clones, PIDs, ports and the seed. `rollback` includes all those phases, not fixture removal. Native `down` only stops owned children.
+
+On failure the benchmark drains the current batch and reconciles remaining leases before cleanup. If it cannot verify ownership or rollback, it fails and reports the retained temporary directory. Inspect that private state rather than forcing removal or targeting your usual daemon.
