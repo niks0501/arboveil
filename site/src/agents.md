@@ -30,6 +30,30 @@ Follow [Parallel previews](#parallel-previews) before running anything. Choose t
 
 Skip `orca.yaml` setup and archive hooks. Archive can run from the primary checkout, and removal can skip hooks. To remove the shortcuts, delete these three Project entries in Quick Commands. That doesn’t stop services or free leases.
 
+## T3 Code actions
+
+In T3 Code v0.1.17, share **Preview**, **Status** and **Stop** with your team. The [Bash template](https://github.com/niks0501/arboveil/blob/main/docs/integrations/t3.json) does nothing in its example directory.
+
+1. Review the commands. If your project has no root `t3.json`, copy the template there. Otherwise append just the three objects to `scripts` (50 maximum). Keep existing actions, settings and thread defaults.
+2. In **Settings → Projects → Actions**, select the project and use **Import from t3.json** for each action. T3 hides matches by name (ignoring case) or exact command. Reuse identical actions or rename conflicts in the template first. Check project overrides and inherited actions before running; don’t reset them.
+3. Follow [Parallel previews](#parallel-previews), then run from the linked **Worktree** thread’s details panel, never **Local**. T3 can fall back to the project root. The commands require `T3CODE_WORKTREE_PATH` to match the current linked Git root. Never set it yourself. No JSON means no confirmed action.
+
+Keep creation and settle triggers off. Don’t set a preview URL: use the returned origin and profile. To undo, remove only these entries from Actions and the project file. This doesn’t stop or clean a preview.
+
+**PowerShell 7 on Windows:** instead of importing Bash commands, add each action manually at project scope. Copy one line per command.
+
+**Preview**
+
+<pre data-copy="T3 PowerShell Preview">if ($env:T3CODE_WORKTREE_PATH -and $PWD.Path -ceq $env:T3CODE_WORKTREE_PATH -and (git rev-parse --show-toplevel) -ceq $PWD.Path.Replace('\','/') -and (Test-Path -LiteralPath (git rev-parse --git-path commondir) -PathType Leaf)) { arboveil --cwd "$env:T3CODE_WORKTREE_PATH" up --json } else { throw 'Expected linked worktree root' }</pre>
+
+**Status**
+
+<pre data-copy="T3 PowerShell Status">if ($env:T3CODE_WORKTREE_PATH -and $PWD.Path -ceq $env:T3CODE_WORKTREE_PATH -and (git rev-parse --show-toplevel) -ceq $PWD.Path.Replace('\','/') -and (Test-Path -LiteralPath (git rev-parse --git-path commondir) -PathType Leaf)) { arboveil --cwd "$env:T3CODE_WORKTREE_PATH" status --json } else { throw 'Expected linked worktree root' }</pre>
+
+**Stop**
+
+<pre data-copy="T3 PowerShell Stop">if ($env:T3CODE_WORKTREE_PATH -and $PWD.Path -ceq $env:T3CODE_WORKTREE_PATH -and (git rev-parse --show-toplevel) -ceq $PWD.Path.Replace('\','/') -and (Test-Path -LiteralPath (git rev-parse --git-path commondir) -PathType Leaf)) { arboveil --cwd "$env:T3CODE_WORKTREE_PATH" down --json } else { throw 'Expected linked worktree root' }</pre>
+
 ## Parallel previews
 
 Let the host manage Git. Give each independent preview its own local linked worktree. Agents in one checkout share a stack. Arboveil manages only the runtime resources you configure.

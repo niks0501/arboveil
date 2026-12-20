@@ -1,0 +1,16 @@
+{
+  "scripts": [
+    {
+      "name": "Preview",
+      "command": "[[ -n \"$T3CODE_WORKTREE_PATH\" && . -ef \"$T3CODE_WORKTREE_PATH\" && . -ef \"$(git rev-parse --show-toplevel)\" && -f \"$(git rev-parse --git-path commondir)\" ]] && arboveil --cwd \"$T3CODE_WORKTREE_PATH\" up --json"
+    },
+    {
+      "name": "Status",
+      "command": "[[ -n \"$T3CODE_WORKTREE_PATH\" && . -ef \"$T3CODE_WORKTREE_PATH\" && . -ef \"$(git rev-parse --show-toplevel)\" && -f \"$(git rev-parse --git-path commondir)\" ]] && arboveil --cwd \"$T3CODE_WORKTREE_PATH\" status --json"
+    },
+    {
+      "name": "Stop",
+      "command": "[[ -n \"$T3CODE_WORKTREE_PATH\" && . -ef \"$T3CODE_WORKTREE_PATH\" && . -ef \"$(git rev-parse --show-toplevel)\" && -f \"$(git rev-parse --git-path commondir)\" ]] && arboveil --cwd \"$T3CODE_WORKTREE_PATH\" down --json"
+    }
+  ]
+}
