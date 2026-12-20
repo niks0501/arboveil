@@ -55,7 +55,7 @@ This is not promotion evidence. To verify live metadata locally, set `GITHUB_REP
 
 ## Review artwork by edition
 
-In each full guide's release lock include an `artwork` map using the nine repository-relative paths in the v0.2.0 example. Inspect the actual logo and both themes of each diagram, including the source of every SVG. Do not approve scripts, external resources, event handlers or active content. After review, record each exact SHA-256 on main (for example, `git show <commit>:docs/diagrams/architecture-dark.svg | sha256sum` in Bash). Do not copy digests from a proposed edition. A missing, unexpected or changed file in the map blocks previews and publication until reviewed. Each version path uses its own files, including enlarged diagrams. Root assets follow the highest stable guide. The history-only release needs no artwork map.
+In each full guide's release lock include an `artwork` map using the nine repository-relative paths in the v0.2.0 example. Inspect the actual logo and both themes of each diagram. After review, record each exact SHA-256 on main (for example, `git show <commit>:docs/diagrams/architecture-dark.svg | sha256sum` in Bash). Do not copy digests from a proposed edition. A missing, unexpected or changed file in the map blocks previews and publication until reviewed. Each version path uses its own files, including enlarged diagrams. Root assets follow the highest stable guide. The history-only release needs no artwork map.
 
 ## Bootstrap, corrections and recovery
 
