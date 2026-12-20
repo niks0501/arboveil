@@ -8,8 +8,8 @@ import (
 	"syscall"
 )
 
-func startDetachedDaemon(exePath string, args []string) error {
-	cmd := exec.Command(exePath, args...)
+func startDetachedDaemon(exePath, homeDir string, proxyPort int) error {
+	cmd := exec.Command(exePath, daemonArgs(homeDir, proxyPort)...)
 	cmd.Stdin = nil
 	cmd.Stdout = nil
 	cmd.Stderr = nil

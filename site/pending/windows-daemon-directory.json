@@ -1,0 +1,13 @@
+{
+  "id": "windows-daemon-directory",
+  "category": "Fixed",
+  "title": "Release the launching worktree on Windows",
+  "impact": "A newly detached daemon uses its runtime home instead of holding open the checkout that started it. Other previews can keep running during worktree removal.",
+  "example": "Start two linked previews. Run arboveil down and arboveil clean in the first checkout, then remove it with Git from the main checkout while the second preview serves requests.",
+  "guide": "agents/",
+  "review": {
+    "limits": "Keep the runtime home and executable outside disposable worktrees. Existing daemons and foreground sessions do not change directory.",
+    "guideExemption": "The cleanup commands are unchanged. The guide's Windows warning still applies to foreground sessions and daemons started by older binaries."
+  },
+  "paths": ["internal/daemon/client.go", "internal/daemon/detach_unix.go", "internal/daemon/detach_windows.go", "internal/cli/e2e_windows_test.go"]
+}

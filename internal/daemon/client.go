@@ -109,13 +109,7 @@ func EnsureRunning(homeDir string, proxyPort int) (*Client, error) {
 	if proxyPort <= 0 {
 		proxyPort = config.DefaultProxyPort
 	}
-	args := []string{
-		"daemon",
-		"--foreground",
-		"--home", homeDir,
-		"--proxy-port", strconv.Itoa(proxyPort),
-	}
-	if err := startDetachedDaemon(exe, args); err != nil {
+	if err := startDetachedDaemon(exe, homeDir, proxyPort); err != nil {
 		return nil, aperr.Wrap(err, "DAEMON_SPAWN_FAILED", fmt.Sprintf("failed to launch background daemon: %v", err), "arboveil daemon --foreground")
 	}
 
@@ -129,6 +123,15 @@ func EnsureRunning(homeDir string, proxyPort int) (*Client, error) {
 	return nil, aperr.New("DAEMON_START_TIMEOUT",
 		fmt.Sprintf("arboveil daemon did not become healthy within 8s (proxy port %d)", proxyPort),
 		fmt.Sprintf("arboveil daemon --foreground --proxy-port %d", proxyPort))
+}
+
+func daemonArgs(homeDir string, proxyPort int) []string {
+	return []string{
+		"daemon",
+		"--foreground",
+		"--home", homeDir,
+		"--proxy-port", strconv.Itoa(proxyPort),
+	}
 }
 
 // Meta returns the connected daemon metadata.
