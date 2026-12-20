@@ -1,0 +1,13 @@
+{
+  "id": "windows-launch",
+  "category": "Performance",
+  "title": "Overlap independent Windows service launches",
+  "impact": "Services in separate worktrees can start at the same time. Each concurrent child inherits only its own standard streams.",
+  "example": "Start previews in several worktrees without waiting for each previous process to launch.",
+  "guide": "limits/",
+  "review": {
+    "limits": "Launches still serialize when Windows cannot prepare an explicit handle list. Readiness and shutdown rules are unchanged.",
+    "guideExemption": "This internal scheduling change requires no configuration or command changes."
+  },
+  "paths": ["internal/supervisor/job_windows.go", "internal/supervisor/launch_windows_test.go"]
+}

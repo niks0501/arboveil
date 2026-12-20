@@ -3,6 +3,7 @@
 package supervisor
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -17,9 +18,12 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// spawnMu serializes handle inheritance during CreateProcessW so concurrent service starts
-// cannot accidentally inherit each other's stdout/stderr pipe write handles.
-var spawnMu sync.Mutex
+// Windows os.Pipe creates inheritable handles. Hold the gate from before pipe
+// creation through closure of every parent copy of the child ends. Only
+// launches with explicit inheritance lists may share it.
+var spawnMu sync.RWMutex
+
+var errHandleList = errors.New("child handle list unavailable")
 
 // WorktreeJob wraps a Win32 Job Object configured with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.
 // Closing the job handle terminates every assigned process and all of its descendants.
@@ -77,16 +81,35 @@ type managedProcess struct {
 }
 
 func startManagedProcess(job *WorktreeJob, command, dir string, env []string) (*managedProcess, error) {
-	spawnMu.Lock()
-	defer spawnMu.Unlock()
+	attrs, err := windows.NewProcThreadAttributeList(1)
+	if err == nil {
+		proc, err := launchWindows(job, command, dir, env, attrs)
+		attrs.Delete()
+		if err != errHandleList {
+			return proc, err
+		}
+	}
+	// List setup failed before CreateProcess. Recreate pipes under exclusive
+	// access; never retry a launch that may have started a process.
+	return launchWindows(job, command, dir, env, nil)
+}
+
+func launchWindows(job *WorktreeJob, command, dir string, env []string, attrs *windows.ProcThreadAttributeListContainer) (*managedProcess, error) {
+	if attrs == nil {
+		spawnMu.Lock()
+		defer spawnMu.Unlock()
+	} else {
+		spawnMu.RLock()
+		defer spawnMu.RUnlock()
+	}
 
 	job.mu.Lock()
+	// Keep the job handle valid through assignment and resume, even during stop.
+	defer job.mu.Unlock()
 	if job.closed || job.handle == 0 {
-		job.mu.Unlock()
 		return nil, fmt.Errorf("worktree job object is closed")
 	}
 	jobH := job.handle
-	job.mu.Unlock()
 
 	outR, outW, err := os.Pipe()
 	if err != nil {
@@ -107,13 +130,16 @@ func startManagedProcess(job *WorktreeJob, command, dir string, env []string) (*
 		return nil, err
 	}
 
-	// Only child ends are inheritable; parent read ends stay non-inheritable.
-	_ = windows.SetHandleInformation(windows.Handle(outR.Fd()), windows.HANDLE_FLAG_INHERIT, 0)
-	_ = windows.SetHandleInformation(windows.Handle(errR.Fd()), windows.HANDLE_FLAG_INHERIT, 0)
-	_ = windows.SetHandleInformation(windows.Handle(outW.Fd()), windows.HANDLE_FLAG_INHERIT, windows.HANDLE_FLAG_INHERIT)
-	_ = windows.SetHandleInformation(windows.Handle(errW.Fd()), windows.HANDLE_FLAG_INHERIT, windows.HANDLE_FLAG_INHERIT)
-	_ = windows.SetHandleInformation(windows.Handle(nulIn.Fd()), windows.HANDLE_FLAG_INHERIT, windows.HANDLE_FLAG_INHERIT)
-
+	for _, f := range []*os.File{outR, errR, outW, errW, nulIn} {
+		inherit := uint32(windows.HANDLE_FLAG_INHERIT)
+		if f == outR || f == errR {
+			inherit = 0
+		}
+		if err := windows.SetHandleInformation(windows.Handle(f.Fd()), windows.HANDLE_FLAG_INHERIT, inherit); err != nil {
+			cleanupChildPipes(outR, outW, errR, errW, nulIn)
+			return nil, fmt.Errorf("SetHandleInformation failed: %w", err)
+		}
+	}
 	comspec := os.Getenv("ComSpec")
 	if comspec == "" {
 		comspec = `C:\Windows\System32\cmd.exe`
@@ -153,8 +179,8 @@ func startManagedProcess(job *WorktreeJob, command, dir string, env []string) (*
 	}
 	envBlock := buildWindowsEnvBlock(env)
 
-	var si windows.StartupInfo
-	si.Cb = uint32(unsafe.Sizeof(si))
+	var si windows.StartupInfoEx
+	si.Cb = uint32(unsafe.Sizeof(si.StartupInfo))
 	si.Flags = windows.STARTF_USESTDHANDLES
 	si.StdInput = windows.Handle(nulIn.Fd())
 	si.StdOutput = windows.Handle(outW.Fd())
@@ -163,6 +189,16 @@ func startManagedProcess(job *WorktreeJob, command, dir string, env []string) (*
 	var pi windows.ProcessInformation
 	flags := uint32(windows.CREATE_SUSPENDED | windows.CREATE_NO_WINDOW | windows.CREATE_UNICODE_ENVIRONMENT)
 
+	if attrs != nil {
+		handles := [3]windows.Handle{si.StdInput, si.StdOutput, si.StdErr}
+		if err := attrs.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unsafe.Pointer(&handles[0]), unsafe.Sizeof(handles)); err != nil {
+			cleanupChildPipes(outR, outW, errR, errW, nulIn)
+			return nil, errHandleList
+		}
+		si.Cb = uint32(unsafe.Sizeof(si))
+		si.ProcThreadAttributeList = attrs.List()
+		flags |= windows.EXTENDED_STARTUPINFO_PRESENT
+	}
 	err = windows.CreateProcess(
 		appUTF16,
 		cmdUTF16,
@@ -172,7 +208,7 @@ func startManagedProcess(job *WorktreeJob, command, dir string, env []string) (*
 		flags,
 		&envBlock[0],
 		dirUTF16,
-		&si,
+		&si.StartupInfo,
 		&pi,
 	)
 	// Always close child-side pipe ends in the parent immediately after CreateProcess.
