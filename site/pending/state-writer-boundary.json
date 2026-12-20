@@ -1,0 +1,13 @@
+{
+  "id": "state-writer-boundary",
+  "category": "Testing",
+  "title": "Enforce the single daemon state writer with a static test",
+  "impact": "Adds a static Go test rejecting SQLite driver imports, database/sql SQLite opens, and state.db access outside internal/daemon/internal/state, and removes the manual-review caveat from README.md. No runtime behavior changes.",
+  "example": "go test -run TestSingleStateWriterBoundary ./internal/daemon/internal/state",
+  "guide": "reference/",
+  "review": {
+    "limits": "Allowlists user SQLite clone helpers in internal/db/db.go and the read-only os.Stat existence check in internal/cli/hook.go. Scans production Go ASTs rather than external tools or test files.",
+    "guideExemption": "Contributor test and README invariant table update only; CLI commands, configuration, and published user guides are unchanged."
+  },
+  "paths": ["internal/daemon/internal/state/boundary_test.go", "README.md"]
+}
