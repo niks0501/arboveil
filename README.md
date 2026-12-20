@@ -103,55 +103,15 @@ Already using Playwright Test? After an authorized preview, the [opt-in example]
 
 ### Optional agent skill
 
-Every package embeds the same [guide](internal/onboarding/SKILL.md). Installing or starting Arboveil does not install instructions or hooks. Run these commands anywhere, even offline outside Git:
-
-```bash
-arboveil skill install --global --dry-run
-arboveil skill install --global
-arboveil skill status --global --json
-```
-
-After upgrading, optionally run `arboveil skill update --global`. To remove managed guides before uninstalling, run `arboveil skill uninstall --global`.
-
-The default covers all four hosts. Limit any command with `--targets codex,gemini,claude,antigravity` or a subset. Selecting or removing either shared target affects both.
-
-| User file | Visibility |
-| --- | --- |
-| `~/.agents/skills/arboveil/SKILL.md` | Codex, Gemini CLI and Antigravity App/CLI |
-| `~/.claude/skills/arboveil/SKILL.md` | Claude Code |
-| `~/.gemini/config/skills/arboveil/SKILL.md` | Antigravity including standalone IDE; App/CLI prefer this over the shared copy |
-
-`~` means the OS user home (`USERPROFILE` on Windows, `HOME` on Unix). For a scoped install use `--user-home` with an existing absolute directory. For skill commands it overrides explicit `--home`, then the OS home. `ARBOVEIL_HOME` is runtime state, not a skill destination.
-
-[Skill JSON](docs/schemas/skill.schema.json) shows the starting state and planned or performed action per destination, plus resulting Antigravity shadowing. Run status after upgrading the binary. Install fills missing locations; update only replaces known stale copies. Ownership is recorded in the guide, not an external registry. Arboveil recognizes exact bundled bytes, the SHA-256 digests of unchanged v1 and v2 guides and the original generator’s SHA-256. It refuses edited, unknown or unsafe destinations; back up and reconcile them yourself. Uninstall before removing the package: package managers leave these files behind. No command here sets global hooks or writes global `AGENTS.md`.
-
-For a repository instead, `arboveil integrate --harnesses codex,gemini,antigravity,claude-skill --json` adds the shared guide, a marked `AGENTS.md` agreement and the Claude guide without hooks. `universal` (default), `agents`, `infinitary`, `codex`, `gemini`, `gemini-cli` and `antigravity` share one target. `claude-code` aliases `claude-skill`. The existing `claude` target also configures hooks; `all` includes Claude, Pi and Git execution. Use those only in trusted projects.
-
-`--harnesses` and the project and skill sections of `inspect` target the main checkout even from a linked worktree. Commit and bring the files into other checkouts to share them there. Project instructions can shadow user instructions. `inspect --json` reports project `skill_states`; `doctor` checks integration files, not whether a live agent loaded them.
+Every package embeds [internal/onboarding/SKILL.md](internal/onboarding/SKILL.md) without installing instructions or hooks on install or startup. See [Choose a scope](site/src/agents.md#choose-a-scope) for the `arboveil skill` install, status, update and uninstall commands, host visibility paths and project-level shadowing. Limit global operations with `--targets codex,gemini,claude,antigravity` or `--user-home`, check [docs/schemas/skill.schema.json](docs/schemas/skill.schema.json) for JSON state, and uninstall managed copies before removing the package. For repository instructions without hooks, use `arboveil integrate --harnesses codex,gemini,antigravity,claude-skill --json`; reserve hook-enabling `claude` and `all` targets for trusted projects.
 
 #### Parallel check replies (guide v3)
 
-For an authorized parallel preview or test in a configured project, the worker replies in the existing task. No extra service, saved report or hook. Skip unrelated tasks; solo workflows stay the same.
-
-> billing · 42ac19d dirty · `http://billing.shop.localhost:1355` · cart failed · branch-only (combined untested) · cleanup pending: host
-
-Use a safe label and test ID, not paths, arguments, logs or secrets. Read HEAD and check Git status including untracked files before and after. Verify the actual local target and a fresh build marker covering the revision and edits. Recheck after changes or process reuse. If attribution is uncertain, report **unknown** even if the test exited successfully. Preserve failures. Only check combined changes when requested in a host-supplied checkout; never merge. Naming a cleanup owner does not authorize teardown.
-
-Use the project's runner or the [optional Playwright example](docs/integrations/arboveil-preview). For requested [parallel diagnostics](#troubleshooting-parallel-previews), substitute `doctor --parallel --json` for ordinary doctor, not an additional probe. A passing doctor can reset project breakers; never clear one unasked.
+For authorized parallel previews or tests, follow the task-reply format, revision/build verification, privacy rules and cleanup-owner boundaries in [SKILL.md](internal/onboarding/SKILL.md#parallel-preview-or-test-reply) and [site/src/agents.md](site/src/agents.md#choose-a-scope). Use the project's runner or the [optional Playwright example](docs/integrations/arboveil-preview), and see [Troubleshooting parallel previews](#troubleshooting-parallel-previews) for `doctor --parallel --json`.
 
 #### When Arboveil fails: fallback to the default workflow
 
-Guide v3 keeps the preflight (`arboveil version --json`, `arboveil bypass status --json`, `arboveil doctor --json` when indicated), safety gate and per-harness default workflow.
-
-| Harness | Default workflow when Arboveil is unavailable |
-| --- | --- |
-| Infinitary | Never call `wt new`/`wt rm`; stay in the assigned task worktree, run native commands (`infinitary-load-axi` for heavy runs), preview with `infinitary-browser-axi --start` or `infinitary-stops-axi`, and note the fallback in the task report |
-| Claude Code | Native checkout, `--worktree` or plain `git worktree`, local dev server; do not rely on `WorktreeRemove` |
-| Codex | Active workspace, standard `git`, project scripts |
-| Gemini CLI | Standard checkout and terminal commands |
-| Antigravity App/CLI/IDE | Native workspace terminal and built-in browser preview |
-
-Agents fail open only when an error is `fallback_safe: true`. They stop on `fallback_safe: false` (`LIVE_KEY_BLOCKED`, stale lease ownership, unverified destructive cleanup) and never recursively delete directories that may hold Arboveil NTFS junctions. By default coding, builds and unit tests continue immediately; unisolated live previews and migrations ask first when `arboveil.toml` configures database, mail, webhook, Redis or storage isolation guards (the user may choose warn-and-run instead).
+Preflight commands, the `fallback_safe` safety gate (including NTFS junction protection and guarded-isolation prompts) and the five-harness default workflows are defined in [SKILL.md](internal/onboarding/SKILL.md#preflight) ([Safety gate](internal/onboarding/SKILL.md#safety-gate), [Default workflow per harness](internal/onboarding/SKILL.md#default-workflow-per-harness)) and summarized in [Five fallback paths](site/src/agents.md#five-fallback-paths).
 
 ### Optional startup in a trusted checkout
 

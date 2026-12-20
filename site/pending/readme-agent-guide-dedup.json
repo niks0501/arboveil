@@ -1,0 +1,13 @@
+{
+  "id": "readme-agent-guide-dedup",
+  "category": "Documentation",
+  "title": "Replace repeated agent guide sections in README with pointers",
+  "impact": "Replaces verbatim repetitions of internal/onboarding/SKILL.md and site/src/agents.md in README.md with concise pointers while preserving linked anchors and trusted-startup security disclosures. No CLI, runtime, or bundled skill behavior changes.",
+  "example": "Follow links under README.md#optional-agent-skill and README.md#parallel-check-replies-guide-v3 to internal/onboarding/SKILL.md and site/src/agents.md.",
+  "guide": "agents/",
+  "review": {
+    "limits": "README.md stays concise by pointing to internal/onboarding/SKILL.md and site/src/agents.md while retaining the #optional-agent-skill, #parallel-check-replies-guide-v3, and #troubleshooting-parallel-previews anchors and trusted-startup disclosures. Bundled skill bytes and upgrade fixtures are unchanged.",
+    "guideExemption": "Deduplicates README.md against existing internal/onboarding/SKILL.md and site/src/agents.md; published web guides and shipped skill bytes are unchanged."
+  },
+  "paths": ["README.md"]
+}
