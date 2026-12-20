@@ -412,6 +412,10 @@ func (d *Daemon) start(ctx context.Context, session *session, h *Hydration, opts
 			return statuses, true, nil
 		}
 	}
+	// Keep StartWorktree's dependency check ahead of any destructive cleanup.
+	if _, err := h.Config.ServiceOrder(); err != nil {
+		return nil, false, err
+	}
 	session.running = [32]byte{}
 	if !wake {
 		d.disarm(session)
@@ -419,8 +423,8 @@ func (d *Daemon) start(ctx context.Context, session *session, h *Hydration, opts
 	if session.preview == nil {
 		d.proxySrv.ClearServices(wtKey)
 	}
-	if e := d.store.DeleteServices(wtKey); e != nil {
-		return nil, false, e
+	if err := d.stopAndDeleteServices(wtKey); err != nil {
+		return nil, false, err
 	}
 	for k, v := range h.MergedEnv {
 		d.masker.AddEnv(k, v)

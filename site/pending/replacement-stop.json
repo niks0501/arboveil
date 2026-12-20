@@ -1,0 +1,13 @@
+{
+  "id": "replacement-stop",
+  "category": "Fixed",
+  "title": "Keep service records when a restart cannot stop the existing stack",
+  "impact": "If stopping the old stack fails, Arboveil keeps its service records and does not launch replacements. Another failed attempt leaves the same records intact.",
+  "example": "If arboveil up --restart reports a stop failure, resolve the cause and run arboveil down --json to finish cleanup.",
+  "guide": "troubleshooting/",
+  "review": {
+    "limits": "Preserving records does not guarantee that the old services remain reachable.",
+    "guideExemption": "The existing doctor and down recovery commands and options are unchanged."
+  },
+  "paths": ["internal/daemon/daemon.go", "internal/daemon/rollback_test.go"]
+}
