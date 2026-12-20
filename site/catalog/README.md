@@ -9,6 +9,10 @@ node --test catalog/catalog.test.mjs
 
 Import `commands`, `globalFlags`, `settings`, `errorSchema`, `pins` and `delta` from `./catalog/index.mjs` for rendering. This is plain data; importing it does not start Git. Run `checkCatalog()` from `./catalog/check.mjs` at build time or run the first command above. It throws on mismatch and returns a summary (`from`, `to`, counts `commands`, `settings`, `globalFlags`, schema file counts `schemas` in release order, and the `addedCommands` list).
 
+## Unreleased doctor option
+
+Current source: `arboveil doctor [--parallel] [--json]`. The opt-in switch adds `parallel_config` and advisory service checks to the existing doctor report. See [troubleshooting](../../README.md#troubleshooting-parallel-previews) for names, effects and compatibility. Include this switch in the next applicable edition, not the pinned v0.2.0 catalog.
+
 ## Reference data
 
 - `pins` maps each tag to its reviewed full commit ID. Use those IDs for original source links. The guide data covers `v0.2.0` only.

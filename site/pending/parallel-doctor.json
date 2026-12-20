@@ -1,0 +1,13 @@
+{
+  "id": "parallel-doctor",
+  "category": "Added",
+  "title": "Check for conflicting preview settings before parallel work",
+  "impact": "Developers can spot fixed service and readiness ports and working directories outside the checkout. Ordinary doctor and startup behavior stay the same.",
+  "example": "Run arboveil doctor --parallel --json and look for parallel_config before interpreting service warnings.",
+  "guide": "troubleshooting/",
+  "review": {
+    "limits": "Static checks cannot verify script behavior or resolve filesystem links. Sharing can be intentional. A passing doctor can reset project breakers.",
+    "guideExemption": "The shipped guide and catalog cover earlier binaries that can ignore the switch. The repository troubleshooting guide and unreleased catalog and limits notes document it until its first edition."
+  },
+  "paths": ["README.md", "internal/cli/cli.go", "internal/cli/doctor.go", "internal/cli/doctor_parallel.go", "internal/cli/doctor_parallel_test.go", "docs/schemas/doctor.schema.json", "site/catalog/README.md", "site/limits/README.md"]
+}

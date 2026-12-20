@@ -9,6 +9,10 @@ node --test limits/check.test.mjs
 
 The first command prints per-tag coverage or exits nonzero. Supply the **entire** set of release tags expected by the site, including historical comparisons. With no arguments it checks just the built-in pins, never moving branches. The caller owns discovery of published versions, external checks, rendered links and integration with the reference catalog.
 
+## Unreleased parallel checks
+
+For the first edition shipping `doctor --parallel`, map the command and flag to the [static review limits](../../README.md#troubleshooting-parallel-previews). A warning may reflect intentional sharing. Lexical paths cannot detect symlinks or junctions, and scripts can choose ports at runtime. Verify the actual service and target in each checkout. Missing `parallel_config` does not mean a clean result.
+
 ## Data API
 
 Import `{ limits, pins, reviews, fixes, hostChecks, commitment }` from `./limits/index.mjs`. The import performs no I/O. Treat the exported arrays as read-only. Text is plain text, not HTML.

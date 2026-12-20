@@ -29,17 +29,18 @@ import (
 
 func boolPtr(v bool) *bool { return &v }
 
+type checkItem struct {
+	Name            string `json:"name"`
+	Status          string `json:"status"` // "ok" | "warn" | "fail"
+	Message         string `json:"message"`
+	Fix             string `json:"fix_command,omitempty"`
+	Category        string `json:"category,omitempty"`
+	FallbackSafe    *bool  `json:"fallback_safe,omitempty"`
+	RecommendedMode string `json:"recommended_mode,omitempty"`
+	FallbackHint    string `json:"fallback_hint,omitempty"`
+}
+
 func (r *Runner) cmdDoctor(ctx context.Context, args []string) error {
-	type checkItem struct {
-		Name            string `json:"name"`
-		Status          string `json:"status"` // "ok" | "warn" | "fail"
-		Message         string `json:"message"`
-		Fix             string `json:"fix_command,omitempty"`
-		Category        string `json:"category,omitempty"`
-		FallbackSafe    *bool  `json:"fallback_safe,omitempty"`
-		RecommendedMode string `json:"recommended_mode,omitempty"`
-		FallbackHint    string `json:"fallback_hint,omitempty"`
-	}
 	attachClass := func(item *checkItem, code string) {
 		cls := aperr.Classify(code)
 		item.Category = cls.Category
@@ -50,6 +51,7 @@ func (r *Runner) cmdDoctor(ctx context.Context, args []string) error {
 	var checks []checkItem
 	hasFail := false
 
+	var verifiedRoot string
 	wt, wtErr := gitwt.Detect(r.Cwd)
 	if wtErr != nil {
 		hasFail = true
@@ -67,6 +69,7 @@ func (r *Runner) cmdDoctor(ctx context.Context, args []string) error {
 			attachClass(&item, "GIT_CONTRACT_DRIFT")
 			checks = append(checks, item)
 		case fastErr != nil:
+			verifiedRoot = wt.WorktreePath
 			item := checkItem{Name: "git_cli_agreement", Status: "warn", Message: "fast-path metadata fell back to git CLI: " + r.Masker.Scrub(fastErr.Error()), Fix: "using git CLI fallback automatically"}
 			attachClass(&item, "GIT_CONTRACT_DRIFT")
 			checks = append(checks, item)
@@ -75,6 +78,7 @@ func (r *Runner) cmdDoctor(ctx context.Context, args []string) error {
 			attachClass(&item, "GIT_CONTRACT_DRIFT")
 			checks = append(checks, item)
 		default:
+			verifiedRoot = wt.WorktreePath
 			checks = append(checks, checkItem{Name: "git_cli_agreement", Status: "ok", Message: "git fast-path and CLI agree"})
 		}
 	}
@@ -278,6 +282,16 @@ func (r *Runner) cmdDoctor(ctx context.Context, args []string) error {
 	// Passing doctor resets open breakers for this repo.
 	if !hasFail && repoRoot != "" && openCount > 0 {
 		health.ResetRepoBreakers(r.HomeDir, repoRoot, "doctor passed")
+	}
+
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		if arg == "--parallel" {
+			checks = append(checks, parallelChecks(cfg, verifiedRoot)...)
+			break
+		}
 	}
 
 	if r.JSONOut {

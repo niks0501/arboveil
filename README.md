@@ -267,6 +267,21 @@ Without `migrate_cmd`, hydration copies current seed data on demand instead of c
 - Keep database credentials in the main checkout's env files. Cleanup records the server identity and env source, not passwords. If an explicit DSN disappears with the configuration or the server no longer matches, restore the original settings so cleanup can retry safely.
 - `doctor --json` exits 1 for failures, including invalid hook JSON, broken junction writes and unreachable configured databases. Wildcard DNS can differ between the browser and OS, so a failed OS lookup is a warning.
 
+### Troubleshooting parallel previews
+
+Run `arboveil doctor --parallel --json` in the affected checkout before starting another preview. Omit `--json` for text. The same configuration rules apply: an explicit `--config` wins; otherwise doctor looks in the current checkout, then main. Service numbers start at 1 in sorted service-name order.
+
+| Check in `checks[]` | What to review |
+| --- | --- |
+| `parallel_command_port` | Replace a literal `--port 3000` or `--port=3000` with the assigned `${PORT}`, or let the app read its environment. |
+| `parallel_env_port` | Remove a fixed numeric `PORT` from the service environment. |
+| `parallel_ready_port` | Point the loopback HTTP, HTTPS or TCP probe at the assigned port, not another checkout's server. |
+| `parallel_cwd` | Use a directory in this checkout rather than starting the service from a sibling. |
+
+Older binaries may silently ignore the flag. Look for `parallel_config`: absent means unsupported or unknown, `warn` means diagnosis unavailable, and `ok` means only that the static review ran. Check the rest of the report separately. Intentional sharing can trigger warnings. Opaque scripts (including those reading `process.env.PORT`), shell expansion, regex probes and filesystem links remain unverified. No result proves isolation or authorizes bypass.
+
+The extra checks read only settings already loaded. They do not start services, inspect application code, probe endpoints, write files or apply fixes. Normal doctor still runs, including local tool, network and configured database probes and a temporary linked write. A passing run can reset open project breakers even with warnings. Existing failures still exit 1.
+
 ### Shared proxy settings
 
 Set `ARBOVEIL_PROXY_PORT` or put `[proxy]` and `port = 1355` on separate lines in `~/.arboveil/config.toml` (under `ARBOVEIL_HOME` if set). The environment takes precedence. Legacy project ports are only a fallback when starting the daemon. Restart the daemon after changing the port. `[env].ports` is deprecated and ignored; use `${PORT}` in service commands and `${ORIGIN}` in env rewrites.
