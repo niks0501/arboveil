@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +17,9 @@ import (
 
 // Windows launch isolation: a live service must not keep unrelated pipe writers open.
 func TestWindowsLaunchIsolation(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not available in PATH")
+	}
 	dir := t.TempDir()
 	newJob := func() *WorktreeJob {
 		job, err := newWorktreeJob()
@@ -43,8 +48,46 @@ func TestWindowsLaunchIsolation(t *testing.T) {
 	}
 	defer holder.Stdout().Close()
 	defer holder.Stderr().Close()
-	if err := w.Close(); err != nil {
-		t.Fatal(err)
+
+	// Hold the shared launch window open with an inheritable writer. A queued
+	// exclusive fallback blocks new readers; a bypass returns with the writer.
+	fallbackJob := newJob()
+	var fallback *managedProcess
+	var launchErr error
+	launched := make(chan struct{})
+	spawnMu.RLock()
+	go func() {
+		fallback, launchErr = launchWindows(fallbackJob, `node -e "setInterval(()=>{},1000)"`, dir, os.Environ(), nil)
+		close(launched)
+	}()
+	deadline := time.After(5 * time.Second)
+waitForWriter:
+	for spawnMu.TryRLock() {
+		spawnMu.RUnlock()
+		select {
+		case <-launched:
+			break waitForWriter
+		case <-deadline:
+			spawnMu.RUnlock()
+			t.Fatal("fallback did not reach the launch gate")
+		default:
+			runtime.Gosched()
+		}
+	}
+	closeErr := w.Close()
+	spawnMu.RUnlock()
+	select {
+	case <-launched:
+	case <-deadline:
+		t.Fatal("fallback blocked after writer closed")
+	}
+	if launchErr != nil {
+		t.Fatal(launchErr)
+	}
+	defer fallback.Stdout().Close()
+	defer fallback.Stderr().Close()
+	if closeErr != nil {
+		t.Fatal(closeErr)
 	}
 	eof := make(chan error, 1)
 	go func() { _, err := r.Read(make([]byte, 1)); eof <- err }()
@@ -104,6 +147,8 @@ func TestWindowsLaunchIsolation(t *testing.T) {
 		t.Fatal("sibling launch or pipe EOF blocked")
 	}
 	select {
+	case <-fallback.Done():
+		t.Fatal("fallback stopped unexpectedly")
 	case <-holder.Done():
 		t.Fatal("sibling stopped unexpectedly")
 	default:
