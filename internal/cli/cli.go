@@ -378,7 +378,8 @@ Commands:
   inbox [--clear]        Show captured local SMTP emails and HTTP webhooks
   db reset               Restore this worktree's database from the golden template
   ls [--all] [--refresh] List active worktrees, origins, services, DBs, and git status
-  doctor                 Validate config, proxy, NTFS/CoW safety, live keys, and hooks
+  doctor [--parallel]    Validate config, proxy, NTFS/CoW safety, live keys, and hooks
+                         --parallel adds advisory service port and working directory checks
   bypass on|off|status   Manage local gitignored bypass (--project|--global, --reason)
   clean                  Stop services, drop ephemeral DB, safely unlink junctions & lease
   wt new|rm <branch>     Create+hydrate or safely remove a git worktree (--force overrides guards)
