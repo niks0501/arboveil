@@ -1,0 +1,17 @@
+{
+  "id": "svg-artwork-safety",
+  "category": "Security",
+  "title": "Reject active content and external resources in release SVG artwork",
+  "impact": "Release artwork verification statically rejects SVG scripts, event handlers, javascript URIs, foreignObject elements, XML directives, and external resources even when digests match. No CLI runtime behavior changes.",
+  "example": "Adding <script> or an external https:// image reference to a release diagram fails verifyArtwork even with an updated SHA-256 digest.",
+  "guide": "guides/",
+  "review": {
+    "limits": "Static XML inspection rejects active SVG elements, handlers, active URIs, and external resources; maintainers still visually review the logo and themed diagrams.",
+    "guideExemption": "The check only governs release artwork verification in site automation and maintainer documentation, not published guide content or CLI behavior."
+  },
+  "paths": [
+    "site/automation/verify.mjs",
+    "site/automation/release.test.mjs",
+    "site/README.md"
+  ]
+}

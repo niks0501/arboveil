@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { load } from 'cheerio';
 import review from './review.json' with { type: 'json' };
 import { hash } from './github.mjs';
 
@@ -178,9 +179,121 @@ const images = [
   ),
 ];
 
+const svgNamespaces = new Set([
+  'http://www.w3.org/2000/svg',
+  'http://www.w3.org/1999/xlink',
+  'http://www.w3.org/XML/1998/namespace',
+]);
+const unsafeSvgTags = new Set([
+  'script',
+  'foreignobject',
+  'handler',
+  'iframe',
+  'embed',
+  'object',
+  'applet',
+  'set',
+  'animate',
+  'animatemotion',
+  'animatetransform',
+]);
+const referenceAttrs = new Set(['href', 'src', 'action']);
+
+function decodeCss(text) {
+  return text
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\\([0-9a-fA-F]{1,6})\s?/g, (_, hex) => {
+      const code = Number.parseInt(hex, 16);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    });
+}
+
+function assertSafeCss(css, version, path) {
+  const clean = decodeCss(css);
+  assert(!/@import\b/i.test(clean), `${version}: unsafe SVG external CSS @import in ${path}`);
+  for (const match of clean.matchAll(/url\s*\(([^)]*)\)/gi)) {
+    const raw = match[1].trim().replace(/^['"]|['"]$/g, '');
+    const compact = raw.replace(/[\u0000-\u0020]+/g, '');
+    assert(
+      !/^(?:javascript|vbscript|data):/i.test(compact),
+      `${version}: unsafe SVG javascript/active URI in ${path}`,
+    );
+    assert(
+      compact.startsWith('#'),
+      `${version}: unsafe SVG external resource url(${raw}) in ${path}`,
+    );
+  }
+  assert(
+    !/(?:^|[\s"'(=,])(?:https?:|ftp:|file:)?\/\//i.test(clean),
+    `${version}: unsafe SVG external resource in ${path}`,
+  );
+  assert(
+    !/\b(?:javascript|vbscript|data)\s*:/i.test(clean),
+    `${version}: unsafe SVG javascript/active URI in ${path}`,
+  );
+}
+
+function assertSafeSvg(version, path, bytes) {
+  const $ = load(bytes.toString('utf8'), { xml: true });
+  let sawSvgRoot = false;
+  const walk = (nodes) => {
+    for (const node of nodes) {
+      if (node.type === 'directive') {
+        assert.equal(
+          node.name.toLowerCase(),
+          '?xml',
+          `${version}: unsafe SVG directive ${node.name} in ${path}`,
+        );
+        continue;
+      }
+      if (node.type !== 'tag') continue;
+      const localTag = node.name.split(':').at(-1).toLowerCase();
+      if (localTag === 'svg') sawSvgRoot = true;
+      assert(!unsafeSvgTags.has(localTag), `${version}: unsafe SVG element <${node.name}> in ${path}`);
+      for (const [name, value] of Object.entries(node.attribs ?? {})) {
+        const lower = name.toLowerCase();
+        const localAttr = lower.split(':').at(-1);
+        if (lower === 'xmlns' || lower.startsWith('xmlns:')) {
+          assert(
+            svgNamespaces.has(value.trim()),
+            `${version}: unsafe SVG external namespace ${name} in ${path}`,
+          );
+          continue;
+        }
+        assert(!/^on[a-z]+$/i.test(localAttr), `${version}: unsafe SVG event handler ${name} in ${path}`);
+        const compact = value.replace(/[\u0000-\u0020]+/g, '');
+        assert(
+          !/(?:javascript|vbscript|data):/i.test(compact),
+          `${version}: unsafe SVG javascript/active URI in ${path}`,
+        );
+        if (lower === 'style') {
+          assertSafeCss(value, version, path);
+          continue;
+        }
+        if (referenceAttrs.has(localAttr)) {
+          assert(
+            compact.startsWith('#'),
+            `${version}: unsafe SVG external resource in ${name} of ${path}`,
+          );
+          continue;
+        }
+        if (/url\s*\(/i.test(value)) assertSafeCss(value, version, path);
+        assert(
+          !/(?:^|[\s"'(=,])(?:https?:|ftp:|file:)?\/\//i.test(value),
+          `${version}: unsafe SVG external resource in ${name} of ${path}`,
+        );
+      }
+      if (localTag === 'style') assertSafeCss($(node).text(), version, path);
+      if (node.children?.length) walk(node.children);
+    }
+  };
+  walk($.root().contents().toArray());
+  assert(sawSvgRoot, `${version}: invalid SVG root in ${path}`);
+}
+
 // Only the reviewed files may cross the tag boundary. The lock lives on main,
 // never in the tagged data being checked against it.
-export function verifyArtwork(version, pin, digests = review.releases[version]?.artwork) {
+export function verifyArtwork(version, pin, digests = review.releases[version]?.artwork, cwd) {
   assert.deepEqual(
     Object.keys(digests ?? {}).sort(),
     images.toSorted(),
@@ -188,9 +301,11 @@ export function verifyArtwork(version, pin, digests = review.releases[version]?.
   );
   return images.map((path) => {
     const bytes = execFileSync('git', ['--no-replace-objects', 'show', `${pin}:${path}`], {
+      cwd,
       maxBuffer: 8 * 1024 * 1024,
     });
     assert.equal(hash(bytes), digests[path], `${version}: review changed artwork ${path}`);
+    if (path.endsWith('.svg')) assertSafeSvg(version, path, bytes);
     return [path, bytes];
   });
 }
