@@ -99,6 +99,8 @@ Using Orca? Save [project Quick Commands](https://niks0501.github.io/arboveil/do
 
 Using T3 Code? Append the three Bash actions from [the template](docs/integrations/t3.json) to your project’s `t3.json` scripts without replacing other settings. [Import them individually or use PowerShell](https://niks0501.github.io/arboveil/docs/agents/#t3-code-actions) for linked worktree threads.
 
+Already using Playwright Test? After an authorized preview, the [opt-in example](docs/integrations/arboveil-preview) checks the assigned linked checkout and running service before using the injected origin. [Follow the setup and safety checks](https://niks0501.github.io/arboveil/docs/agents/#playwright-test). Keep your normal config and CI command.
+
 ### Optional agent skill
 
 Every package embeds the same [guide](internal/onboarding/SKILL.md). Installing or starting Arboveil does not install instructions or hooks. Run these commands anywhere, even offline outside Git:
