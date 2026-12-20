@@ -91,7 +91,7 @@ Arboveil v0.2.0 embeds guide v2. Check `bundled_version` in skill status before 
 
 **Guide v3 (unreleased):** For an authorized parallel check in a configured project, reply in the existing task. Skip unrelated tasks and leave solo work unchanged.
 
-> billing · 42ac19d dirty · http://billing.shop.localhost:1355 · cart failed · branch-only (combined untested) · cleanup pending: host
+> billing · 42ac19d dirty · `http://billing.shop.localhost:1355` · cart failed · branch-only (combined untested) · cleanup pending: host
 
 Use safe labels, not paths, arguments, logs or secrets. Check HEAD and Git status before and after. Verify the local origin and a fresh build marker covering edits, especially after reuse. Without proof, report **unknown**, not a pass. Test combined changes only on request in a host-supplied checkout. Never merge or infer cleanup permission.
 

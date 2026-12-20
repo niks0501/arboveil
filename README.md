@@ -133,7 +133,7 @@ For a repository instead, `arboveil integrate --harnesses codex,gemini,antigravi
 
 For an authorized parallel preview or test in a configured project, the worker replies in the existing task. No extra service, saved report or hook. Skip unrelated tasks; solo workflows stay the same.
 
-> billing · 42ac19d dirty · http://billing.shop.localhost:1355 · cart failed · branch-only (combined untested) · cleanup pending: host
+> billing · 42ac19d dirty · `http://billing.shop.localhost:1355` · cart failed · branch-only (combined untested) · cleanup pending: host
 
 Use a safe label and test ID, not paths, arguments, logs or secrets. Read HEAD and check Git status including untracked files before and after. Verify the actual local target and a fresh build marker covering the revision and edits. Recheck after changes or process reuse. If attribution is uncertain, report **unknown** even if the test exited successfully. Preserve failures. Only check combined changes when requested in a host-supplied checkout; never merge. Naming a cleanup owner does not authorize teardown.
 
