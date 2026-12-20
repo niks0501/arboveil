@@ -1,0 +1,13 @@
+{
+  "id": "same-label-slug-test",
+  "category": "Testing",
+  "title": "Verify distinct worktree slugs for branches with the same label",
+  "impact": "Adds unit test coverage verifying distinct linked worktrees for feat/auth and feat-auth keep distinct slugs and resolve independently, and removes the stale isolation gap note in README.md. No runtime behavior changes.",
+  "example": "Run go test -v -count=1 -run TestSameLabelBranchesInDistinctWorktreesKeepDistinctSlugs ./internal/gitwt to verify distinct slugs across CreateWorktree, DetectFast, DetectCLI, and FindWorktree.",
+  "guide": "limits/",
+  "review": {
+    "limits": "Covers distinct linked checkouts for feat/auth and feat-auth; rare 16-bit path-hash collisions across unrelated paths remain guarded at daemon registration by SLUG_COLLISION.",
+    "guideExemption": "This change adds a unit test and updates the contributor invariants table in README.md without changing runtime commands, configuration, or user guides."
+  },
+  "paths": ["internal/gitwt/gitwt_test.go", "README.md"]
+}

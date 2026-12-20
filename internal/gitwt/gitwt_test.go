@@ -203,3 +203,87 @@ func TestGitSafetyChecksReturnErrorWhenGitFails(t *testing.T) {
 		t.Fatalf("expected HasUnpushedCommits error on unborn HEAD without remotes, got unpushed=%v err=nil", unpushed)
 	}
 }
+
+// Intent: branches normalizing to the same label (feat/auth and feat-auth) in distinct linked worktrees must keep distinct slugs and resolve independently.
+func TestSameLabelBranchesInDistinctWorktreesKeepDistinctSlugs(t *testing.T) {
+	ctx := context.Background()
+	if gotSlash, gotDash := Slug("feat/auth"), Slug("feat-auth"); gotSlash != "feat-auth" || gotDash != "feat-auth" {
+		t.Fatalf("expected both branches to normalize to feat-auth, got %q and %q", gotSlash, gotDash)
+	}
+
+	root := t.TempDir()
+	repoDir := filepath.Join(root, "main")
+	runGitTest(t, root, "init", "-b", "main", repoDir)
+	if err := os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("seed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, repoDir, "add", "README.md")
+	runGitTest(t, repoDir, "commit", "-m", "init")
+
+	wtSlash := filepath.Join(root, "wt-slash")
+	wtDash := filepath.Join(root, "wt-dash")
+
+	slashInfo, err := CreateWorktree(ctx, repoDir, "feat/auth", wtSlash, "")
+	if err != nil {
+		t.Fatalf("CreateWorktree feat/auth failed: %v", err)
+	}
+	dashInfo, err := CreateWorktree(ctx, repoDir, "feat-auth", wtDash, "")
+	if err != nil {
+		t.Fatalf("CreateWorktree feat-auth failed: %v", err)
+	}
+
+	if slashInfo.IsMain || dashInfo.IsMain {
+		t.Fatalf("expected linked worktrees with IsMain=false, got slash=%+v dash=%+v", slashInfo, dashInfo)
+	}
+	if slashInfo.Slug == dashInfo.Slug {
+		t.Fatalf("distinct linked worktrees collided on slug %q (paths %q and %q)", slashInfo.Slug, slashInfo.WorktreePath, dashInfo.WorktreePath)
+	}
+	if !strings.HasPrefix(slashInfo.Slug, "feat-auth-") || !strings.HasPrefix(dashInfo.Slug, "feat-auth-") {
+		t.Fatalf("expected path-suffixed feat-auth slugs, got %q and %q", slashInfo.Slug, dashInfo.Slug)
+	}
+
+	fastSlash, err := DetectFast(wtSlash)
+	if err != nil {
+		t.Fatalf("DetectFast feat/auth failed: %v", err)
+	}
+	fastDash, err := DetectFast(wtDash)
+	if err != nil {
+		t.Fatalf("DetectFast feat-auth failed: %v", err)
+	}
+	if fastSlash.Slug != slashInfo.Slug || fastDash.Slug != dashInfo.Slug || fastSlash.Slug == fastDash.Slug {
+		t.Fatalf("DetectFast slugs diverged or collided: fast=(%q, %q) created=(%q, %q)", fastSlash.Slug, fastDash.Slug, slashInfo.Slug, dashInfo.Slug)
+	}
+
+	cliSlash, err := DetectCLI(wtSlash)
+	if err != nil {
+		t.Fatalf("DetectCLI feat/auth failed: %v", err)
+	}
+	cliDash, err := DetectCLI(wtDash)
+	if err != nil {
+		t.Fatalf("DetectCLI feat-auth failed: %v", err)
+	}
+	if cliSlash.Slug != slashInfo.Slug || cliDash.Slug != dashInfo.Slug || cliSlash.Slug == cliDash.Slug {
+		t.Fatalf("DetectCLI slugs diverged or collided: cli=(%q, %q) created=(%q, %q)", cliSlash.Slug, cliDash.Slug, slashInfo.Slug, dashInfo.Slug)
+	}
+
+	for _, tc := range []struct {
+		target   string
+		wantPath string
+		wantBr   string
+		wantSlug string
+	}{
+		{target: "feat/auth", wantPath: wtSlash, wantBr: "feat/auth", wantSlug: slashInfo.Slug},
+		{target: "feat-auth", wantPath: wtDash, wantBr: "feat-auth", wantSlug: dashInfo.Slug},
+		{target: slashInfo.Slug, wantPath: wtSlash, wantBr: "feat/auth", wantSlug: slashInfo.Slug},
+		{target: dashInfo.Slug, wantPath: wtDash, wantBr: "feat-auth", wantSlug: dashInfo.Slug},
+	} {
+		found, err := FindWorktree(repoDir, tc.target)
+		if err != nil {
+			t.Fatalf("FindWorktree(%q) failed: %v", tc.target, err)
+		}
+		if !PathEqual(found.WorktreePath, tc.wantPath) || found.Branch != tc.wantBr || found.Slug != tc.wantSlug {
+			t.Fatalf("FindWorktree(%q) = {path:%q branch:%q slug:%q}, want {path:%q branch:%q slug:%q}",
+				tc.target, found.WorktreePath, found.Branch, found.Slug, tc.wantPath, tc.wantBr, tc.wantSlug)
+		}
+	}
+}
