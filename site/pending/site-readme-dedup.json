@@ -1,0 +1,19 @@
+{
+  "id": "site-readme-dedup",
+  "category": "Documentation",
+  "title": "Trim maintainer README prose already enforced by site and packaging scripts",
+  "impact": "No runtime, CLI, or published guide behavior changes. Maintainer READMEs under .github/native-packages/ and site/ remove prose that only restated assertions already enforced by check.mjs, draft.mjs, and pending.mjs while retaining all security, privacy, scope, and release-audit guardrails.",
+  "example": "Run npm test, npm run build, and npm run journeys in site/ to verify catalog, history, limits, and rendered site checks remain green after trimming duplicate maintainer prose.",
+  "guide": "guides/",
+  "review": {
+    "limits": "Only maintainer READMEs changed; published guide limits, release snapshots, and runtime verification boundaries are unchanged.",
+    "guideExemption": "Only trims internal maintainer READMEs under .github/native-packages/ and site/ without altering published site/src/ guide pages or CLI behavior."
+  },
+  "paths": [
+    ".github/native-packages/README.md",
+    "site/README.md",
+    "site/catalog/README.md",
+    "site/history/README.md",
+    "site/limits/README.md"
+  ]
+}
