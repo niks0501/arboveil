@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -22,12 +23,12 @@ import (
 
 	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/config"
+	"github.com/niks0501/arboveil/internal/daemon/internal/state"
 	"github.com/niks0501/arboveil/internal/db"
 	"github.com/niks0501/arboveil/internal/gitwt"
 	"github.com/niks0501/arboveil/internal/proxy"
 	"github.com/niks0501/arboveil/internal/redact"
 	"github.com/niks0501/arboveil/internal/sink"
-	"github.com/niks0501/arboveil/internal/daemon/internal/state"
 	"github.com/niks0501/arboveil/internal/supervisor"
 )
 
@@ -74,6 +75,8 @@ type Daemon struct {
 	stopping     chan struct{}
 	gitContext   context.Context
 	cancelGit    context.CancelFunc
+
+	stopWorktree func(string) error
 
 	// backgroundGit keeps post-response Git checks to one process at a time
 	// across requests, because Windows process start-up is expensive.
@@ -160,6 +163,7 @@ func Start(opts Options) (*Daemon, error) {
 		masker:       masker,
 		sinkMgr:      sinkMgr,
 		supMgr:       supMgr,
+		stopWorktree: supMgr.StopWorktree,
 		proxySrv:     proxySrv,
 		controlLn:    controlLn,
 		lastActivity: time.Now(),
@@ -465,8 +469,13 @@ func (d *Daemon) start(ctx context.Context, session *session, h *Hydration, opts
 			} else {
 				d.proxySrv.FreezeTraces(wtKey)
 			}
-			_ = d.supMgr.StopWorktree(wtKey)
-			_ = d.store.DeleteServices(wtKey)
+			if rollback := d.stopAndDeleteServices(wtKey); rollback != nil {
+				reason := fmt.Sprintf("failed to register service: %v; rollback: %s", e, rollback.Reason)
+				return nil, false, aperr.Wrap(errors.Join(e, rollback), rollback.Code,
+					d.masker.Scrub(reason), rollback.FixCommand).WithDetails(map[string]any{
+					"stage": rollback.Details["stage"],
+				})
+			}
 			return nil, false, e
 		}
 	}
@@ -490,25 +499,31 @@ func (d *Daemon) handleDown(w http.ResponseWriter, r *http.Request) {
 	d.disarm(session)
 	session.running = [32]byte{}
 	d.proxySrv.ClearServices(wtKey)
-	if err := d.supMgr.StopWorktree(wtKey); err != nil {
-		d.failure(w, aperr.Wrap(err, "SERVICE_STOP_FAILED",
+	if err := d.stopAndDeleteServices(wtKey); err != nil {
+		d.failure(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "worktree": wtKey, "stopped": true})
+}
+
+func (d *Daemon) stopAndDeleteServices(wtKey string) *aperr.Error {
+	if err := d.stopWorktree(wtKey); err != nil {
+		return aperr.Wrap(err, "SERVICE_STOP_FAILED",
 			fmt.Sprintf("failed to stop services for worktree %s: %v", wtKey, err),
 			"arboveil doctor --json && arboveil down --json").WithDetails(map[string]any{
 			"worktree": wtKey,
 			"stage":    "stop_worktree",
-		}))
-		return
+		})
 	}
 	if err := d.store.DeleteServices(wtKey); err != nil {
-		d.failure(w, aperr.Wrap(err, "STATE_DELETE_SERVICES_FAILED",
+		return aperr.Wrap(err, "STATE_DELETE_SERVICES_FAILED",
 			fmt.Sprintf("failed to clear service records for worktree %s: %v", wtKey, err),
 			"arboveil doctor --json && arboveil down --json").WithDetails(map[string]any{
 			"worktree": wtKey,
 			"stage":    "delete_services",
-		}))
-		return
+		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "worktree": wtKey, "stopped": true})
+	return nil
 }
 
 func (d *Daemon) handleClean(w http.ResponseWriter, r *http.Request) {
