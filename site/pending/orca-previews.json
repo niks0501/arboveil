@@ -1,0 +1,10 @@
+{
+  "id": "orca-previews",
+  "category": "Documentation",
+  "title": "Run on-demand previews from Orca worktree tabs",
+  "impact": "The agent guide adds three optional Project Quick Commands and a shared workflow for parallel previews. No runtime or startup behavior changes.",
+  "example": "Save arboveil up --json as Preview in Orca and run it from the verified linked worktree’s tab bar.",
+  "guide": "agents/",
+  "review": {"limits": "Project scope does not verify the checkout. Isolation depends on service configuration. Stop retains one of 15 project leases until deliberate cleanup."},
+  "paths": ["README.md", "site/src/agents.md", "site/verify.mjs", "site/automation/review.json"]
+}

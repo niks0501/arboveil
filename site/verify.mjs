@@ -35,6 +35,19 @@ export function checkSite(coverage) {
         .get();
     const page = file.replaceAll(String.fromCharCode(92), '/');
     warnings($, page, data);
+    if (page.endsWith('/docs/agents/index.html')) {
+      // Orca's Project shortcuts must copy one terminal command each, never a cleanup sequence.
+      const recipe = $('#orca-quick-commands').nextUntil('h2', 'pre[data-copy]');
+      assert.deepEqual(
+        recipe.toArray().map((el) => [$(el).attr('data-copy'), $(el).text()]),
+        [
+          ['Orca Preview', 'arboveil up --json'],
+          ['Orca Status', 'arboveil status --json'],
+          ['Orca Stop', 'arboveil down --json'],
+        ],
+        `${page}: Orca Quick Commands`,
+      );
+    }
     if (page.endsWith('/docs/guides/index.html')) {
       const root = '/arboveil/' + page.slice(5, -'docs/guides/index.html'.length);
       const art = $('img,link[rel=icon],a.art')
