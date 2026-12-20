@@ -87,7 +87,17 @@ On refusal, stop this check and follow [fallback guidance](#five-fallback-paths)
 
 ## Choose a scope
 
-Arboveil v0.2.0 embeds guide v2. To preview the user-wide destinations without writing:
+Arboveil v0.2.0 embeds guide v2. Check `bundled_version` in skill status before following newer instructions.
+
+**Guide v3 (unreleased):** For an authorized parallel check in a configured project, reply in the existing task. Skip unrelated tasks and leave solo work unchanged.
+
+> billing · 42ac19d dirty · `http://billing.shop.localhost:1355` · cart failed · branch-only (combined untested) · cleanup pending: host
+
+Use safe labels, not paths, arguments, logs or secrets. Check HEAD and Git status before and after. Verify the local origin and a fresh build marker covering edits, especially after reuse. Without proof, report **unknown**, not a pass. Test combined changes only on request in a host-supplied checkout. Never merge or infer cleanup permission.
+
+For requested diagnostics only, substitute `doctor --parallel --json` for ordinary doctor. Older binaries can ignore the flag. Missing `parallel_config` means unknown; `ok` covers static review only. A pass can reset breakers. Never reset one unasked.
+
+To preview the user-wide destinations without writing:
 
 <pre data-copy="Preview guide destinations">arboveil skill install --global --dry-run</pre>
 

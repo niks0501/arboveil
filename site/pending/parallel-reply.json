@@ -1,0 +1,10 @@
+{
+  "id": "parallel-reply",
+  "category": "Added",
+  "title": "Report what each parallel preview actually tested",
+  "impact": "Guide v3 asks workers to include checkout, target, result, scope and cleanup responsibility in their existing reply. Installation stays optional. Explicit updates recognize unchanged v2 copies and preserve edits.",
+  "example": "Run arboveil skill status --global --json, then arboveil skill update --global for managed stale guides. Report a branch-only cart failure separately from untested combined changes.",
+  "guide": "agents/",
+  "review": {"limits": "Instructions do not prove discovery or build identity. Missing evidence means unknown. No automatic diagnostics, saved reports or cleanup."},
+  "paths": ["README.md", "internal/onboarding/SKILL.md", "internal/onboarding/skill.go", "internal/onboarding/skill_test.go", "internal/onboarding/testdata/skill_v2.md", "internal/cli/schemas_test.go", "site/src/agents.md", "site/limits/README.md", "site/automation/review.json"]
+}

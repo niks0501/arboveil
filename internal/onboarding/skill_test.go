@@ -116,64 +116,96 @@ func TestSkillProject(t *testing.T) {
 	}
 }
 
-// Intent: ARBO-42 part 2 - an unchanged shipped v1 guide upgrades to v2; edits survive.
-func TestSkillV1Upgrade(t *testing.T) {
-	v1, err := os.ReadFile("testdata/skill_v1.md")
-	v1 = bytes.ReplaceAll(v1, []byte("\r\n"), []byte("\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if digest(v1) != v1Hash {
-		t.Fatal("fixture is not the shipped v1 guide")
-	}
-	home := t.TempDir()
-	write := func(path string, b []byte) {
-		t.Helper()
-		full := filepath.Join(home, path)
-		if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, b, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write(sharedSkill, v1)
-	r, err := ManageSkill(home, "status", "codex", false)
-	if err != nil || r.Copies[0].State != "stale" || r.Copies[0].Version != "1" {
-		t.Fatalf("status: %v %v", r, err)
-	}
-	if _, err := ManageSkill(home, "install", "codex", false); err == nil {
-		t.Fatal("install overwrote stale v1")
-	}
-	if _, err := ManageSkill(home, "update", "codex", false); err != nil {
-		t.Fatal(err)
-	}
-	got, _ := os.ReadFile(filepath.Join(home, sharedSkill))
-	if !bytes.Equal(got, content) {
-		t.Fatal("v1 not replaced by v2")
-	}
-	// A v1 guide with a local edit is not a known digest and must be kept.
-	edited := append(bytes.Clone(v1), []byte("\nMy rule.\n")...)
-	write(claudeSkill, edited)
-	if _, err := ManageSkill(home, "update", "claude", false); err == nil {
-		t.Fatal("update accepted edited v1")
-	}
-	if got, _ := os.ReadFile(filepath.Join(home, claudeSkill)); !bytes.Equal(got, edited) {
-		t.Fatal("edited v1 changed")
+// The opt-in guide upgrade must recognize shipped bytes, not just ownership markers.
+func TestSkillUpgrade(t *testing.T) {
+	for _, version := range []string{"1", "2"} {
+		t.Run(version, func(t *testing.T) {
+			old, err := os.ReadFile("testdata/skill_v" + version + ".md")
+			if err != nil {
+				t.Fatal(err)
+			}
+			old = bytes.ReplaceAll(old, []byte("\r\n"), []byte("\n"))
+			home := t.TempDir()
+			write := func(path string, b []byte) {
+				t.Helper()
+				full := filepath.Join(home, path)
+				if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(full, b, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(sharedSkill, old)
+			r, err := ManageSkill(home, "status", "codex", false)
+			if err != nil || r.Copies[0].State != "stale" || r.Copies[0].Version != version {
+				t.Fatalf("status: %v %v", r, err)
+			}
+			if _, err := ManageSkill(home, "install", "codex", false); err == nil {
+				t.Fatal("install overwrote stale guide")
+			}
+			if _, err := ManageSkill(home, "update", "codex", false); err != nil {
+				t.Fatal(err)
+			}
+			got, _ := os.ReadFile(filepath.Join(home, sharedSkill))
+			if !bytes.Equal(got, content) {
+				t.Fatal("stale guide not replaced")
+			}
+
+			edited := append(bytes.Clone(old), []byte("\nMy rule.\n")...)
+			write(claudeSkill, edited)
+			if _, err := ManageSkill(home, "update", "claude", false); err == nil {
+				t.Fatal("update accepted edited guide")
+			}
+			if got, _ := os.ReadFile(filepath.Join(home, claudeSkill)); !bytes.Equal(got, edited) {
+				t.Fatal("edited guide changed")
+			}
+			repo := t.TempDir()
+			project := filepath.Join(repo, sharedSkill)
+			if err := os.MkdirAll(filepath.Dir(project), 0700); err != nil {
+				t.Fatal(err)
+			}
+			for _, data := range [][]byte{edited, bytes.ReplaceAll(old, []byte("\n"), []byte("\r\n"))} {
+				if err := os.WriteFile(project, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+				_, err := Integrate(repo, []string{"codex"})
+				want := content
+				if bytes.Equal(data, edited) {
+					want = edited
+					if err == nil {
+						t.Fatal("accepted edited project guide")
+					}
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				if got, err := os.ReadFile(project); err != nil || !bytes.Equal(got, want) {
+					t.Fatal("wrong project guide after integration")
+				}
+			}
+		})
 	}
 }
 
 // Intent: ARBO-42 part 2 - the guide and agreement carry the fallback contract.
 func TestFallbackContract(t *testing.T) {
-	for name, text := range map[string]string{"skill": string(content), "agreement": agentsWorkingAgreement} {
+	home := t.TempDir()
+	if _, err := ManageSkill(home, "install", "codex", false); err != nil {
+		t.Fatal(err)
+	}
+	installed, err := os.ReadFile(filepath.Join(home, sharedSkill))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{"skill": string(installed), "agreement": agentsWorkingAgreement} {
 		for _, want := range []string{"fallback_safe", "LIVE_KEY_BLOCKED", "junction", "infinitary-load-axi", "infinitary-browser-axi", "infinitary-stops-axi", "wt new"} {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s lacks %q", name, want)
 			}
 		}
 	}
-	for _, want := range []string{"Preflight", "Safety gate", "Claude Code", "Codex", "Gemini CLI", "Antigravity", "ask the user first", "<!-- managed by arboveil skill v2 -->"} {
-		if !strings.Contains(string(content), want) {
+	for _, want := range []string{"Preflight", "Safety gate", "Claude Code", "Codex", "Gemini CLI", "Antigravity", "ask the user first", "<!-- managed by arboveil skill v3 -->", "parallel_config", "branch-only", "unknown", "cleanup"} {
+		if !strings.Contains(string(installed), want) {
 			t.Errorf("skill lacks %q", want)
 		}
 	}
