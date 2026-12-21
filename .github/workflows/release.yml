@@ -128,10 +128,12 @@ jobs:
             echo "::notice::NPM_TOKEN is not set; skipping npm publish"
             echo "enabled=false" >> "$GITHUB_OUTPUT"
           fi
+      # Package with the workflow's own commit, not the tag: a dispatch for an older tag then
+      # uses current packaging with that run's tag-built archives.
       - uses: actions/checkout@v5
         if: steps.gate.outputs.enabled == 'true'
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ github.sha }}
       - uses: actions/setup-node@v5
         if: steps.gate.outputs.enabled == 'true'
         with:
@@ -149,14 +151,33 @@ jobs:
         run: |
           set -euo pipefail
           node npm/scripts/build-packages.mjs --version "${TAG#v}" --archives dist --out npm-out
+      - name: Check the npm account can publish to the scope
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          user="$(npm whoami)"
+          echo "Signed in to npm as $user"
+          scope="$(node -p "require('./npm/arboveil/package.json').name.split('/')[0].slice(1)")"
+          if [[ "$user" == "$scope" ]]; then exit 0; fi
+          if npm org ls "$scope" "$user" --json 2>/dev/null | grep -q "\"$user\""; then exit 0; fi
+          echo "::error::npm account $user cannot publish to scope @$scope"
+          exit 1
       - name: Publish platform packages, then the launcher
         if: steps.gate.outputs.enabled == 'true'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -euo pipefail
-          for pkg in arboveil-win32-x64 arboveil-win32-arm64 arboveil-darwin-x64 arboveil-darwin-arm64 arboveil-linux-x64 arboveil-linux-arm64 arboveil; do
-            npm publish --access public "./npm-out/$pkg"
+          for dir in arboveil-win32-x64 arboveil-win32-arm64 arboveil-darwin-x64 arboveil-darwin-arm64 arboveil-linux-x64 arboveil-linux-arm64 arboveil; do
+            name="$(node -p "require('./npm-out/$dir/package.json').name")"
+            version="$(node -p "require('./npm-out/$dir/package.json').version")"
+            if npm view "$name@$version" version >/dev/null 2>&1; then
+              echo "::notice::$name@$version is already published; skipping"
+              continue
+            fi
+            npm publish --access public "./npm-out/$dir"
           done
 
   documentation:

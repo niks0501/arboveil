@@ -120,12 +120,12 @@ async function channels(version, archives, latest) {
   const scoop = await manifest('scoop-arboveil/HEAD/arboveil.json');
   const brew = await manifest('homebrew-arboveil/HEAD/Formula/arboveil.rb');
   const packages = [
-    'arboveil',
-    ...['win32', 'linux', 'darwin'].flatMap((os) => ['x64', 'arm64'].map((cpu) => `arboveil-${os}-${cpu}`)),
+    '@niks0501/arboveil',
+    ...['win32', 'linux', 'darwin'].flatMap((os) => ['x64', 'arm64'].map((cpu) => `@niks0501/arboveil-${os}-${cpu}`)),
   ];
   const npm = await Promise.all(
     packages.map(async (name) =>
-      read(`https://registry.npmjs.org/${name}/${latest.slice(1)}`).then(
+      read(`https://registry.npmjs.org/${name.replace('/', '%2F')}/${latest.slice(1)}`).then(
         (r) => r.status,
         () => null,
       ),
