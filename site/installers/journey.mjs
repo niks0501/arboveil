@@ -8,8 +8,10 @@ export async function checkInstall(browser, base, stable, { powershell, shell })
     'scoop bucket add arboveil https://github.com/niks0501/scoop-arboveil',
     'scoop install arboveil/arboveil', 'scoop update arboveil',
     'brew install niks0501/arboveil/arboveil', 'brew upgrade niks0501/arboveil/arboveil',
+    'npm install -g @niks0501/arboveil', 'npm update -g @niks0501/arboveil',
     'arboveil --version', powershell.uninstall, shell.uninstall,
     'scoop uninstall arboveil', 'brew uninstall niks0501/arboveil/arboveil',
+    'npm uninstall -g @niks0501/arboveil',
   ];
   for (const width of [1280, 390, 340]) {
     const page = await browser.newPage({ viewport: { width, height: 844 }, javaScriptEnabled: width !== 340,
