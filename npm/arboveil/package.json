@@ -1,5 +1,5 @@
 {
-  "name": "arboveil",
+  "name": "@niks0501/arboveil",
   "version": "0.0.0",
   "description": "Fast, isolated development worktrees for agents and developers",
   "license": "MIT",
@@ -7,6 +7,9 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/niks0501/arboveil.git"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "bin": {
     "arboveil": "bin/arboveil.js"

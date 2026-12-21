@@ -1,0 +1,10 @@
+{
+  "id": "npm-scoped-packages",
+  "category": "Packaging",
+  "title": "Publish the npm packages under the @niks0501 scope",
+  "impact": "The npm launcher and its six platform packages are named @niks0501/arboveil and @niks0501/arboveil-<os>-<cpu>. Install with npm install -g @niks0501/arboveil; the command is still arboveil. The unscoped names are not used. No CLI change.",
+  "example": "Run npm install -g @niks0501/arboveil, then arboveil --version.",
+  "guide": "install/",
+  "review": {"limits": "Nothing is published until a release run with an npm token; registry status of the new names is reviewed separately. Scoop, Homebrew and direct installs are unchanged."},
+  "paths": [".github/workflows/release.yml", "npm/arboveil/", "npm/scripts/build-packages.mjs", "site/automation/verify.mjs", "docs/packaging/README.md"]
+}

@@ -7,12 +7,12 @@
 const { spawnSync } = require("node:child_process");
 
 const PLATFORM_PACKAGES = {
-  "win32-x64": "arboveil-win32-x64",
-  "win32-arm64": "arboveil-win32-arm64",
-  "darwin-x64": "arboveil-darwin-x64",
-  "darwin-arm64": "arboveil-darwin-arm64",
-  "linux-x64": "arboveil-linux-x64",
-  "linux-arm64": "arboveil-linux-arm64",
+  "win32-x64": "@niks0501/arboveil-win32-x64",
+  "win32-arm64": "@niks0501/arboveil-win32-arm64",
+  "darwin-x64": "@niks0501/arboveil-darwin-x64",
+  "darwin-arm64": "@niks0501/arboveil-darwin-arm64",
+  "linux-x64": "@niks0501/arboveil-linux-x64",
+  "linux-arm64": "@niks0501/arboveil-linux-arm64",
 };
 
 const key = `${process.platform}-${process.arch}`;
@@ -27,7 +27,7 @@ let binary;
 try {
   binary = require.resolve(`${pkg}/bin/${exe}`);
 } catch {
-  console.error(`arboveil: platform package ${pkg} is missing; reinstall with: npm install -g arboveil`);
+  console.error(`arboveil: platform package ${pkg} is missing; reinstall with: npm install -g @niks0501/arboveil`);
   process.exit(1);
 }
 

@@ -2,6 +2,8 @@
 
 Scoop (`scoop/arboveil.json.template`) and Homebrew (`homebrew/arboveil.rb.template`) manifests are not auto-published: validate each generated manifest against the release assets before submitting it to the bucket or tap you maintain.
 
+The npm packages are `@niks0501/arboveil`, the launcher that installs the `arboveil` command, and one binary package per platform, `@niks0501/arboveil-<os>-<cpu>` for win32, darwin and linux on x64 and arm64. Install with `npm install -g @niks0501/arboveil`. The folders `npm/scripts/build-packages.mjs` writes stay unscoped (`npm-out/arboveil`, `npm-out/arboveil-<os>-<cpu>`).
+
 See [`.github/workflows/release.yml`](../../.github/workflows/release.yml) and [`npm/scripts/build-packages.mjs`](../../npm/scripts/build-packages.mjs) for release builds, checksums and npm packaging.
 
 ## Installation evidence
