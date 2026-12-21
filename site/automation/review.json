@@ -1,5 +1,5 @@
 {
-  "renderer": "08060438f046e8249a4292bbddb21d46cf95d361",
+  "renderer": "5a6a16a584c741602e9e64b9f64805e3d17d32eb",
   "baseline": "6e923af1cb6cc50c689052a89671721225b59e9e",
   "releases": {
     "v0.1.0": {
@@ -532,9 +532,9 @@
     {
       "version": "v0.2.0",
       "path": "limits/register.mjs",
-      "blob": "55275dae76258a03197459e3544d7e64a2e8795a",
-      "reason": "Replace the untested-manager warning with the verified native matrix and remaining gaps.",
-      "evidence": "Reviewed channels plus GitHub Actions runs 50520236567 (native packages) and 50521024019 (staged direct installers)."
+      "blob": "f4abbf24087742e80060198cadff0852f4b7494c",
+      "reason": "Replace the untested-manager warning with the verified native matrix and remaining gaps, and list the verified npm route at 0.2.1.",
+      "evidence": "Reviewed channels plus GitHub Actions runs 50520236567 (native packages) and 50521024019 (staged direct installers); the Release run that published the seven @niks0501 packages at 0.2.1, and a disposable Windows x64 npm install that printed 0.2.1."
     }
   ]
 }

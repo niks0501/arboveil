@@ -1,0 +1,10 @@
+{
+  "id": "npm-install-route",
+  "category": "Packaging",
+  "title": "Add the npm install route for v0.2.1",
+  "impact": "Users with Node 18 or newer can install Arboveil with npm install -g @niks0501/arboveil and update with npm update -g @niks0501/arboveil. The npm packages for 0.2.1 answer on the registry. A disposable Windows x64 install printed arboveil 0.2.1. Other platforms and permanent PATH are not yet verified. No CLI change.",
+  "example": "Run npm install -g @niks0501/arboveil, then arboveil --version.",
+  "guide": "install/",
+  "review": {"limits": "npm is listed as not verified until each platform package is installed and checked. Scoop and Homebrew still point to v0.2.0 until their manifests are updated.", "guideExemption": "The install page lists the npm command with its own uninstall and update lines."},
+  "paths": ["README.md", "site/src/Install.astro", "site/limits/register.mjs", "site/automation/review.json", "site/installers/journey.mjs"]
+}
