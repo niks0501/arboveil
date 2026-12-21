@@ -1,0 +1,13 @@
+{
+  "id": "design-skills",
+  "category": "Maintenance",
+  "title": "Add project-only Impeccable and Taste design skills",
+  "impact": "Installs Impeccable 4.13.16 (with Apache-2.0 license, third-party notices, and engine 0.1.51 checksums) and compact Taste design-taste-frontend 2.6.0 (with MIT and font OFL licenses) under .agents/skills/ for documentation and website design work. No Arboveil CLI, runtime, bundled onboarding skill, hooks, or global configuration changes.",
+  "example": "Inspect .agents/skills/README.md, .agents/skills/impeccable/SKILL.md, and .agents/skills/design-taste-frontend/SKILL.md.",
+  "guide": "",
+  "review": {
+    "limits": "Project-only skills under .agents/skills/. Impeccable includes no committed engine binary and downloads the pinned 0.1.51 engine on demand with SHA-256 verification against scripts/engine-checksums.txt. Taste is the compact v2.6.0 release asset without hooks or plugin registration.",
+    "guideExemption": "Adds repository-local design skills and provenance documentation for site maintenance; Arboveil CLI behavior, published docs, and embedded internal/onboarding/SKILL.md are unchanged."
+  },
+  "paths": [".agents/skills/"]
+}
