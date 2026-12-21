@@ -6,5 +6,5 @@
   "example": "Run npm install -g @niks0501/arboveil, then arboveil --version.",
   "guide": "install/",
   "review": {"limits": "npm is listed as not verified until each platform package is installed and checked. Scoop and Homebrew still point to v0.2.0 until their manifests are updated.", "guideExemption": "The install page lists the npm command with its own uninstall and update lines."},
-  "paths": ["README.md", "site/src/Install.astro", "site/limits/register.mjs", "site/automation/review.json"]
+  "paths": ["README.md", "site/src/Install.astro", "site/limits/register.mjs", "site/automation/review.json", "site/installers/journey.mjs"]
 }
