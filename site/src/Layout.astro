@@ -1,5 +1,5 @@
 ---
-import { base, stable as latest, guides, releases, topics, draft, repo } from './model.mjs';
+import { base, stable as latest, guides, releases, topics, topicGroups, draft, repo } from './model.mjs';
 import './style.css';
 const stable = Astro.props.stable ?? latest;
 const { topic, prefix, root, docs } = Astro.props;
@@ -92,17 +92,30 @@ const active = home
     </header>
     <div class:list={['frame', { home }]}>
       {!home && (
-        <aside>
-          <nav aria-label="Guide topics">
-            <span class="kicker">
-              {prefix ? 'Pinned' : 'Stable'} · {stable}
-            </span>
-            {Object.entries(topics).map(([key, title]) => (
-              <a href={docs + key} aria-current={key === topic ? 'page' : undefined}>
-                {title}
-              </a>
-            ))}
-          </nav>
+        <aside class="sidebar">
+          <details class="topics-drawer" open>
+            <summary class="topics-toggle">Guide topics</summary>
+            <nav aria-label="Guide topics">
+              <span class="edition-label">
+                {prefix ? 'Pinned' : 'Stable'} · {stable}
+              </span>
+              {topicGroups.map(([group, keys]) => (
+                <div class="topic-group">
+                  <div class="topic-heading">{group}</div>
+                  {keys.map((key) => (
+                    <a href={docs + key} aria-current={key === topic ? 'page' : undefined}>
+                      {topics[key]}
+                    </a>
+                  ))}
+                </div>
+              ))}
+              <div class="topic-group topic-group-search">
+                <a href={docs + 'search/'} aria-current={topic === 'search/' ? 'page' : undefined}>
+                  {topics['search/']}
+                </a>
+              </div>
+            </nav>
+          </details>
         </aside>
       )}
       <main
@@ -113,8 +126,8 @@ const active = home
         data-pagefind-ignore={(prefix && stable === latest) || topic === 'search/' || topic === 'whats-new/' ? 'all' : undefined}
       >
         {!home && (
-          <div class="kicker">
-            {prefix ? 'Pinned · ' : ''}
+          <div class="page-edition">
+            {prefix ? 'Pinned · ' : 'Stable · '}
             {stable} / {topic.startsWith('reference/') ? 'Reference' : 'Docs'}
           </div>
         )}

@@ -15,6 +15,12 @@ export const topics = {
   'whats-new/': 'What’s new',
   'search/': 'Search',
 };
+export const topicGroups = [
+  ['Get started', ['install/', '']],
+  ['Guides', ['guides/', 'agents/', 'troubleshooting/']],
+  ['Reference', ['reference/', 'reference/config/', 'reference/json/']],
+  ['Releases', ['limits/', 'whats-new/']],
+];
 export const slug = (s) =>
   s
     .toLowerCase()

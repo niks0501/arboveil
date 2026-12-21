@@ -191,4 +191,67 @@ if (one('#search')) {
   q.value = new URLSearchParams(location.search).get('q') || '';
   if (q.value) search();
 }
+const topicsDrawer = one('.topics-drawer');
+if (topicsDrawer) {
+  // Keep topics folded behind the native summary on narrow screens while keeping desktop open.
+  const mq = matchMedia('(max-width: 940px)');
+  const syncTopics = () => {
+    topicsDrawer.open = !mq.matches;
+  };
+  syncTopics();
+  mq.addEventListener('change', syncTopics);
+}
+const stepsToggle = one('[data-steps-toggle]');
+if (stepsToggle) {
+  const steps = all('#guide-steps > details.step');
+  const syncStepsToggle = () => {
+    const allOpen = steps.length > 0 && steps.every((d) => d.open);
+    stepsToggle.textContent = allOpen ? 'Collapse all' : 'Expand all';
+    stepsToggle.setAttribute('aria-pressed', String(allOpen));
+  };
+  stepsToggle.onclick = () => {
+    const expand = !steps.every((d) => d.open);
+    for (const d of steps) d.open = expand;
+    syncStepsToggle();
+  };
+  for (const d of steps) d.addEventListener('toggle', syncStepsToggle);
+  syncStepsToggle();
+}
+function revealHash(hash) {
+  if (!hash || hash === '#') return;
+  let id;
+  try {
+    id = decodeURIComponent(hash.slice(1));
+  } catch {
+    id = hash.slice(1);
+  }
+  const target = document.getElementById(id);
+  if (!target) return;
+  let opened = false;
+  let node = target;
+  while (node) {
+    if (node.tagName === 'DETAILS' && !node.open) {
+      node.open = true;
+      opened = true;
+    }
+    node = node.parentElement;
+  }
+  if (opened) target.scrollIntoView({ block: 'start' });
+}
+revealHash(location.hash);
+window.addEventListener('hashchange', () => revealHash(location.hash));
+window.addEventListener('popstate', () => revealHash(location.hash));
+document.addEventListener('click', (e) => {
+  const link = e.target.closest?.('a[href^="#"]');
+  if (link) revealHash(link.getAttribute('href'));
+});
+let printClosed = [];
+window.addEventListener('beforeprint', () => {
+  printClosed = all('details:not([open])');
+  for (const d of printClosed) d.open = true;
+});
+window.addEventListener('afterprint', () => {
+  for (const d of printClosed) d.open = false;
+  printClosed = [];
+});
 html.classList.add('enhanced');
