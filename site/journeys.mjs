@@ -64,7 +64,27 @@ try {
     if (width < 940) {
       await el('#menu').click();
       assert(await el('#nav').isVisible());
-      await el('#menu').click();
+      assert(await el('#theme').isVisible());
+      assert(await el('.versions summary').isVisible());
+      await page.keyboard.press('Escape');
+      assert(!(await el('#nav').isVisible()));
+    }
+    const headerPos = await el('header').evaluate((h) => getComputedStyle(h).position);
+    assert.equal(headerPos, 'sticky');
+    if (width === 390) {
+      for (const b of ['auth', 'billing']) {
+        const box = await el(`[data-branch=${b}]`).boundingBox();
+        const statusBox = await el(`[data-branch=${b}] .response`).boundingBox();
+        assert(box && box.y + box.height <= 844, `${b} row fits before scroll at 390x844`);
+        assert(statusBox && statusBox.y + statusBox.height <= 844, `${b} status fits before scroll at 390x844`);
+      }
+    }
+    if (width === 1280) {
+      const sceneBox = await el('.scenes').boundingBox();
+      const cmdBox = await el('[data-run]:visible .run-cmd').boundingBox();
+      const detailBox = await el('[data-run]:visible .run-detail').boundingBox();
+      assert(sceneBox && sceneBox.y + sceneBox.height <= 960, 'Request controls fit above the fold at 1280x960');
+      assert(cmdBox && detailBox && detailBox.y + detailBox.height <= 960, 'Command and result fit above the fold at 1280x960');
     }
     await el('[data-mode=shared]').click();
     assert(await el('#shared').isVisible());
@@ -145,11 +165,13 @@ try {
         assert.equal(await el('article:visible').count(), totalChanges);
       }
     }
+    if (width < 940) await el('#menu').click();
     await el('#theme').click();
     assert.notEqual(
       await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme),
       colorScheme,
     );
+    if (width < 940) await el('#menu').click();
     for (const term of ['preview_state', '--limit', 'LIVE_KEY_BLOCKED', 'zzzzzzzz']) {
       await open('v0.2.0/docs/search/?q=' + term);
       await page.waitForFunction(() =>
@@ -191,6 +213,7 @@ try {
       );
     }
     await open('docs/reference/#trace');
+    if (width < 940) await el('#menu').click();
     await el('.versions summary').click();
     await el('[data-edition][href*="v0.2.0"]').click();
     assert.equal(page.url(), base + 'v0.2.0/docs/reference/#trace');
