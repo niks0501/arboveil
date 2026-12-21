@@ -1,0 +1,13 @@
+{
+  "id": "edition-v0-2-1",
+  "category": "Maintenance",
+  "title": "Add the reviewed v0.2.1 documentation edition",
+  "impact": "Runtime behavior is unchanged. The documentation build now has the v0.2.1 guide, examples, limits and notes, so the release can be previewed and published. The v0.2.1 edition and review lock were added after tagging and record their own reviewed corrections.",
+  "example": "Open site/editions/v0.2.1.json and the v0.2.1 entry in site/automation/review.json.",
+  "guide": "",
+  "review": {
+    "limits": "Lab replays and every example except version and doctor are carried from the v0.2.0 captures, which the v0.2.1 schemas still validate. Scoop and Homebrew are listed as still installing v0.2.0, and npm as not yet verified on other platforms.",
+    "guideExemption": "Adds data for the existing renderer; the guide templates, CLI and installers are unchanged."
+  },
+  "paths": ["site/editions/v0.2.1.json", "site/automation/review.json"]
+}
