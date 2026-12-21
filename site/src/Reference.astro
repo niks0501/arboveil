@@ -70,13 +70,15 @@ const items = topic === 'reference/' ? commands : settings;
     {examples
       .filter((e) => e.schema === stem)
       .map((e, i) => (
-        <section>
-          <h3 id={'example-' + (i + 1)}>
+        <details class="example-fold" id={'example-' + (i + 1)} open={i === 0}>
+          <summary>
             {e.variant} · exit {e.exitCode}
-          </h3>
-          <code>{e.command}</code>
-          <pre data-copy>{JSON.stringify(e.output,null,2)}</pre>
-        </section>
+          </summary>
+          <div class="example-body">
+            <code>{e.command}</code>
+            <pre data-copy={e.variant}>{JSON.stringify(e.output,null,2)}</pre>
+          </div>
+        </details>
       ))}
   </>
 ) : topic === 'reference/json/' ? (

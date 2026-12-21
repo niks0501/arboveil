@@ -1,0 +1,23 @@
+{
+  "id": "docs-topics-and-steps",
+  "category": "Documentation",
+  "title": "Group documentation topics and fold long guide steps",
+  "impact": "Groups the 11 documentation links under Get started, Guides, Reference and Releases behind an accessible Guide topics disclosure on mobile while keeping Search and edition visible. Starts First preview with prerequisites, the Install link and the safety warning before any copyable command, uses native disclosures for all ten steps with step 1 open and steps 2–10 folded, adds Expand all and Collapse all without moving focus, folds secondary JSON response examples, reveals folded targets on deep links, search hits and print, sets a 65–75 character reading measure, and keeps no-JavaScript output and all warnings, commands, routes and release data intact. Arboveil CLI behavior is unchanged.",
+  "example": "Open /arboveil/docs/ at 1280x960 and 390x844, toggle Guide topics on mobile, open step 8 alongside step 1, press Expand all and Collapse all, and open /arboveil/docs/#step-5 directly.",
+  "guide": "",
+  "review": {
+    "limits": "Documentation presentation change only; no runtime limits or behavior changed.",
+    "guideExemption": "Shared documentation layout and guide disclosure update only; CLI commands, TOML settings, JSON schemas and release data are unchanged."
+  },
+  "paths": [
+    "site/src/model.mjs",
+    "site/src/Layout.astro",
+    "site/src/Guides.astro",
+    "site/src/Reference.astro",
+    "site/src/client.js",
+    "site/src/style.css",
+    "site/src/pages/review.astro",
+    "site/journeys.mjs",
+    "site/automation/review.json"
+  ]
+}

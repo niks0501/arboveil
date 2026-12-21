@@ -51,26 +51,39 @@ const rendered = marked.parse(text).replace(/<h2>(.*?)<\/h2>/g, (_, s) => `<h2 i
 {topic === '' ? (
   <>
     <h1>Your first isolated preview</h1>
-    <p>Bring up two copies of a tiny shop. Break one request and see the other branch stay healthy.</p>
-    <div class="tiles">
-      <a href={docs + 'install/'}>Install and verify →</a>
-      <a href={docs + 'whats-new/'}>What’s new in {stable} →</a>
-      <a href={docs + 'guides/'}>Explore four diagrams →</a>
-      <a href={docs + 'agents/'}>Working with agents →</a>
+    <p class="lead">Bring up two copies of a tiny shop. Break one request and see the other branch stay healthy.</p>
+    <div class="section-head">
+      <h2 id="before">Before you start</h2>
+      <a class="head-link" href={docs + 'install/'}>Install and verify Arboveil</a>
     </div>
-    <h2 id="before">Before you start</h2>
     <p>{sample.prerequisites}</p>
-    <a href={`${repo}/tree/${release.commit}/${release.fixture}`}>Inspect the source fixture ↗</a>
+    <p><a href={`${repo}/tree/${release.commit}/${release.fixture}`}>Inspect the source fixture ↗</a></p>
     <p class="callout">{sample.safety}</p>
-    {sample.steps.map((s, i) => (
-      <section>
-        <h2 id={'step-' + (i + 1)}>
-          {i + 1} · {s.title}
-        </h2>
-        <pre data-copy>{s.command}</pre>
-        <p>{s.expected}</p>
-      </section>
-    ))}
+    <div class="steps-head">
+      <h2 id="steps">Preview in 10 steps</h2>
+      <button type="button" class="bulk-steps js" data-steps-toggle aria-controls="guide-steps">
+        Expand all
+      </button>
+    </div>
+    <div class="steps" id="guide-steps">
+      {sample.steps.map((s, i) => (
+        <details class="step" id={'step-' + (i + 1)} data-step={i + 1} open={i === 0}>
+          <summary class="step-summary">
+            <span class="step-num">{i + 1}</span>
+            <span class="step-title">{s.title}</span>
+          </summary>
+          <div class="step-body">
+            <div class="command">
+              <strong class="command-label">Command</strong>
+              <pre data-copy={s.title}>{s.command}</pre>
+            </div>
+            <p class="step-expected">
+              <strong>What to check.</strong> {s.expected}
+            </p>
+          </div>
+        </details>
+      ))}
+    </div>
     <h2 id="cleanup">Optional cleanup</h2>
     <p>{sample.cleanup}</p>
     <div class="links" data-pagefind-ignore>
@@ -78,6 +91,11 @@ const rendered = marked.parse(text).replace(/<h2>(.*?)<\/h2>/g, (_, s) => `<h2 i
         <a href={ref + '#' + slug(c)}>{c}</a>
       ))}
       <a href={docs + 'troubleshooting/'}>Diagnose a refusal →</a>
+    </div>
+    <div class="links related-guides" data-pagefind-ignore>
+      <a href={docs + 'guides/'}>How a preview works</a>
+      <a href={docs + 'agents/'}>Agent workflows</a>
+      <a href={docs + 'whats-new/'}>What’s new in {stable}</a>
     </div>
   </>
 ) : topic === 'install/' ? (

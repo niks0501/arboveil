@@ -141,11 +141,50 @@ try {
         for (const v of violations) errors.push([name, v.id, v.nodes[0].target, v.nodes[0].failureSummary]);
       }
       if (name === 'quickstart') {
+        assert.deepEqual(
+          await el('.topic-heading').allTextContents(),
+          ['Get started', 'Guides', 'Reference', 'Releases'],
+          'Sidebar shows the four topic groups',
+        );
+        assert.equal(
+          await el('.sidebar nav a').count(),
+          11,
+          'Sidebar keeps all 11 topic links',
+        );
+        if (width < 940) {
+          assert.equal(await el('.topics-drawer').evaluate((d) => d.open), false, 'Mobile Guide topics starts folded');
+          await el('.topics-toggle').click();
+          assert.equal(await el('.topics-drawer').evaluate((d) => d.open), true, 'Mobile Guide topics opens on click');
+          await el('.topics-toggle').click();
+          assert.equal(await el('.topics-drawer').evaluate((d) => d.open), false, 'Mobile Guide topics folds again');
+        }
+        const beforeY = (await el('#before').boundingBox()).y;
+        const safetyY = (await el('.callout').first().boundingBox()).y;
+        const step1Y = (await el('#step-1').boundingBox()).y;
+        assert(beforeY < safetyY && safetyY < step1Y, 'Prerequisites and safety appear before step 1');
+        assert.equal(await el('#step-1').evaluate((d) => d.open), true, 'Step 1 opens initially');
+        assert.equal(await el('#guide-steps > details.step[open]').count(), 1, 'Only step 1 opens initially');
+        assert.equal(await el('#guide-steps > details.step').count(), 10, 'All 10 steps exist');
         await el('.copy').first().click();
         assert.equal(
           (await page.evaluate(() => navigator.clipboard.readText())).replaceAll('\r\n', '\n'),
           await el('[data-copy]').first().textContent(),
         );
+        await el('#step-8 > summary').click();
+        assert.equal(await el('#step-1').evaluate((d) => d.open), true, 'Opening step 8 keeps step 1 open');
+        assert.equal(await el('#step-8').evaluate((d) => d.open), true, 'Step 8 opens');
+        const toggle = el('[data-steps-toggle]');
+        await toggle.focus();
+        await toggle.click();
+        assert.equal(await el('#guide-steps > details.step[open]').count(), 10, 'Expand all opens all 10 steps');
+        assert.equal(await toggle.textContent(), 'Collapse all');
+        assert.equal(await toggle.evaluate((b) => document.activeElement === b), true, 'Expand all preserves focus');
+        await toggle.click();
+        assert.equal(await el('#guide-steps > details.step[open]').count(), 0, 'Collapse all closes all 10 steps');
+        assert.equal(await toggle.textContent(), 'Expand all');
+        await open('docs/#step-5');
+        assert.equal(await el('#step-5').evaluate((d) => d.open), true, 'Deep link opens folded step 5');
+        assert(await el('#cleanup').isVisible(), 'Optional cleanup stays visible');
       }
       if (name === 'limits') {
         await el('[name=version]').selectOption('v0.2.0');
