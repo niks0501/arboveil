@@ -26,19 +26,31 @@
     "v0.2.1": {
       "sha": "62187ab61032c0c8048d04d9624546253e229b82",
       "previous": "v0.2.0",
+      "body": "161f19bffb2904298a495f444a9ea7bc9141371e4ba45517639d140f20a5e8ad",
+      "sums": "77fe42bfa34c78c1c5b7a55a08f3d7b4b1ea6c7ea7a1815875172c9a59ea2ef3",
+      "publishedAt": "2026-12-21T09:15:24Z",
       "commits": [
         {
           "sha": "c0f871eece70ca94db1d73c461bd11fc38d8182c",
           "pr": 27,
           "changes": [
             {
-              "id": "npm-package-paths"
+              "id": "npm-package-paths",
+              "paths": [
+                ".github/workflows/release.yml"
+              ]
             },
             {
-              "id": "existing-release-retry"
+              "id": "existing-release-retry",
+              "paths": [
+                ".github/workflows/release.yml"
+              ]
             },
             {
-              "id": "packaging-manifests"
+              "id": "packaging-manifests",
+              "paths": [
+                "docs/packaging/"
+              ]
             }
           ]
         },
@@ -47,10 +59,31 @@
           "pr": 28,
           "changes": [
             {
-              "id": "guide-checks"
+              "id": "guide-checks",
+              "paths": [
+                "site/build.mjs",
+                "site/verify.mjs",
+                "site/journeys.mjs",
+                "site/history/",
+                "site/examples/",
+                "site/catalog/",
+                "site/limits/",
+                "site/pending/guide-checks.json"
+              ]
             },
             {
-              "id": "visual-guides"
+              "id": "visual-guides",
+              "paths": [
+                "README.md",
+                "site/src/",
+                "site/README.md",
+                "site/astro.config.mjs",
+                "site/SHA256SUMS",
+                "site/.gitignore",
+                "site/package.json",
+                "site/package-lock.json",
+                "site/pending/visual-guides.json"
+              ]
             }
           ]
         },
@@ -59,25 +92,84 @@
           "pr": 29,
           "changes": [
             {
-              "id": "docs-dispatch"
+              "id": "docs-dispatch",
+              "paths": [
+                ".github/workflows/release.yml",
+                "site/automation/github.mjs",
+                "site/pending/docs-dispatch.json"
+              ]
             },
             {
-              "id": "draft-evidence"
+              "id": "draft-evidence",
+              "paths": [
+                ".github/workflows/docs-draft.yml",
+                "site/automation/draft.mjs",
+                "site/automation/release.test.mjs",
+                "site/automation/review.json",
+                "site/limits/check.mjs",
+                "site/history/pending.mjs",
+                "site/automation/backfill.json",
+                "site/README.md",
+                "site/pending/draft-evidence.json"
+              ]
             },
             {
-              "id": "edition-artwork"
+              "id": "edition-artwork",
+              "paths": [
+                "site/README.md",
+                "site/automation/review.json",
+                "site/automation/verify.mjs",
+                "site/automation/release.test.mjs",
+                "site/build.mjs",
+                "site/verify.mjs",
+                "site/src/Guides.astro",
+                "site/src/Layout.astro",
+                "site/pending/edition-artwork.json"
+              ]
             },
             {
-              "id": "edition-assembly"
+              "id": "edition-assembly",
+              "paths": [
+                "site/src/",
+                "site/automation/editions.mjs",
+                "site/automation/links.mjs",
+                "site/build.mjs",
+                "site/verify.mjs",
+                "site/journeys.mjs",
+                "site/catalog/",
+                "site/limits/check.mjs",
+                "site/examples/check.mjs",
+                "site/limits/README.md",
+                "site/history/README.md",
+                "site/pending/edition-assembly.json"
+              ]
             },
             {
-              "id": "feed-review"
+              "id": "feed-review",
+              "paths": [
+                "site/limits/register.mjs",
+                "site/automation/review.json",
+                "site/pending/feed-review.json"
+              ]
             },
             {
-              "id": "pages-promotion"
+              "id": "pages-promotion",
+              "paths": [
+                ".github/workflows/docs-pages.yml",
+                "site/automation/github.mjs",
+                "site/automation/verify.mjs",
+                "site/automation/review.json",
+                "site/README.md",
+                "site/pending/pages-promotion.json"
+              ]
             },
             {
-              "id": "release-candidate-label"
+              "id": "release-candidate-label",
+              "paths": [
+                ".github/workflows/release.yml",
+                "site/README.md",
+                "site/pending/release-candidate-label.json"
+              ]
             }
           ]
         },
@@ -95,10 +187,26 @@
           "pr": 31,
           "changes": [
             {
-              "id": "direct-install-checks"
+              "id": "direct-install-checks",
+              "paths": [
+                "site/installers/generate.test.mjs",
+                "site/installers/native.mjs",
+                ".github/workflows/direct-install.yml",
+                "site/README.md",
+                "site/pending/direct-install-checks.json"
+              ]
             },
             {
-              "id": "direct-install"
+              "id": "direct-install",
+              "paths": [
+                "site/build.mjs",
+                "site/installers/generate.mjs",
+                "site/installers/install.sh",
+                "site/installers/install.ps1",
+                "site/README.md",
+                "site/verify.mjs",
+                "site/pending/direct-install.json"
+              ]
             }
           ]
         },
@@ -107,10 +215,30 @@
           "pr": 32,
           "changes": [
             {
-              "id": "agent-guide"
+              "id": "agent-guide",
+              "paths": [
+                "README.md",
+                "site/src/agents.md",
+                "site/verify.mjs",
+                "site/automation/review.json",
+                "site/pending/agent-guide.json"
+              ]
             },
             {
-              "id": "install-guide"
+              "id": "install-guide",
+              "paths": [
+                "README.md",
+                "docs/packaging/README.md",
+                "site/automation/review.json",
+                "site/limits/register.mjs",
+                "site/src/Guides.astro",
+                "site/src/Install.astro",
+                "site/src/client.js",
+                "site/src/style.css",
+                "site/journeys.mjs",
+                "site/installers/journey.mjs",
+                "site/pending/install-guide.json"
+              ]
             }
           ]
         },
@@ -305,22 +433,74 @@
         }
       ],
       "feature": [
-        "parallel-doctor",
-        "parallel-reply",
-        "direct-install",
-        "npm-scoped-packages",
-        "t3-previews",
-        "orca-previews"
+        "archive selection",
+        "global flags and JSON",
+        "project setup",
+        "routing and DNS",
+        "environment and side effects",
+        "database provisioning",
+        "capacity and retention",
+        "dependency reuse",
+        "service lifecycle",
+        "worktree safety",
+        "project integrations",
+        "public channels",
+        "routing and diagnostics",
+        "skill and host coverage",
+        "tool compatibility",
+        "trusted startup",
+        "bypass and fallback",
+        "parallel preview review"
       ],
       "flag": [
-        "doctor-parallel"
+        "global --help",
+        "global --version",
+        "global --json",
+        "global --cwd",
+        "global --config",
+        "global --home",
+        "init --from-json",
+        "init --defaults",
+        "integrate --harnesses",
+        "wt new --base",
+        "wt new --path",
+        "wt new --up",
+        "wt new --no-hydrate",
+        "wt rm --force",
+        "hydrate --fresh-deps",
+        "up --fresh-deps",
+        "up --restart",
+        "up --timeout",
+        "exec --",
+        "logs --tail",
+        "logs --stderr",
+        "trace --errors",
+        "trace --limit",
+        "inbox --clear",
+        "ls --all",
+        "ls --refresh",
+        "gc --deps",
+        "gc --keep",
+        "daemon --foreground",
+        "daemon --idle-timeout",
+        "daemon --proxy-port",
+        "integrate --startup",
+        "integrate --remove-startup",
+        "integrate --help",
+        "skill --global",
+        "skill --user-home",
+        "skill --dry-run",
+        "skill --targets",
+        "skill --help",
+        "bypass --project",
+        "bypass --global",
+        "bypass --reason",
+        "hook --fail-open",
+        "hook --strict",
+        "doctor --parallel",
+        "service command --port"
       ],
-      "fix": [
-        "service-registration-rollback",
-        "replacement-stop",
-        "windows-daemon-directory",
-        "release-candidate-label"
-      ],
+      "fix": [],
       "renderer": "08060438f046e8249a4292bbddb21d46cf95d361",
       "artwork": {
         "docs/assets/arboveil-logo.png": "2f906e330e27906f627e123741460da624178d58dcf8a205f5609cda10365b7b",
@@ -342,6 +522,13 @@
     "npm": [404, 404, 404, 404, 404, 404, 404]
   },
   "errata": [
+    {
+      "version": "v0.2.1",
+      "path": "editions/v0.2.1.json",
+      "blob": "799cf908bd693af5b518f3578f9a2305ecdca32c",
+      "reason": "The v0.2.1 tag was created without its edition data. Add the complete sourced edition on main.",
+      "evidence": "Verified v0.2.1 Windows amd64 archive (SHA-256 0ec8efd2) for the version and doctor captures, the v0.2.0..v0.2.1 diff for the doctor --parallel flag and schema, and Release run 50767605704."
+    },
     {
       "version": "v0.2.0",
       "path": "limits/register.mjs",
