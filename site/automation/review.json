@@ -22,6 +22,317 @@
       "fix": ["publish-context", "trace-privacy", "git-refusal", "codex-scope", "hmr-order", "webhook-privacy", "sleep-state", "slug-lease"],
       "body": "406604284a035cd90f2d5676fa66b751740d7640ab77f72bd1eded20b012f34d",
       "sums": "a93ee8e72ead33354fdbc508703b66ec69e187d109753d4d5d13c62621b0e6c5"
+    },
+    "v0.2.1": {
+      "sha": "62187ab61032c0c8048d04d9624546253e229b82",
+      "previous": "v0.2.0",
+      "commits": [
+        {
+          "sha": "c0f871eece70ca94db1d73c461bd11fc38d8182c",
+          "pr": 27,
+          "changes": [
+            {
+              "id": "npm-package-paths"
+            },
+            {
+              "id": "existing-release-retry"
+            },
+            {
+              "id": "packaging-manifests"
+            }
+          ]
+        },
+        {
+          "sha": "6e923af1cb6cc50c689052a89671721225b59e9e",
+          "pr": 28,
+          "changes": [
+            {
+              "id": "guide-checks"
+            },
+            {
+              "id": "visual-guides"
+            }
+          ]
+        },
+        {
+          "sha": "950dc00692dd7884d1469a54b9baecf7d9d78d6e",
+          "pr": 29,
+          "changes": [
+            {
+              "id": "docs-dispatch"
+            },
+            {
+              "id": "draft-evidence"
+            },
+            {
+              "id": "edition-artwork"
+            },
+            {
+              "id": "edition-assembly"
+            },
+            {
+              "id": "feed-review"
+            },
+            {
+              "id": "pages-promotion"
+            },
+            {
+              "id": "release-candidate-label"
+            }
+          ]
+        },
+        {
+          "sha": "49eb304f43f042d8bbb530f7b4f96a96a5209fd9",
+          "pr": 30,
+          "changes": [
+            {
+              "id": "native-packages"
+            }
+          ]
+        },
+        {
+          "sha": "f456a92b182ec4a3a8c93dcab210f2df60f206b5",
+          "pr": 31,
+          "changes": [
+            {
+              "id": "direct-install-checks"
+            },
+            {
+              "id": "direct-install"
+            }
+          ]
+        },
+        {
+          "sha": "2b6d9f66374a4744d72cc600944d1cbf68664936",
+          "pr": 32,
+          "changes": [
+            {
+              "id": "agent-guide"
+            },
+            {
+              "id": "install-guide"
+            }
+          ]
+        },
+        {
+          "sha": "38e67869b15b92e5928747f6d2fa715b2aab0a73",
+          "pr": 33,
+          "changes": [
+            {
+              "id": "windows-lifecycle"
+            }
+          ]
+        },
+        {
+          "sha": "f06b2c4255f0520027f7ad1c6da79bb281d52eda",
+          "pr": 34,
+          "changes": [
+            {
+              "id": "windows-launch"
+            }
+          ]
+        },
+        {
+          "sha": "1ec03f8374bd1b9d4f042f7866f3ee726281e7ae",
+          "pr": 35,
+          "changes": [
+            {
+              "id": "orca-previews"
+            }
+          ]
+        },
+        {
+          "sha": "e070ba102b3e446d23001cd2db16eee128987690",
+          "pr": 36,
+          "changes": [
+            {
+              "id": "service-registration-rollback"
+            }
+          ]
+        },
+        {
+          "sha": "4853781d6bc13d22cbc396c8cf15b172353c1f89",
+          "pr": 37,
+          "changes": [
+            {
+              "id": "t3-previews"
+            }
+          ]
+        },
+        {
+          "sha": "79d8979bd5797a860d633fe15c2872c7a9cd9da7",
+          "pr": 38,
+          "changes": [
+            {
+              "id": "parallel-doctor"
+            }
+          ]
+        },
+        {
+          "sha": "27a7c99947ee6537898305685e16a1d7828bf92a",
+          "pr": 39,
+          "changes": [
+            {
+              "id": "playwright-preview"
+            }
+          ]
+        },
+        {
+          "sha": "3bc3416d3c1dc2b863b694369258c69802133d03",
+          "pr": 40,
+          "changes": [
+            {
+              "id": "parallel-reply"
+            }
+          ]
+        },
+        {
+          "sha": "96f9bde264d44c3cf875d73b42c924b27097ff8a",
+          "pr": 42,
+          "changes": [
+            {
+              "id": "windows-daemon-directory"
+            }
+          ]
+        },
+        {
+          "sha": "cc20ae5933c5aaec352841d503ca6c4450f9f133",
+          "pr": 41,
+          "changes": [
+            {
+              "id": "replacement-stop"
+            }
+          ]
+        },
+        {
+          "sha": "089d01103e54047ce08c99db14779dda924628e0",
+          "pr": 43,
+          "changes": [
+            {
+              "id": "same-label-slug-test"
+            }
+          ]
+        },
+        {
+          "sha": "a0942edef1ea377c941ba6816ce0c4cefe11995a",
+          "pr": 46,
+          "changes": [
+            {
+              "id": "svg-artwork-safety"
+            }
+          ]
+        },
+        {
+          "sha": "d50a7c76c8395c1d9e772a0ac1ca09a828b9e17b",
+          "pr": 45,
+          "changes": [
+            {
+              "id": "skill-manifest-guards"
+            }
+          ]
+        },
+        {
+          "sha": "6683fd9cb863ebf98a8a3fcda1d1c987500fbcfb",
+          "pr": 44,
+          "changes": [
+            {
+              "id": "state-writer-boundary"
+            }
+          ]
+        },
+        {
+          "sha": "22f63b2642126b7014b23de242c24adcd50106ae",
+          "pr": 47,
+          "changes": [
+            {
+              "id": "site-readme-dedup"
+            }
+          ]
+        },
+        {
+          "sha": "a3251c5062a27b2306acd3c3a44ae2d181b87c15",
+          "pr": 48,
+          "changes": [
+            {
+              "id": "readme-dead-invariants"
+            }
+          ]
+        },
+        {
+          "sha": "3371dd87b477f2d843935f2cf51ccb9ff2dd7aa9",
+          "pr": 49,
+          "changes": [
+            {
+              "id": "readme-agent-guide-dedup"
+            }
+          ]
+        },
+        {
+          "sha": "a8e29aebea37344a0a3d938d00a6f2e69b9a460c",
+          "pr": 50,
+          "changes": [
+            {
+              "id": "design-skills"
+            }
+          ]
+        },
+        {
+          "sha": "e97b99a3e798b152b5d4c17ffa8d735b67313d10",
+          "pr": 51,
+          "changes": [
+            {
+              "id": "homepage-floating-nav"
+            }
+          ]
+        },
+        {
+          "sha": "9d96a50c690e547c4b119b38e6ad60efaf8346ee",
+          "pr": 52,
+          "changes": [
+            {
+              "id": "docs-topics-and-steps"
+            }
+          ]
+        },
+        {
+          "sha": "62187ab61032c0c8048d04d9624546253e229b82",
+          "pr": 53,
+          "changes": [
+            {
+              "id": "npm-scoped-packages"
+            }
+          ]
+        }
+      ],
+      "feature": [
+        "parallel-doctor",
+        "parallel-reply",
+        "direct-install",
+        "npm-scoped-packages",
+        "t3-previews",
+        "orca-previews"
+      ],
+      "flag": [
+        "doctor-parallel"
+      ],
+      "fix": [
+        "service-registration-rollback",
+        "replacement-stop",
+        "windows-daemon-directory",
+        "release-candidate-label"
+      ],
+      "renderer": "08060438f046e8249a4292bbddb21d46cf95d361",
+      "artwork": {
+        "docs/assets/arboveil-logo.png": "2f906e330e27906f627e123741460da624178d58dcf8a205f5609cda10365b7b",
+        "docs/diagrams/architecture-dark.svg": "d7c202d216b99e05435b08cbdd2a923da024d717f0d5629ed105109720757a4d",
+        "docs/diagrams/architecture-light.svg": "a552e1ea84fb61d593a00e921df2871f4aba24aa3a91ef2ceb1165cf56b4e59e",
+        "docs/diagrams/dependency-engine-dark.svg": "0a6822d3ba4c18d09041091e8f5a60e8909fe3f7e56e936a96879f43494f186b",
+        "docs/diagrams/dependency-engine-light.svg": "fb72adcf4b00a2fa1373b22279764f25d3a54f101b995e5adc4c4909b3f22279",
+        "docs/diagrams/lifecycle-dark.svg": "680aa184705038b9d3963fc5ff98bdeb1aeac8f414cc9c235551cd2bcd9ee1d9",
+        "docs/diagrams/lifecycle-light.svg": "bb8895ffbc61bbc34dcfa2804d197c480baa9b1211c10019b5a03cb4782467e5",
+        "docs/diagrams/why-arboveil-dark.svg": "bb47d0a1444c05b465f4077b406b64d2a74c1ef7eab99cab09f728b8d0e33292",
+        "docs/diagrams/why-arboveil-light.svg": "e10f48ee43f976f57b3f12dfb31f294bca7ab7e362783310ed3580dff0e67b58"
+      }
     }
   },
   "channels": {
