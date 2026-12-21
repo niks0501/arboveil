@@ -517,15 +517,15 @@
   },
   "channels": {
     "version": "v0.2.0",
-    "scoop": "45ac4db027f9051221e674ed370605f06bd92361e64bb8ef515efeaffee54a4c",
-    "homebrew": "7e51412eb67b230d44290eb3bd7fd7758ad2b1b79191c8febc4f99fbd9e04466",
-    "npm": [404, 404, 404, 404, 404, 404, 404]
+    "scoop": "049d3356ee80dad727ed8377ab96f365ceee8f3afd9861bcef760ed83b25c9f4",
+    "homebrew": "58ed7bff2df9cdd1406ccead29efdb0f40bb08240f1b30f3df9f4af1d94a2763",
+    "npm": [200, 200, 200, 200, 200, 200, 200]
   },
   "errata": [
     {
       "version": "v0.2.1",
       "path": "editions/v0.2.1.json",
-      "blob": "799cf908bd693af5b518f3578f9a2305ecdca32c",
+      "blob": "9ec20d8265e811474dc77b2af659fc06af21208f",
       "reason": "The v0.2.1 tag was created without its edition data. Add the complete sourced edition on main.",
       "evidence": "Verified v0.2.1 Windows amd64 archive (SHA-256 0ec8efd2) for the version and doctor captures, the v0.2.0..v0.2.1 diff for the doctor --parallel flag and schema, and Release run 50767605704."
     },
