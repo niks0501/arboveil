@@ -516,7 +516,7 @@
     }
   },
   "channels": {
-    "version": "v0.2.0",
+    "version": "v0.2.1",
     "scoop": "049d3356ee80dad727ed8377ab96f365ceee8f3afd9861bcef760ed83b25c9f4",
     "homebrew": "58ed7bff2df9cdd1406ccead29efdb0f40bb08240f1b30f3df9f4af1d94a2763",
     "npm": [200, 200, 200, 200, 200, 200, 200]
