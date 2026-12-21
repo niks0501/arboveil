@@ -1,0 +1,13 @@
+{
+  "id": "release-review-lock-021",
+  "category": "Maintenance",
+  "title": "Record the unpublished v0.2.1 review lock",
+  "impact": "Runtime behavior is unchanged. The release review manifest gains an unpublished v0.2.1 entry for commit 62187ab, with its commits, checklists and renderer pin, ready for the release.",
+  "example": "Inspect site/automation/review.json under releases.v0.2.1 before the release is published.",
+  "guide": "",
+  "review": {
+    "limits": "The lock is skipped until a GitHub release exists. Its published-body and checksum digests are added after the release, and the history inventory and edition JSON wait for it too.",
+    "guideExemption": "Changes only the reviewed release manifest for site maintenance; the CLI, published guides and installers are unchanged."
+  },
+  "paths": ["site/automation/review.json"]
+}
