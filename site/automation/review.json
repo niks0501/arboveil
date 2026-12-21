@@ -26,6 +26,9 @@
     "v0.2.1": {
       "sha": "62187ab61032c0c8048d04d9624546253e229b82",
       "previous": "v0.2.0",
+      "body": "161f19bffb2904298a495f444a9ea7bc9141371e4ba45517639d140f20a5e8ad",
+      "sums": "77fe42bfa34c78c1c5b7a55a08f3d7b4b1ea6c7ea7a1815875172c9a59ea2ef3",
+      "publishedAt": "2026-12-21T09:15:24Z",
       "commits": [
         {
           "sha": "c0f871eece70ca94db1d73c461bd11fc38d8182c",
@@ -339,7 +342,7 @@
     "version": "v0.2.0",
     "scoop": "45ac4db027f9051221e674ed370605f06bd92361e64bb8ef515efeaffee54a4c",
     "homebrew": "7e51412eb67b230d44290eb3bd7fd7758ad2b1b79191c8febc4f99fbd9e04466",
-    "npm": [404, 404, 404, 404, 404, 404, 404]
+    "npm": [200, 200, 200, 200, 200, 200, 200]
   },
   "errata": [
     {

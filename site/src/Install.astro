@@ -13,6 +13,8 @@ const methods = [
     install: 'scoop install arboveil/arboveil', update: 'scoop update arboveil', uninstall: 'scoop uninstall arboveil' },
   { id: 'brew', title: 'macOS & Linux · Homebrew', needs: 'Requires Homebrew. Review the formula before trusting it. Use its full name.',
     install: 'brew install niks0501/arboveil/arboveil', update: 'brew upgrade niks0501/arboveil/arboveil', uninstall: 'brew uninstall niks0501/arboveil/arboveil' },
+  { id: 'npm', title: 'Any OS · npm', needs: 'Requires Node.js 18 or newer with npm. The launcher installs the matching @niks0501 platform package.',
+    install: 'npm install -g @niks0501/arboveil', update: 'npm update -g @niks0501/arboveil', uninstall: 'npm uninstall -g @niks0501/arboveil' },
 ].filter(m => m.direct || (!prefix && m.install));
 ---
 <h1>Install Arboveil</h1>
