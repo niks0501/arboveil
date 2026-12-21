@@ -5,126 +5,119 @@ const { docs } = Astro.props;
 const actions = { health: 'Check health', boom: 'Trigger 500', mail: 'Send test mail' };
 ---
 
-<section class="hero" id="intro">
-  <p class="kicker">Local previews for Git worktrees</p>
-  <h1>
-    Run two branches <span>side by side.</span>
-  </h1>
-  <p>
-    Git worktrees separate your files, but two dev servers can still compete for one port or overwrite the
-    same test data.
-  </p>
-  <p>
-    Arboveil gives each worktree its own local address. Configure separate databases and inboxes to test
-    without mixing results.
-  </p>
-  <div class="center">
-    <a class="primary" href={docs}>
-      Read the docs →
-    </a>
-    <a class="action" href={docs + 'install/'}>
-      Install Arboveil
-    </a>
-  </div>
-</section>
-<section class="lab" id="lab" aria-label="Worktree simulation">
-  <div class="center modes js" role="group" aria-label="Compare routing">
-    <button data-mode="shared">Without Arboveil</button>
-    <button data-mode="isolated" aria-pressed="true">
-      With Arboveil
-    </button>
-  </div>
-  <div id="shared">
-    <p class="note">Without Arboveil · Both copies use the same development settings.</p>
-    <div class="bridge bad">localhost:3000 · one available port</div>
-    <div class="wire"></div>
-    <div class="pair">
-      <div class="panel">
-        auth · running
-        <br />
-        localhost:3000
-        <br />
-        Shared shop database
+<div class="home-stage">
+  <section class="hero" id="intro">
+    <h1>One local address per Git worktree.</h1>
+    <p>
+      Run auth and billing side by side. Configure a separate database and inbox for each.
+    </p>
+    <div class="hero-actions">
+      <a class="primary" href={docs}>
+        Read the docs
+      </a>
+      <a class="action" href={docs + 'install/'}>
+        Install Arboveil
+      </a>
+    </div>
+  </section>
+  <section class="lab" id="lab" aria-label="Worktree simulation">
+    <div class="modes js" role="group" aria-label="Compare routing">
+      <button data-mode="isolated" aria-pressed="true">
+        With Arboveil
+      </button>
+      <button data-mode="shared">Without Arboveil</button>
+    </div>
+    <div id="isolated">
+      <p class="note">Simulation only. Nothing runs on your machine.</p>
+      <div class="fork" role="group" aria-label="Worktree">
+        <div class="proxy-node">Local proxy :1355</div>
+        {['auth', 'billing'].map((branch) => (
+          <button class="route" data-branch={branch}>
+            <span class="route-head">
+              <strong>{branch}</strong>
+              <span class="response"></span>
+            </span>
+            <code>{lab[0][branch].status.origin.slice(7)}</code>
+            <span class="small"></span>
+          </button>
+        ))}
       </div>
-      <div class="panel bad">
-        billing · cannot start
-        <br />
-        Port 3000 is in use
-        <br />
-        Same shop database
+      <div class="scenes js" role="group" aria-label="Request">
+        {Object.entries(actions).map(([key, title]) => (
+          <button data-scene={key}>{title}</button>
+        ))}
       </div>
+      <div class="run-region" aria-live="polite" aria-atomic="true">
+        {lab.map((run) => {
+          const side = run[run.branch],
+            result = side[run.schema],
+            value =
+              side.trace?.traces[0].stderr_lines[0] ??
+              side.inbox?.messages[0].subject ??
+              side.status.preview_state;
+          return (
+            <article
+              class="run-output"
+              data-run={run.branch + '-' + run.scene}
+              data-key={run.scene}
+              data-count={side.inbox?.count ?? 0}
+              data-response={`${side.response.status} ${side.response.path}`}
+            >
+              <code class="run-cmd">
+                {run.branch} $ {run.command}
+              </code>
+              <p class="run-summary">
+                GET {side.response.path} → {side.response.status} · {side.status.origin.slice(7)}
+              </p>
+              <p class="run-detail">
+                <a href={docs + 'reference/json/' + run.schema + '/'}>{run.field}</a> · {value}
+              </p>
+              <div class="run-peer">
+                {run.peer} · 200 /health · {run[run.peer].status.origin.slice(7)} · 0 emails
+              </div>
+              <details>
+                <summary>Full sanitized capture</summary>
+                <pre>{JSON.stringify({http:side.response,cli:result,peer:run[run.peer]},null,2)}</pre>
+              </details>
+              <a class="run-link" href={docs + 'reference/#' + run.schema}>Read the {run.schema} command</a>
+            </article>
+          );
+        })}
+      </div>
+      <details class="provenance">
+        <summary>Where these results come from</summary>
+        <p>{provenance.lab}</p>
+        <a href={`${repo}/blob/${release.commit}/${release.fixture}/server.js`}>Read the fixture</a> ·{' '}
+        <a href={docs}>Reproduce the sample</a>
+      </details>
     </div>
-    <p>Changing one port fixes the collision, but not shared records.</p>
-    <button class="js" id="separate">
-      Separate the worktrees →
-    </button>
-  </div>
-  <div id="isolated">
-    <p class="note">Simulation · Pick a branch and try a request. Nothing runs on your machine.</p>
-    <div class="bridge">One local proxy · port 1355</div>
-    <div class="wire"></div>
-    <div class="pair js" role="group" aria-label="Worktree">
-      {['auth', 'billing'].map((branch) => (
-        <button class="panel" data-branch={branch}>
-          <strong>{branch}</strong>
-          <span class="response"></span>
-          <code>{lab[0][branch].status.origin.slice(7)}</code>
-          <span class="small"></span>
-        </button>
-      ))}
+    <div id="shared">
+      <p class="note">Without Arboveil · Both copies use the same development settings.</p>
+      <div class="fork">
+        <div class="proxy-node proxy-bad">localhost:3000</div>
+        <div class="route route-static">
+          <span class="route-head">
+            <strong>auth</strong>
+            <span class="response">Running</span>
+          </span>
+          <span class="small">Shared shop database</span>
+        </div>
+        <div class="route route-static">
+          <span class="route-head">
+            <strong>billing</strong>
+            <span class="response bad">Port in use</span>
+          </span>
+          <span class="small">Shared shop database</span>
+        </div>
+      </div>
+      <p class="shared-note">Changing one port fixes the collision, but both branches still write to the same database.</p>
+      <button class="js separate-btn" id="separate">
+        Separate the worktrees
+      </button>
     </div>
-    <div class="scenes js" role="group" aria-label="Request">
-      <span class="kicker">Simulate one request</span>
-      {Object.entries(actions).map(([key, title]) => (
-        <button data-scene={key}>{title}</button>
-      ))}
-    </div>
-    <div aria-live="polite" aria-atomic="true">
-      {lab.map((run) => {
-        const side = run[run.branch],
-          result = side[run.schema],
-          value =
-            side.trace?.traces[0].stderr_lines[0] ??
-            side.inbox?.messages[0].subject ??
-            side.status.preview_state;
-        return (
-          <article
-            class="terminal"
-            data-run={run.branch + '-' + run.scene}
-            data-key={run.scene}
-            data-count={side.inbox?.count ?? 0}
-            data-response={`${side.response.status} ${side.response.path}`}
-          >
-            <code>
-              {run.branch} $ {run.command}
-            </code>
-            <p>
-              GET {side.response.path} → {side.response.status} · {side.status.origin.slice(7)}
-            </p>
-            <p>
-              <a href={docs + 'reference/json/' + run.schema + '/'}>{run.field}</a> · {value}
-            </p>
-            <div>
-              {run.peer} · 200 /health · {run[run.peer].status.origin.slice(7)} · 0 emails
-            </div>
-            <details>
-              <summary>Full sanitized capture</summary>
-              <pre>{JSON.stringify({http:side.response,cli:result,peer:run[run.peer]},null,2)}</pre>
-            </details>
-            <a href={docs + 'reference/#' + run.schema}>Read the {run.schema} command →</a>
-          </article>
-        );
-      })}
-    </div>
-    <details>
-      <summary>Where these results come from</summary>
-      <p>{provenance.lab}</p>
-      <a href={`${repo}/blob/${release.commit}/${release.fixture}/server.js`}>Read the fixture</a> ·{' '}
-      <a href={docs}>Reproduce the sample</a>
-    </details>
-  </div>
-</section>
-<div class="center end">
-  <a href={docs + 'limits/'}>What isn’t isolated? →</a>
-  <a href={docs + 'guides/'}>Follow a request →</a>
+  </section>
+</div>
+<div class="home-end">
+  <a href={docs + 'limits/'}>What isn’t isolated?</a>
+  <a href={docs + 'guides/'}>Follow a request</a>
 </div>

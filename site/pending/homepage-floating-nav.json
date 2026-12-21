@@ -1,0 +1,21 @@
+{
+  "id": "homepage-floating-nav",
+  "category": "Documentation",
+  "title": "Float shared navigation and simplify the homepage opening",
+  "impact": "Replaces the full-width header with a centered, inset floating navigation bar across Home and Docs while keeping the prism home link, edition tag and Search visible and moving secondary phone actions into Menu. Replaces the centered glow hero and nested lab boxes with a left-aligned single-color opening, one plain paragraph, Docs primary button, Install text link and an unboxed port 1355 fork with both selectable worktree rows visible before scrolling on phones. Preserves all six recorded replays, the shared-port collision view, themes, URL parameters, reference links, and no-JavaScript output. Arboveil CLI behavior is unchanged.",
+  "example": "Open /arboveil/ at 1280x960 and 390x844, switch between With Arboveil and Without Arboveil, select auth and billing rows and each request, and open Menu on mobile.",
+  "guide": "",
+  "review": {
+    "limits": "Docs topic grouping and collapsible guide steps remain separate pending work; only the shared header navigation and homepage layout changed.",
+    "guideExemption": "Shared documentation presentation and homepage layout change only; CLI commands, TOML settings, JSON schemas and release behavior are unchanged."
+  },
+  "paths": [
+    "site/src/Layout.astro",
+    "site/src/Home.astro",
+    "site/src/style.css",
+    "site/src/client.js",
+    "site/src/pages/review.astro",
+    "site/journeys.mjs",
+    "site/automation/review.json"
+  ]
+}

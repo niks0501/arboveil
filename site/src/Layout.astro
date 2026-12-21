@@ -8,16 +8,15 @@ const home = topic === 'home',
 const schema = topic.split('/')[2];
 const editionPath = (version) => topic.startsWith('reference/json/') && schema && !Object.hasOwn(guides[version].schemas, schema)
   ? 'docs/reference/json/' : path;
-const name = Astro.props.title ?? (home ? 'Run two branches side by side' : (topics[topic] ?? topic.split('/').at(-2)));
+const name = Astro.props.title ?? (home ? 'One local address per Git worktree' : (topics[topic] ?? topic.split('/').at(-2)));
 const nav = [
-  ['Home', root],
   ['Docs', docs],
   ['Reference', docs + 'reference/'],
   ['Limits', docs + 'limits/'],
   ['What’s new', docs + 'whats-new/'],
 ];
 const active = home
-  ? 'Home'
+  ? null
   : topic.startsWith('reference/')
     ? 'Reference'
     : topic.startsWith('whats-new/')
@@ -31,7 +30,7 @@ const active = home
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>{name} · Arboveil {stable}</title>
     {(draft || prefix) && <meta name="robots" content="noindex" />}
     <link rel="icon" href={root + 'arboveil-logo.png'} />
@@ -45,48 +44,50 @@ const active = home
     <a class="skip" href="#main">
       Skip to content
     </a>
-    <header>
+    <header class="site-header" data-menu-open="false">
       <div class="bar">
         <a class="brand" href={root}>
-          <img src={root + 'arboveil-logo.png'} width="46" height="42" alt="" />
+          <img src={root + 'arboveil-logo.png'} width="30" height="28" alt="" />
           arboveil
         </a>
         <a class="tag" href={docs + 'whats-new/' + stable + '/'}>
           {stable}
         </a>
-        <button id="menu" class="js" aria-expanded="false" aria-controls="nav">
+        <div class="nav-collapse" id="menu-panel">
+          <nav id="nav" aria-label="Main">
+            {nav.map(([label, url]) => (
+              <a
+                aria-current={active === label ? (url === root + path ? 'page' : 'true') : undefined}
+                href={url}
+              >
+                {label}
+              </a>
+            ))}
+          </nav>
+          <div class="tools">
+            <details class="versions">
+              <summary>Versions</summary>
+              <div>
+                <a data-edition href={base + editionPath(latest)}>
+                  Latest stable
+                </a>
+                {Object.keys(guides).map(v => (
+                  <a data-edition href={base + v + '/' + editionPath(v)}>
+                    {v} · {releases.find(r => r.version === v).prerelease ? 'prerelease' : 'pinned'}
+                  </a>
+                ))}
+                <a href={docs + 'whats-new/v0.1.0/'}>v0.1.0 · history only</a>
+              </div>
+            </details>
+            <button id="theme" class="js">
+              Theme
+            </button>
+          </div>
+        </div>
+        <a class="nav-search" href={docs + 'search/'}>Search</a>
+        <button id="menu" class="js" aria-expanded="false" aria-controls="menu-panel">
           Menu
         </button>
-        <nav id="nav" aria-label="Main">
-          {nav.map(([label, url]) => (
-            <a
-              aria-current={active === label ? (url === root + path ? 'page' : 'true') : undefined}
-              href={url}
-            >
-              {label}
-            </a>
-          ))}
-        </nav>
-        <div class="tools">
-          <a href={docs + 'search/'}>Search</a>
-          <details class="versions">
-            <summary>Versions</summary>
-            <div>
-              <a data-edition href={base + editionPath(latest)}>
-                Latest stable
-              </a>
-              {Object.keys(guides).map(v => (
-                <a data-edition href={base + v + '/' + editionPath(v)}>
-                  {v} · {releases.find(r => r.version === v).prerelease ? 'prerelease' : 'pinned'}
-                </a>
-              ))}
-              <a href={docs + 'whats-new/v0.1.0/'}>v0.1.0 · history only</a>
-            </div>
-          </details>
-          <button id="theme" class="js">
-            Theme
-          </button>
-        </div>
       </div>
     </header>
     <div class:list={['frame', { home }]}>

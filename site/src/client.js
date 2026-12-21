@@ -3,8 +3,21 @@ const all = (selector) => [...document.querySelectorAll(selector)];
 const { root, docs } = document.body.dataset;
 const html = document.documentElement;
 const menu = one('#menu');
-menu.onclick = () =>
-  menu.setAttribute('aria-expanded', String(menu.getAttribute('aria-expanded') !== 'true'));
+const header = one('header');
+function setMenu(open) {
+  menu.setAttribute('aria-expanded', String(open));
+  if (header) header.dataset.menuOpen = String(open);
+}
+if (menu) {
+  setMenu(false);
+  menu.onclick = () => setMenu(menu.getAttribute('aria-expanded') !== 'true');
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && menu.getAttribute('aria-expanded') === 'true') {
+      setMenu(false);
+      menu.focus();
+    }
+  });
+}
 const theme = one('#theme');
 function themeLabel() {
   const dark = getComputedStyle(html).colorScheme === 'dark';
