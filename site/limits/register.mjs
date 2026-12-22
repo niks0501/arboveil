@@ -232,7 +232,7 @@ export const baseline = [
     'Keep the original method and check arboveil --version. Direct installer tests used staged scripts with real archives on all six targets. Hashes are not signatures.',
     'Recheck both public manifests, download URLs and checksums at launch and every refresh.'),
   entry('npm', 'Distribution', unverified, install, 'version', [release, 'npm/scripts/build-packages.mjs'],
-    'The launcher and all six platform packages answered 200 at 0.2.1 on the December 21, 2026 check. A disposable Windows x64 install printed 0.2.1. Other platforms and permanent PATH remain unverified.',
+    'The launcher and all six platform packages answered 200 at 0.2.2 on the December 22, 2026 check. A disposable Windows x64 install printed 0.2.2. Other platforms and permanent PATH remain unverified.',
     'Use the verified GitHub archive, Scoop or Homebrew where available. npm is the route for users who already have Node.',
     'Install the launcher on each remaining platform and check arboveil --version before claiming it works there.'),
   entry('hmr-choice', 'Networking', design, diagnose, 'up|status', [proxy, 'internal/proxy/select_test.go'],
