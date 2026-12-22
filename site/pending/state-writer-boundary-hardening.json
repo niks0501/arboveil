@@ -1,0 +1,13 @@
+{
+  "id": "state-writer-boundary-hardening",
+  "category": "Testing",
+  "title": "Harden the static state writer boundary test",
+  "impact": "Extends the static boundary test to ban database/sql imports, sql.OpenDB, unresolved sql.Open driver names and split state.db names outside the daemon state package, with documented allowlists, a staleness check and negative self-tests. No runtime behavior changes.",
+  "example": "go test -count=1 -run 'TestSingleStateWriterBoundary|TestBoundary' ./internal/daemon/internal/state",
+  "guide": "reference/",
+  "review": {
+    "limits": "Allowlists internal/db/db.go and internal/db/clone.go for database/sql, internal/db/db.go for the SQLite driver, and the read-only os.Stat in internal/cli/hook.go; each entry fails the test if its file disappears or stops using the exempted API. Resolves only string literals, constants and + concatenations, and skips test files, testdata/ and bench/.",
+    "guideExemption": "Contributor test change only; CLI commands, configuration, and published user guides are unchanged."
+  },
+  "paths": ["internal/daemon/internal/state/boundary_test.go"]
+}
