@@ -1,0 +1,19 @@
+{
+  "id": "native-packages-022",
+  "category": "Testing",
+  "title": "Check the v0.2.2 Scoop and Homebrew installs natively",
+  "impact": "Install evidence for Scoop and Homebrew now names Arboveil 0.2.2 and the platforms that passed the native install check: Windows x64, Ubuntu x64 and macOS ARM64. Runtime behavior is unchanged.",
+  "example": "Run arboveil --version after installing from Scoop or Homebrew and confirm it names 0.2.2.",
+  "guide": "install/",
+  "review": {
+    "limits": "The passing run used the pull request branch before merge, and the main-branch run replaces it. Permanent PATH, GUI launches, Gatekeeper and other CPUs remain unverified.",
+    "guideExemption": "Only the native check's version pins and the install evidence wording change; the CLI, installers and guide pages are unchanged."
+  },
+  "paths": [
+    ".github/native-packages/check.mjs",
+    "README.md",
+    "docs/packaging/README.md",
+    "site/automation/review.json",
+    "site/limits/register.mjs"
+  ]
+}
