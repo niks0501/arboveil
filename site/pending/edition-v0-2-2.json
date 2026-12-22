@@ -1,0 +1,13 @@
+{
+  "id": "edition-v0-2-2",
+  "category": "Maintenance",
+  "title": "Add the reviewed v0.2.2 documentation edition",
+  "impact": "Runtime behavior is unchanged. The documentation build gets the v0.2.2 guide, examples, limits and notes, so the release can be previewed and published. The edition records its own reviewed captures and notes before the tag.",
+  "example": "Open site/editions/v0.2.2.json for the v0.2.2 guide data.",
+  "guide": "",
+  "review": {
+    "limits": "Version and doctor captures come from a local build with Version set to 0.2.2. Every other lab replay and example is carried from v0.2.1 because its schema still validates, so the setup reuse, interrupted setup and sleep recovery paths were not recaptured. Scoop and Homebrew still list 0.2.1 until their refresh steps merge, and npm is not verified on other platforms.",
+    "guideExemption": "Adds data for the existing renderer; the guide templates, CLI and installers are unchanged."
+  },
+  "paths": ["site/editions/v0.2.2.json"]
+}
