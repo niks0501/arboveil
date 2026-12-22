@@ -1,0 +1,13 @@
+{
+  "id": "edition-v0-2-2-channels",
+  "category": "Maintenance",
+  "title": "Name 0.2.2 in the v0.2.2 install limits",
+  "impact": "Runtime behavior is unchanged. The v0.2.2 install and limits pages now say the Scoop and Homebrew manifests name 0.2.2 and match its SHA256SUMS, and that the npm packages and the disposable Windows x64 npm install were checked at 0.2.2. They previously gave 0.2.1 from the tagged edition.",
+  "example": "Open the install page and read the Older feeds and npm limits.",
+  "guide": "install/",
+  "review": {
+    "limits": "Matching manifests and checksums are not an installation test. Scoop and Homebrew installs at 0.2.2, other npm platforms and permanent PATH remain unverified. The v0.2.0 limits keep their own dated channel lines.",
+    "guideExemption": "Corrects two limit texts in the v0.2.2 edition data; the renderer, CLI, installers and other guides are unchanged."
+  },
+  "paths": ["site/editions/v0.2.2.json", "site/automation/review.json"]
+}

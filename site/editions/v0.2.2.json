@@ -5780,7 +5780,7 @@
         "docs/packaging/README.md",
         ".github/workflows/release.yml"
       ],
-      "impact": "At the December 21, 2026 check the Scoop and Homebrew manifests named 0.2.1 with the archive hashes published in SHA256SUMS for 0.2.1. Their installs and upgrades were tested only for 0.2.0, on Scoop for Windows x64 and Homebrew for Ubuntu x64 and macOS ARM64. Other manager CPUs, permanent PATH, GUI launches and Gatekeeper remain unverified.",
+      "impact": "At the December 22, 2026 check the Scoop and Homebrew manifests named 0.2.2 with the archive hashes published in SHA256SUMS for 0.2.2. Their installs and upgrades were tested only for 0.2.0, on Scoop for Windows x64 and Homebrew for Ubuntu x64 and macOS ARM64. Installs at 0.2.2, other manager CPUs, permanent PATH, GUI launches and Gatekeeper remain unverified.",
       "workaround": "Keep the original method and check arboveil --version. Until each manager upgrade to 0.2.2 is tested, the verified GitHub archive or direct installer is the checked route. Hashes are not signatures.",
       "followup": "Install and upgrade through each manager to 0.2.2, then recheck both manifests, URLs and checksums at every refresh.",
       "id": "older-feeds-v0-2-2",
@@ -5804,7 +5804,7 @@
         ".github/workflows/release.yml",
         "npm/scripts/build-packages.mjs"
       ],
-      "impact": "Release publication must show the launcher and all six platform packages at 0.2.2. The last checked disposable install, on Windows x64, printed arboveil 0.2.1. Other platforms and a permanent PATH remain unverified for 0.2.2.",
+      "impact": "The launcher and all six platform packages answered 200 at 0.2.2 on the December 22, 2026 check. The last checked disposable install, on Windows x64, printed arboveil 0.2.2. Other platforms and a permanent PATH remain unverified for 0.2.2.",
       "workaround": "Use the verified GitHub archive or the direct installer, or the npm launcher where Node is already installed. Check arboveil --version after installing.",
       "followup": "Install the launcher on each remaining platform and check arboveil --version before claiming it works there.",
       "id": "npm-v0-2-2",
