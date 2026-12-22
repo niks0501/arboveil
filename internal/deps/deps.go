@@ -1,10 +1,8 @@
 package deps
 
 import (
-	"bytes"
 	"cmp"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -19,6 +17,7 @@ import (
 
 	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/config"
+	"github.com/niks0501/arboveil/internal/fileinput"
 	"github.com/niks0501/arboveil/internal/gitwt"
 	"github.com/niks0501/arboveil/internal/shell"
 )
@@ -71,7 +70,12 @@ type depsManifest struct {
 func Provision(homeDir, mainRepoRoot, worktreeRoot string, cfg *config.Config, freshDeps bool) (*ProvisionResult, error) {
 	return ProvisionWithEnv(homeDir, mainRepoRoot, worktreeRoot, cfg, freshDeps, os.Environ(), nil)
 }
+
 func ProvisionWithEnv(homeDir, mainRepoRoot, worktreeRoot string, cfg *config.Config, freshDeps bool, caller []string, beforeChange func(string)) (*ProvisionResult, error) {
+	return ProvisionTracked(homeDir, mainRepoRoot, worktreeRoot, cfg, freshDeps, caller, beforeChange, &fileinput.Snapshot{})
+}
+
+func ProvisionTracked(homeDir, mainRepoRoot, worktreeRoot string, cfg *config.Config, freshDeps bool, caller []string, beforeChange func(string), inputs *fileinput.Snapshot) (*ProvisionResult, error) {
 	res := &ProvisionResult{
 		Filesystem: DetectFilesystem(worktreeRoot),
 	}
@@ -96,13 +100,20 @@ func ProvisionWithEnv(homeDir, mainRepoRoot, worktreeRoot string, cfg *config.Co
 		return res, nil
 	}
 
-	manifest := loadManifest(worktreeRoot)
+	manifest := &depsManifest{}
+	data, err := inputs.ReadFile(manifestPath(worktreeRoot))
+	if err != nil {
+		return nil, fmt.Errorf("read dependency manifest: %w", err)
+	}
+	if data != nil && (json.Unmarshal(data, manifest) != nil || manifest.Entries == nil) {
+		return nil, fmt.Errorf("invalid dependency manifest at %s; check entries before retrying", manifestPath(worktreeRoot))
+	}
 	if manifest.Entries == nil {
 		manifest.Entries = make(map[string]PathResult)
 	}
 
 	for _, depRel := range cfg.Deps.Paths {
-		pr, err := provisionOne(homeDir, mainRepoRoot, worktreeRoot, depRel, cfg, freshDeps, manifest, caller, beforeChange)
+		pr, err := provisionOne(homeDir, mainRepoRoot, worktreeRoot, depRel, cfg, freshDeps, manifest, caller, beforeChange, inputs)
 		if err != nil {
 			return res, err
 		}
@@ -113,7 +124,7 @@ func ProvisionWithEnv(homeDir, mainRepoRoot, worktreeRoot string, cfg *config.Co
 		manifest.Entries[depRel] = pr
 	}
 
-	if err := saveManifest(worktreeRoot, manifest); err != nil {
+	if err := saveManifest(worktreeRoot, manifest, inputs); err != nil {
 		return nil, err
 	}
 	return res, nil
@@ -123,7 +134,7 @@ func provisionOne(
 	homeDir, mainRepoRoot, worktreeRoot, depRel string,
 	cfg *config.Config,
 	freshDeps bool,
-	manifest *depsManifest, caller []string, beforeChange func(string),
+	manifest *depsManifest, caller []string, beforeChange func(string), inputs *fileinput.Snapshot,
 ) (PathResult, error) {
 	if !filepath.IsLocal(depRel) || filepath.Clean(depRel) == "." {
 		return PathResult{}, fmt.Errorf("unsafe dependency path %q", depRel)
@@ -131,8 +142,14 @@ func provisionOne(
 	wtDepPath := filepath.Join(worktreeRoot, filepath.FromSlash(depRel))
 	mainDepPath := filepath.Join(mainRepoRoot, filepath.FromSlash(depRel))
 
-	lockRel, wtHash := matchLockfile(worktreeRoot, depRel, cfg.Deps.Lockfiles)
-	_, mainHash := matchLockfile(mainRepoRoot, depRel, cfg.Deps.Lockfiles)
+	lockRel, wtHash, err := matchLockfile(worktreeRoot, mainRepoRoot, depRel, cfg, inputs)
+	if err != nil {
+		return PathResult{}, err
+	}
+	_, mainHash, err := matchLockfile(mainRepoRoot, worktreeRoot, depRel, cfg, inputs)
+	if err != nil {
+		return PathResult{}, err
+	}
 	drifted := wtHash != "" && mainHash != "" && wtHash != mainHash
 
 	prev := manifest.Entries[depRel]
@@ -825,14 +842,14 @@ func isolateMutableCaches(worktreeRoot string, extra []string) []string {
 	return created
 }
 
-func matchLockfile(root, depRel string, lockfiles []string) (string, string) {
+func matchLockfile(root, otherRoot, depRel string, cfg *config.Config, inputs *fileinput.Snapshot) (string, string, error) {
 	depLower := strings.ToLower(filepath.Base(depRel))
 	depDir := filepath.Dir(filepath.FromSlash(depRel))
 
 	// Prefer lockfile corresponding to dep type (e.g. node_modules -> package-lock.json/pnpm-lock.yaml/bun.lock, vendor -> composer.lock).
 	var preferred []string
 	var fallback []string
-	for _, lf := range lockfiles {
+	for _, lf := range cfg.Deps.Lockfiles {
 		lfBase := strings.ToLower(filepath.Base(lf))
 		if depLower == "node_modules" && (strings.Contains(lfBase, "package-lock") || strings.Contains(lfBase, "pnpm-lock") || strings.Contains(lfBase, "bun.lock") || strings.Contains(lfBase, "yarn.lock")) {
 			preferred = append(preferred, lf)
@@ -862,24 +879,38 @@ func matchLockfile(root, depRel string, lockfiles []string) (string, string) {
 	candidates := append(preferred, fallback...)
 	for _, lf := range candidates {
 		full := filepath.Join(root, filepath.FromSlash(lf))
-		if h, err := hashFile(full); err == nil {
-			return lf, h
+		h, err := inputs.Hash(full)
+		if err != nil {
+			return "", "", fmt.Errorf("check dependency lockfile %s: %w", lf, err)
+		}
+		if h != "" {
+			if err := checkLockPrivacy(full, cfg.Env.Files, root, otherRoot); err != nil {
+				return "", "", err
+			}
+			return lf, h, nil
 		}
 	}
-	return "", ""
+	return "", "", nil
 }
 
-func hashFile(path string) (string, error) {
-	f, err := os.Open(path)
+// Manifest and pool keys are public, even when an environment file is
+// selected through a symlink, hard link or overlapping configuration.
+func checkLockPrivacy(path string, files []string, roots ...string) error {
+	lock, err := os.Stat(path)
 	if err != nil {
-		return "", err
+		return err
 	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
+	for _, root := range roots {
+		for _, rel := range files {
+			env := filepath.Join(root, rel)
+			for _, private := range []string{env, env + ".example", env + ".template"} {
+				if info, e := os.Stat(private); e == nil && os.SameFile(lock, info) {
+					return fmt.Errorf("environment file %s cannot also serve as a lockfile", path)
+				}
+			}
+		}
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return nil
 }
 
 func sanitizeDepKey(depRel string) string {
@@ -931,7 +962,7 @@ func loadManifest(worktreeRoot string) *depsManifest {
 	return m
 }
 
-func saveManifest(worktreeRoot string, m *depsManifest) error {
+func saveManifest(worktreeRoot string, m *depsManifest, inputs *fileinput.Snapshot) error {
 	p := manifestPath(worktreeRoot)
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
@@ -940,10 +971,7 @@ func saveManifest(worktreeRoot string, m *depsManifest) error {
 	if err != nil {
 		return err
 	}
-	if prev, e := os.ReadFile(p); e == nil && bytes.Equal(prev, b) {
-		return nil
-	}
-	return os.WriteFile(p, b, 0o644)
+	return inputs.Write(p, b, 0644, true)
 }
 
 // Fan out only the first level so deep trees cannot exhaust file handles or deadlock nested workers.

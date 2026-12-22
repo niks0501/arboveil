@@ -15,6 +15,7 @@ import (
 
 	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/config"
+	"github.com/niks0501/arboveil/internal/fileinput"
 	"github.com/niks0501/arboveil/internal/gitwt"
 )
 
@@ -25,8 +26,11 @@ type session struct {
 	running [32]byte
 	cached  *Hydration
 	inputs  map[string]stamp
+	content *fileinput.Snapshot
 }
 type stamp struct{ Size, Modified int64 }
+
+func (s *session) forgetHydration() { s.cached, s.inputs, s.content = nil, nil, nil }
 
 func (d *Daemon) session(key string) *session {
 	v, _ := d.sessions.LoadOrStore(key, &session{})
@@ -60,49 +64,64 @@ func (s *session) valid(req hydrateRequest) bool {
 			return false
 		}
 	}
-	return true
+	return s.content.Matches()
 }
 
-func (s *session) remember(h *Hydration) {
-	cfg := h.Config
-	wt := h.Worktree
-	// External databases may be removed independently of local file stamps.
-	if cfg.Database.Mode != "none" && cfg.Database.Mode != "sqlite-backup" {
-		return
-	}
-	paths := []string{h.BrowserProfileDir, filepath.Join(wt.WorktreePath, ".arboveil", "deps-manifest.json")}
-	paths = append(paths, h.StoragePath, h.Database.DBPath, h.Database.GoldenPath)
+func watchInputs(wt *gitwt.Info, cfg *config.Config) *fileinput.Snapshot {
+	inputs := &fileinput.Snapshot{}
+	inputs.Watch(filepath.Join(wt.WorktreePath, ".arboveil", "deps-manifest.json"))
 	for _, root := range []string{wt.MainRepoPath, wt.WorktreePath} {
 		for _, f := range cfg.Env.Files {
 			p := filepath.Join(root, f)
-			paths = append(paths, p, p+".example", p+".template")
+			inputs.Watch(p)
+			inputs.Watch(p + ".example")
+			inputs.Watch(p + ".template")
 		}
 		for _, f := range cfg.Deps.Lockfiles {
-			paths = append(paths, filepath.Join(root, f))
+			inputs.Watch(filepath.Join(root, f))
 		}
-		for _, dep := range h.Deps.Paths {
-			p := filepath.Join(root, dep.Path)
-			paths = append(paths, p, dep.PoolPath)
-			for _, name := range []string{"pnpm-lock.yaml", "bun.lock", "bun.lockb", "package-lock.json", "yarn.lock", "composer.lock", "uv.lock"} {
-				paths = append(paths, filepath.Join(filepath.Dir(p), name))
+		if cfg.Deps.Strategy != "none" {
+			for _, dep := range cfg.Deps.Paths {
+				dir := filepath.Dir(filepath.Join(root, dep))
+				for _, name := range []string{"pnpm-lock.yaml", "bun.lock", "bun.lockb", "package-lock.json", "yarn.lock", "composer.lock", "uv.lock"} {
+					inputs.Watch(filepath.Join(dir, name))
+				}
 			}
 		}
+	}
+	return inputs
+}
+
+func (s *session) remember(h *Hydration, content *fileinput.Snapshot) {
+	wt := h.Worktree
+	if mode := h.Config.Database.Mode; mode != "none" && mode != "sqlite-backup" {
+		return
+	}
+	paths := []string{h.BrowserProfileDir, h.StoragePath, h.Database.DBPath, h.Database.GoldenPath}
+	for _, dep := range h.Deps.Paths {
+		paths = append(paths, filepath.Join(wt.MainRepoPath, dep.Path), filepath.Join(wt.WorktreePath, dep.Path), dep.PoolPath)
 	}
 	for _, p := range h.Deps.MutableCaches {
 		paths = append(paths, filepath.Join(wt.WorktreePath, p))
 	}
-	s.inputs = make(map[string]stamp)
+	metadata := make(map[string]stamp)
 	for _, p := range paths {
-		if p == "" {
+		if p == "" || content.Has(p) {
+			continue
+		}
+		p = filepath.Clean(p)
+		if _, ok := metadata[p]; ok {
 			continue
 		}
 		v, e := stat(p)
 		if e != nil {
 			return
 		}
-		s.inputs[p] = v
+		metadata[p] = v
 	}
-	s.cached = h
+	if content.Matches() {
+		s.inputs, s.content, s.cached = metadata, content, h
+	}
 }
 
 type HydrateOptions struct {
@@ -130,7 +149,7 @@ func (d *Daemon) handleHydrate(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	h := s.cached
 	if !s.valid(req) {
-		s.cached = nil
+		s.forgetHydration()
 		var e error
 
 		provCtx := r.Context()
@@ -139,13 +158,14 @@ func (d *Daemon) handleHydrate(w http.ResponseWriter, r *http.Request) {
 			provCtx, cancel = context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Minute+time.Duration(2*len(req.Config.Services)*req.TimeoutSec)*time.Second)
 			defer cancel()
 		}
-		h, e = d.provision(provCtx, req.Worktree, req.Config, req.Path, req.Fresh, req.CallerEnv)
+		inputs := watchInputs(req.Worktree, req.Config)
+		h, e = d.provisionTracked(provCtx, req.Worktree, req.Config, req.Path, req.Fresh, req.CallerEnv, inputs)
 
 		if e != nil {
 			d.failure(w, e)
 			return
 		}
-		s.remember(h)
+		s.remember(h, inputs)
 	}
 	out := *h
 	out.DurationMS = time.Since(start).Milliseconds()

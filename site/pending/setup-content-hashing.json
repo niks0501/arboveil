@@ -1,0 +1,28 @@
+{
+  "id": "setup-content-hashing",
+  "category": "Fixed",
+  "title": "Reuse setup when only file timestamps change",
+  "impact": "Warm hydration checks exact bytes in watched environment files, lockfiles and the worktree dependency manifest. Edits with unchanged size and timestamps trigger setup. Unverifiable required inputs stop hydration instead of silently falling back.",
+  "example": "Touch .env or package-lock.json without changing its contents, then run arboveil hydrate. An otherwise reusable setup stays warm.",
+  "guide": "guides/",
+  "review": {
+    "limits": "Large files take longer to read. Environment fingerprints stay in daemon memory. Older daemons keep their behavior until replaced. Directory, database and golden paths still use size and time."
+  },
+  "paths": [
+    "README.md",
+    "internal/cli/content_test.go",
+    "internal/daemon/content_test.go",
+    "internal/daemon/fleet.go",
+    "internal/daemon/hydrate.go",
+    "internal/daemon/session.go",
+    "internal/deps/deps.go",
+    "internal/envfile/envfile.go",
+    "internal/envfile/load.go",
+    "internal/fileinput/snapshot.go",
+    "internal/fileinput/snapshot_test.go",
+    "site/automation/review.json",
+    "site/catalog/README.md",
+    "site/limits/README.md",
+    "site/src/Guides.astro"
+  ]
+}

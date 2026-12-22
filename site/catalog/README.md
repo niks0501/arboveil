@@ -13,6 +13,10 @@ Import `commands`, `globalFlags`, `settings`, `errorSchema`, `pins` and `delta` 
 
 Current source: `arboveil doctor [--parallel] [--json]`. The opt-in switch adds `parallel_config` and advisory service checks to the existing doctor report. See [troubleshooting](../../README.md#troubleshooting-parallel-previews) for names, effects and compatibility. Include this switch in the next applicable edition, not the pinned v0.2.0 catalog.
 
+## Unreleased setup reuse
+
+In the first edition with content checks, remove “Use fresh dependencies after changes that preserve file stamps.” from `deps.lockfiles`. Explain that warm hydration compares exact bytes of watched lockfiles, the dependency manifest and each environment source, example, template and generated copy. Environment fingerprints stay in memory. Watching an adjacent lockfile does not select an installer. Keep the tagged catalog unchanged.
+
 ## Reference data
 
 - `pins` maps each tag to its reviewed full commit ID. Use those IDs for original source links. The guide data covers `v0.2.0` only.

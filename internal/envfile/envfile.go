@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/niks0501/arboveil/internal/config"
+	"github.com/niks0501/arboveil/internal/fileinput"
 	"github.com/niks0501/arboveil/internal/gitwt"
 	"github.com/niks0501/arboveil/internal/redact"
 )
@@ -388,6 +389,10 @@ func Interpolate(tmpl string, vars map[string]string, fallback map[string]string
 // IsolateFile generates an isolated .env file in worktreeRoot from mainRepoRoot according to cfg.
 // It refuses to overwrite files in place when worktreeRoot equals mainRepoRoot.
 func IsolateFile(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Config, rctx RewriteContext, masker *redact.Masker) (*RewriteResult, error) {
+	return IsolateTracked(mainRepoRoot, worktreeRoot, relPath, cfg, rctx, masker, &fileinput.Snapshot{})
+}
+
+func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Config, rctx RewriteContext, masker *redact.Masker, inputs *fileinput.Snapshot) (*RewriteResult, error) {
 	mainEnvPath := filepath.Join(mainRepoRoot, filepath.FromSlash(relPath))
 
 	// Never rewrite the main repository's .env in place (protects live keys and developer config).
@@ -413,19 +418,24 @@ func IsolateFile(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Config,
 	}
 
 	var mainDoc *Document
-	if b, err := os.ReadFile(mainEnvPath); err == nil {
+	if b, err := inputs.ReadFile(mainEnvPath); err != nil {
+		return nil, err
+	} else if b != nil {
 		mainDoc = Parse(string(b))
 	}
 	var exampleDoc *Document
 	exampleSrc := ""
-	for _, cand := range exampleCandidates {
-		if b, err := os.ReadFile(cand); err == nil {
-			exampleDoc = Parse(string(b))
-			exampleSrc = cand
-			break
+	if cfg.Env.DefaultPolicy == "template-only" || cfg.Env.DefaultPolicy != "strict" && mainDoc == nil {
+		for _, cand := range exampleCandidates {
+			if b, err := inputs.ReadFile(cand); err != nil {
+				return nil, err
+			} else if b != nil {
+				exampleDoc = Parse(string(b))
+				exampleSrc = cand
+				break
+			}
 		}
 	}
-
 	if masker != nil && mainDoc != nil {
 		for k, v := range mainDoc.Map() {
 			masker.AddEnv(k, v)
@@ -610,10 +620,15 @@ func IsolateFile(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Config,
 	}
 
 	destPath := filepath.Join(worktreeRoot, filepath.FromSlash(relPath))
+	if src, err := os.Stat(mainEnvPath); err == nil {
+		if dest, e := os.Stat(destPath); e == nil && os.SameFile(src, dest) {
+			return nil, fmt.Errorf("refusing to rewrite main environment through %s", destPath)
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(destPath, []byte(doc.Render()), 0o600); err != nil {
+	if err := inputs.Write(destPath, []byte(doc.Render()), 0o600, false); err != nil {
 		return nil, err
 	}
 	res.KeysWritten = len(doc.Keys())
