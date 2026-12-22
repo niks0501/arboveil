@@ -5252,6 +5252,39 @@
       "fixEvidence": []
     },
     {
+      "key": "interrupted-database-setup",
+      "topic": "Databases",
+      "status": "Known issue",
+      "guides": [
+        "guides/",
+        "troubleshooting/"
+      ],
+      "commands": [
+        "hydrate",
+        "up",
+        "wt new",
+        "clean"
+      ],
+      "evidence": [
+        "internal/daemon/hydrate.go",
+        "internal/db/standby.go",
+        "README.md"
+      ],
+      "impact": "Arboveil recorded a worktree database only after setup finished. If setup failed or was interrupted after the database was created, a retry could provision or claim another one, and clean could not find the first.",
+      "workaround": "Inspect the actual lease before retrying a lost reply. Confirm which database belongs to the worktree before removing a leftover one by hand.",
+      "followup": "The daemon now records the database lease before creating it, so a retry reuses that database and clean can find it.",
+      "id": "interrupted-database-setup-v0-2-1",
+      "version": "v0.2.1",
+      "checked": "2026-12-22",
+      "reviewed": "62187ab61032c0c8048d04d9624546253e229b82",
+      "fixed": "v0.2.2",
+      "fixEvidence": [
+        "internal/daemon/hydrate.go",
+        "internal/daemon/hydrate_interrupt_test.go",
+        "internal/db/standby.go"
+      ]
+    },
+    {
       "key": "replace-data",
       "topic": "Databases",
       "status": "By design",
@@ -5479,6 +5512,38 @@
       "fixEvidence": []
     },
     {
+      "key": "setup-content-hashing",
+      "topic": "Dependencies",
+      "status": "Known issue",
+      "guides": [
+        "guides/",
+        "reference/"
+      ],
+      "commands": [
+        "hydrate",
+        "up"
+      ],
+      "evidence": [
+        "internal/daemon/session.go",
+        "internal/deps/deps.go",
+        "internal/envfile/envfile.go"
+      ],
+      "impact": "Warm reuse compared file sizes and modification times. Touching an environment file or lockfile without changing it ran setup again, and a same-size edit with a preserved timestamp could reuse stale setup.",
+      "workaround": "Use hydrate --fresh-deps or up --fresh-deps after an edit that keeps the size and timestamp; the latter requests a restart.",
+      "followup": "Warm hydration now compares the bytes of watched environment files, lockfiles and the worktree dependency manifest.",
+      "id": "setup-content-hashing-v0-2-1",
+      "version": "v0.2.1",
+      "checked": "2026-12-22",
+      "reviewed": "62187ab61032c0c8048d04d9624546253e229b82",
+      "fixed": "v0.2.2",
+      "fixEvidence": [
+        "internal/daemon/session.go",
+        "internal/fileinput/snapshot.go",
+        "internal/daemon/content_test.go",
+        "internal/cli/content_test.go"
+      ]
+    },
+    {
       "key": "pool-eviction",
       "topic": "Dependencies",
       "status": "Configurable default",
@@ -5594,6 +5659,37 @@
       "reviewed": "62187ab61032c0c8048d04d9624546253e229b82",
       "fixed": null,
       "fixEvidence": []
+    },
+    {
+      "key": "preview-sleep-recovery",
+      "topic": "Runtime",
+      "status": "Known issue",
+      "guides": [
+        "guides/",
+        "troubleshooting/"
+      ],
+      "commands": [
+        "up",
+        "status",
+        "logs"
+      ],
+      "evidence": [
+        "internal/daemon/preview.go",
+        "internal/proxy/proxy.go",
+        "README.md"
+      ],
+      "impact": "If an idle sleep stopped the services but could not clear their records, routed requests kept returning 502 instead of waking the preview.",
+      "workaround": "Check logs for the stop or record error, then run arboveil up in the worktree to start the services again.",
+      "followup": "A routed request after an incomplete sleep now checks the services and reuses a healthy stack or restarts an incomplete one.",
+      "id": "preview-sleep-recovery-v0-2-1",
+      "version": "v0.2.1",
+      "checked": "2026-12-22",
+      "reviewed": "62187ab61032c0c8048d04d9624546253e229b82",
+      "fixed": "v0.2.2",
+      "fixEvidence": [
+        "internal/daemon/preview.go",
+        "internal/daemon/preview_sleep_test.go"
+      ]
     },
     {
       "key": "daemon-scope",
@@ -6746,7 +6842,8 @@
         "warm-spare",
         "readiness",
         "host-collision",
-        "bypass-result"
+        "bypass-result",
+        "interrupted-database-setup"
       ]
     },
     {
@@ -6790,7 +6887,9 @@
         "host-collision",
         "tool-drift",
         "startup",
-        "bypass-result"
+        "bypass-result",
+        "interrupted-database-setup",
+        "setup-content-hashing"
       ]
     },
     {
@@ -6821,7 +6920,10 @@
         "host-collision",
         "tool-drift",
         "bypass-result",
-        "safety-stops"
+        "safety-stops",
+        "interrupted-database-setup",
+        "setup-content-hashing",
+        "preview-sleep-recovery"
       ]
     },
     {
@@ -6870,7 +6972,8 @@
         "idle-sleep",
         "wake",
         "hmr-choice",
-        "redaction"
+        "redaction",
+        "preview-sleep-recovery"
       ]
     },
     {
@@ -6896,7 +6999,8 @@
         "log-window",
         "readiness",
         "wake",
-        "redaction"
+        "redaction",
+        "preview-sleep-recovery"
       ]
     },
     {
@@ -6956,7 +7060,8 @@
         "git-snapshot",
         "cleanup",
         "removal-event",
-        "safety-stops"
+        "safety-stops",
+        "interrupted-database-setup"
       ]
     },
     {
@@ -7185,6 +7290,7 @@
         "postgres-template",
         "mysql-objects",
         "warm-spare",
+        "interrupted-database-setup",
         "replace-data"
       ]
     },
@@ -7209,6 +7315,7 @@
         "native-clone",
         "pooled-links",
         "warm-stamps",
+        "setup-content-hashing",
         "pool-eviction"
       ]
     },
@@ -7221,6 +7328,7 @@
         "readiness",
         "idle-sleep",
         "wake",
+        "preview-sleep-recovery",
         "daemon-scope"
       ]
     },
