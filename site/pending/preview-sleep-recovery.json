@@ -1,0 +1,13 @@
+{
+  "id": "preview-sleep-recovery",
+  "category": "Fixed",
+  "title": "Recover previews on the next visit after an incomplete sleep",
+  "impact": "A routed request now checks the services after a failed sleep. Arboveil reuses a healthy stack or restarts an incomplete one instead of repeatedly returning 502.",
+  "example": "If the services stopped but Arboveil could not clear their records, revisit the preview after the write failure clears. You no longer need to run arboveil up.",
+  "guide": "troubleshooting/",
+  "review": {
+    "limits": "If stopping the remaining services or clearing their records still fails, the request returns 503 WAKE_FAILED. The next visit retries.",
+    "guideExemption": "The existing wake error, commands and preview states are unchanged. The README describes the new recovery behavior."
+  },
+  "paths": ["README.md", "internal/daemon/preview.go", "internal/daemon/preview_sleep_test.go"]
+}

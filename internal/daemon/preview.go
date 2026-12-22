@@ -22,6 +22,7 @@ type preview struct {
 	last              time.Time
 	active            int
 	sleeping, retired bool
+	needsRecovery     bool
 	flight            *wakeFlight
 	// Test seams for failure injection; nil uses the daemon's supervisor and store.
 	stopFn, deleteFn func(string) error
@@ -40,6 +41,8 @@ func (d *Daemon) arm(s *session, h *Hydration, opts HydrateOptions) {
 		return
 	}
 	if s.preview == nil {
+		// --restart applies to the explicit start, not to later visits.
+		opts.Restart = false
 		p := &preview{d: d, session: s, h: h, opts: opts, idle: idle}
 		s.preview = p
 		d.previews.Add(1)
@@ -49,6 +52,7 @@ func (d *Daemon) arm(s *session, h *Hydration, opts HydrateOptions) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.sleeping = false
+	p.needsRecovery = false
 	p.touch()
 }
 
@@ -101,9 +105,8 @@ func (p *preview) sleep() {
 	if p.deleteFn != nil {
 		del = p.deleteFn
 	}
-	// A failed stop leaves the supervisor's group in place, and a failed delete
-	// leaves stale service records. Neither is asleep: report running and retry
-	// after another idle period rather than let a wake start over live state.
+	// A failed stop may leave live services. Keep the fingerprint so start
+	// can reuse a complete stack, but not after a successful stop.
 	err := stop(key)
 	if err == nil {
 		s.running = [32]byte{}
@@ -112,6 +115,7 @@ func (p *preview) sleep() {
 	if err != nil {
 		p.mu.Lock()
 		p.sleeping = false
+		p.needsRecovery = true
 		p.touch()
 		p.mu.Unlock()
 	}
@@ -141,7 +145,7 @@ func (p *preview) Acquire(ctx context.Context) (func(), error) {
 		return nil, errRetired
 	}
 	p.active++
-	if p.sleeping && p.flight == nil {
+	if (p.sleeping || p.needsRecovery) && p.flight == nil {
 		p.flight = &wakeFlight{done: make(chan struct{})}
 		go p.wake(p.flight)
 	}
@@ -187,6 +191,7 @@ func (p *preview) wake(f *wakeFlight) {
 	p.flight = nil
 	if f.err == nil {
 		p.sleeping = false
+		p.needsRecovery = false
 		p.touch()
 	}
 	close(f.done)
