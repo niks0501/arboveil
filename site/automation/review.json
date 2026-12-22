@@ -665,9 +665,9 @@
     {
       "version": "v0.2.2",
       "path": "editions/v0.2.2.json",
-      "blob": "0da997dd6e030535246284069d6c42fb77b84fff",
-      "reason": "The v0.2.2 tag shipped its edition with an empty fixes list. Record the three first fixes named in the review lock and retire their v0.2.1 limits.",
-      "evidence": "Commits 3bd9d84, a9fa4fc and 542f082 in the v0.2.1..v0.2.2 range, the paths each changed, their reviewed pending notes, and Documentation run 50963279087."
+      "blob": "835cae0bce619486e43e35ce6720e3449a90f0de",
+      "reason": "The v0.2.2 tag shipped its edition with an empty fixes list. Record the three first fixes named in the review lock and retire their v0.2.1 limits. Name 0.2.2 for the public Scoop and Homebrew feeds and for the npm packages and disposable npm install, which the tagged limits still gave as 0.2.1.",
+      "evidence": "Commits 3bd9d84, a9fa4fc and 542f082 in the v0.2.1..v0.2.2 range, the paths each changed, their reviewed pending notes, and Documentation run 50963279087. The reviewed v0.2.2 channel digests: the public Scoop manifest and Homebrew formula name 0.2.2 and hash to the reviewed digests, and the launcher and six platform packages answer 200 at 0.2.2, on December 22, 2026. The disposable Windows x64 npm install that printed 0.2.2 after Release run 50963033024."
     },
     {
       "version": "v0.2.1",
