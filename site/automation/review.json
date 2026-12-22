@@ -513,6 +513,77 @@
         "docs/diagrams/why-arboveil-dark.svg": "bb47d0a1444c05b465f4077b406b64d2a74c1ef7eab99cab09f728b8d0e33292",
         "docs/diagrams/why-arboveil-light.svg": "e10f48ee43f976f57b3f12dfb31f294bca7ab7e362783310ed3580dff0e67b58"
       }
+    },
+    "v0.2.2": {
+      "sha": "175560b259fdae33914601ce2c98f634cdb8685a",
+      "previous": "v0.2.1",
+      "commits": [
+        {
+          "sha": "5d068407c380a966aaab9e68350727246583a43b",
+          "pr": 54,
+          "changes": [{ "id": "release-review-lock-021" }]
+        },
+        {
+          "sha": "308eef5167d5088ecb0fa6d97be35d2b79ae8ac8",
+          "pr": 56,
+          "changes": [{ "id": "edition-v0-2-1" }]
+        },
+        {
+          "sha": "fc341a23de1bddff16d530bc63b476a882cea5a8",
+          "pr": 55,
+          "changes": [{ "id": "npm-install-route" }]
+        },
+        {
+          "sha": "bd97ecad9670142ac5be6c72a3f663904d223b0a",
+          "pr": 58,
+          "changes": [{ "id": "state-writer-boundary-hardening" }]
+        },
+        {
+          "sha": "a9fa4fc1a755fd31276595020be944e6d720e4b8",
+          "pr": 57,
+          "changes": [{ "id": "preview-sleep-recovery" }]
+        },
+        {
+          "sha": "3bd9d8407ad021964e47c11c3b0bf62e107b5309",
+          "pr": 59,
+          "changes": [{ "id": "interrupted-database-setup" }]
+        },
+        {
+          "sha": "542f082d14d48ae66eb945f86287b2509dd7d491",
+          "pr": 60,
+          "changes": [{ "id": "setup-content-hashing" }]
+        },
+        {
+          "sha": "175560b259fdae33914601ce2c98f634cdb8685a",
+          "pr": 61,
+          "changes": [{ "id": "edition-v0-2-2" }]
+        }
+      ],
+      "feature": [],
+      "flag": [],
+      "fix": ["interrupted-database-setup", "preview-sleep-recovery", "setup-content-hashing"],
+      "renderer": "117c29f8314fe0df3e02587ab01be16fc9a53f08",
+      "artwork": {
+        "docs/assets/arboveil-logo.png": "2f906e330e27906f627e123741460da624178d58dcf8a205f5609cda10365b7b",
+        "docs/diagrams/architecture-dark.svg": "d7c202d216b99e05435b08cbdd2a923da024d717f0d5629ed105109720757a4d",
+        "docs/diagrams/architecture-light.svg": "a552e1ea84fb61d593a00e921df2871f4aba24aa3a91ef2ceb1165cf56b4e59e",
+        "docs/diagrams/dependency-engine-dark.svg": "0a6822d3ba4c18d09041091e8f5a60e8909fe3f7e56e936a96879f43494f186b",
+        "docs/diagrams/dependency-engine-light.svg": "fb72adcf4b00a2fa1373b22279764f25d3a54f101b995e5adc4c4909b3f22279",
+        "docs/diagrams/lifecycle-dark.svg": "680aa184705038b9d3963fc5ff98bdeb1aeac8f414cc9c235551cd2bcd9ee1d9",
+        "docs/diagrams/lifecycle-light.svg": "bb8895ffbc61bbc34dcfa2804d197c480baa9b1211c10019b5a03cb4782467e5",
+        "docs/diagrams/why-arboveil-dark.svg": "bb47d0a1444c05b465f4077b406b64d2a74c1ef7eab99cab09f728b8d0e33292",
+        "docs/diagrams/why-arboveil-light.svg": "e10f48ee43f976f57b3f12dfb31f294bca7ab7e362783310ed3580dff0e67b58"
+      },
+      "generatedNotes": [
+        "* chore(release): record the v0.2.1 review lock by @niks0501 in https://github.com/niks0501/arboveil/pull/54",
+        "* fix(site): add the reviewed v0.2.1 documentation edition by @niks0501 in https://github.com/niks0501/arboveil/pull/56",
+        "* Add the npm install route for v0.2.1 by @niks0501 in https://github.com/niks0501/arboveil/pull/55",
+        "* test(state): harden the static state writer boundary by @niks0501 in https://github.com/niks0501/arboveil/pull/58",
+        "* fix(daemon): recover previews on the next visit after a failed sleep by @niks0501 in https://github.com/niks0501/arboveil/pull/57",
+        "* fix(daemon): record database leases before provisioning worktrees by @niks0501 in https://github.com/niks0501/arboveil/pull/59",
+        "* fix(daemon): compare environment and dependency contents before warm reuse by @niks0501 in https://github.com/niks0501/arboveil/pull/60",
+        "* Add the reviewed v0.2.2 documentation edition by @niks0501 in https://github.com/niks0501/arboveil/pull/61"
+      ]
     }
   },
   "channels": {
