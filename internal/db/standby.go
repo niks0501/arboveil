@@ -234,3 +234,22 @@ func migrateMySQL(ctx context.Context, o Options, name string) error {
 	}
 	return supervisor.RunBackground(ctx, o.Config.MigrateCmd, o.WorktreeRoot, env)
 }
+
+// WaitForRefill waits for the current build without claiming its result.
+// Foreground provisioning must use the nonblocking Claim instead.
+func (p *Standbys) WaitForRefill(root, name string) string {
+	key := project{root, name}
+	p.mu.Lock()
+	s := p.projects[key]
+	p.mu.Unlock()
+	if s == nil {
+		return ""
+	}
+	<-s.done
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.projects[key] != s || s.ready == nil {
+		return ""
+	}
+	return s.ready.name
+}

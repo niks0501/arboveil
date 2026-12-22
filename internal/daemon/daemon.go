@@ -76,6 +76,7 @@ type Daemon struct {
 	gitContext   context.Context
 	cancelGit    context.CancelFunc
 
+	provisionDB  func(context.Context, db.Options, bool) (*db.Result, error)
 	stopWorktree func(string) error
 
 	// backgroundGit keeps post-response Git checks to one process at a time
@@ -163,6 +164,7 @@ func Start(opts Options) (*Daemon, error) {
 		masker:       masker,
 		sinkMgr:      sinkMgr,
 		supMgr:       supMgr,
+		provisionDB:  db.Provision,
 		stopWorktree: supMgr.StopWorktree,
 		proxySrv:     proxySrv,
 		controlLn:    controlLn,

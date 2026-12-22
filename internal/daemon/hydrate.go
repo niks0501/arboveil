@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,13 +12,13 @@ import (
 
 	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/config"
+	"github.com/niks0501/arboveil/internal/daemon/internal/state"
 	"github.com/niks0501/arboveil/internal/db"
 	"github.com/niks0501/arboveil/internal/deps"
 	"github.com/niks0501/arboveil/internal/envfile"
 	"github.com/niks0501/arboveil/internal/gitwt"
 	"github.com/niks0501/arboveil/internal/proxy"
 	"github.com/niks0501/arboveil/internal/shell"
-	"github.com/niks0501/arboveil/internal/daemon/internal/state"
 	"github.com/niks0501/arboveil/internal/supervisor"
 )
 
@@ -74,6 +75,13 @@ func (d *Daemon) provision(ctx context.Context, wt *gitwt.Info, cfg *config.Conf
 		_ = os.MkdirAll(storagePath, 0o755)
 	}
 	opts := db.Options{MainRepoRoot: wt.MainRepoPath, WorktreeRoot: wt.WorktreePath, Project: cfg.Project, Slug: wt.Slug, Config: cfg.Database, MainEnv: mainEnv, CallerEnv: callerEnv}
+	var endpoint string
+	if !wt.IsMain {
+		endpoint, err = db.Endpoint(opts)
+		if err != nil {
+			return nil, err
+		}
+	}
 	var standby string
 	claimed := false
 	if !wt.IsMain && cfg.Database.Mode == "mysql" {
@@ -92,15 +100,32 @@ func (d *Daemon) provision(ctx context.Context, wt *gitwt.Info, cfg *config.Conf
 			}
 		}
 	}
-	_, _, plannedDBEnv := db.ResolveTarget(opts)
-	if claimed {
-		defer func() {
-			if claimed {
-				cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	plannedName, plannedPath, plannedDBEnv := db.ResolveTarget(opts)
+	// Each write gets its own deadline: migrations can outlast the caller.
+	saveLease := func() error {
+		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		saved, e := d.store.UpsertWorktree(writeCtx, *rec)
+		if e == nil {
+			rec = &saved
+		}
+		return e
+	}
+	if !wt.IsMain {
+		rec.DBMode, rec.DBName, rec.DBPath = cfg.Database.Mode, plannedName, plannedPath
+		rec.Source = &state.CleanupSource{StandbySlug: standby, Files: cfg.Env.Files, Key: cfg.Database.EnvKey, Endpoint: endpoint, ConfigPath: cfgPath, ExplicitDSN: cfg.Database.DSN != ""}
+		if plannedName != "" {
+			if err := saveLease(); err != nil {
+				if !claimed {
+					return nil, err
+				}
+				// Only an unrecorded claim still needs rollback. After commit,
+				// even an interrupted provision leaves the spare owned by the lease.
+				cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 				defer cancel()
-				_ = db.Drop(cleanup, opts, plannedDBEnv, "")
+				return nil, errors.Join(err, db.Drop(cleanup, opts, plannedName, plannedPath))
 			}
-		}()
+		}
 	}
 	rctx := envfile.RewriteContext{
 		WorktreeSlug:   wt.Slug,
@@ -133,7 +158,7 @@ func (d *Daemon) provision(ctx context.Context, wt *gitwt.Info, cfg *config.Conf
 	// Migration commands read the on-disk .env, so publish the isolated target before provisioning.
 	wtEnv := envfile.Load(wt.WorktreePath, cfg.Env.Files, d.masker)
 	opts.WorktreeEnv = wtEnv
-	dbRes, err := db.Provision(ctx, opts, false)
+	dbRes, err := d.provisionDB(ctx, opts, false)
 	if err != nil {
 		return nil, err
 	}
@@ -143,17 +168,9 @@ func (d *Daemon) provision(ctx context.Context, wt *gitwt.Info, cfg *config.Conf
 		rec.DBPath = dbRes.DBPath
 		rec.GoldenPath = dbRes.GoldenPath
 
-		endpoint, e := db.Endpoint(db.Options{Config: cfg.Database, MainEnv: mainEnv, Project: cfg.Project})
-		if e != nil {
-			return nil, e
+		if err := saveLease(); err != nil {
+			return nil, err
 		}
-		rec.Source = &state.CleanupSource{StandbySlug: standby, Files: cfg.Env.Files, Key: cfg.Database.EnvKey, Endpoint: endpoint, ConfigPath: cfgPath, ExplicitDSN: cfg.Database.DSN != ""}
-		saved, e := d.store.UpsertWorktree(ctx, *rec)
-		rec = &saved
-		if e != nil {
-			return nil, e
-		}
-		claimed = false
 		d.standbys.Refill(d.gitContext, opts)
 	}
 	wtEnv["ORIGIN"] = origin

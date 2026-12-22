@@ -1,0 +1,13 @@
+{
+  "id": "interrupted-database-setup",
+  "category": "Fixed",
+  "title": "Keep the same database after interrupted worktree setup",
+  "impact": "Arboveil records the database before creating it. A retry uses that database instead of taking another spare, and clean can find it even if setup never finished.",
+  "example": "Retry arboveil hydrate with the same settings. To change database mode after a failed first setup, run arboveil clean in the worktree first.",
+  "guide": "troubleshooting/",
+  "review": {
+    "limits": "This does not recover earlier orphaned databases or replay responses. The next edition drops the v0.2.1 warm-spare wording ‘Inspect the actual lease before retrying a lost reply.’ and ‘Review schema inputs, spare claims and lost-reply coverage.’",
+    "guideExemption": "The existing hydrate and clean commands are unchanged. The README describes the mode-change restriction."
+  },
+  "paths": ["README.md", "internal/daemon/daemon.go", "internal/daemon/hydrate.go", "internal/daemon/hydrate_interrupt_test.go", "internal/db/standby.go"]
+}
