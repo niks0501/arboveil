@@ -321,7 +321,7 @@ func (d *Daemon) remove(ctx context.Context, wt state.WorktreeRecord, orphan boo
 	}
 	d.standbys.CancelWorktree(wt.WorktreePath)
 	d.disarm(s)
-	s.cached = nil
+	s.forgetHydration()
 	s.running = [32]byte{}
 	if e = d.supMgr.StopWorktree(wt.WorktreePath); e != nil {
 		return nil, e

@@ -16,6 +16,7 @@ import (
 	"github.com/niks0501/arboveil/internal/db"
 	"github.com/niks0501/arboveil/internal/deps"
 	"github.com/niks0501/arboveil/internal/envfile"
+	"github.com/niks0501/arboveil/internal/fileinput"
 	"github.com/niks0501/arboveil/internal/gitwt"
 	"github.com/niks0501/arboveil/internal/proxy"
 	"github.com/niks0501/arboveil/internal/shell"
@@ -44,6 +45,10 @@ type Hydration struct {
 }
 
 func (d *Daemon) provision(ctx context.Context, wt *gitwt.Info, cfg *config.Config, cfgPath string, freshDeps bool, callerEnv []string) (*Hydration, error) {
+	return d.provisionTracked(ctx, wt, cfg, cfgPath, freshDeps, callerEnv, &fileinput.Snapshot{})
+}
+
+func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *config.Config, cfgPath string, freshDeps bool, callerEnv []string, inputs *fileinput.Snapshot) (*Hydration, error) {
 
 	for _, pair := range callerEnv {
 		if k, v, ok := strings.Cut(pair, "="); ok {
@@ -51,7 +56,10 @@ func (d *Daemon) provision(ctx context.Context, wt *gitwt.Info, cfg *config.Conf
 		}
 	}
 	// Read main .env early for DB credentials and register any secrets in the masker.
-	mainEnv := envfile.Load(wt.MainRepoPath, cfg.Env.Files, d.masker)
+	mainEnv, err := envfile.LoadTracked(wt.MainRepoPath, cfg.Env.Files, d.masker, inputs)
+	if err != nil {
+		return nil, fmt.Errorf("read main environment: %w", err)
+	}
 	proxyPort := d.meta.ProxyPort
 	rec, err := d.register(ctx, wt, cfg)
 	if err != nil {
@@ -65,7 +73,7 @@ func (d *Daemon) provision(ctx context.Context, wt *gitwt.Info, cfg *config.Conf
 	for name := range cfg.Services {
 		serviceOrigins[name] = fmt.Sprintf("http://%s.%s.%s.localhost:%d", name, wt.Slug, cfg.Project, proxyPort)
 	}
-	depRes, err := d.dependencies(wt, cfg, freshDeps, callerEnv)
+	depRes, err := d.dependencies(wt, cfg, freshDeps, callerEnv, inputs)
 	if err != nil {
 		return nil, err
 	}
@@ -150,14 +158,17 @@ func (d *Daemon) provision(ctx context.Context, wt *gitwt.Info, cfg *config.Conf
 			})
 			continue
 		}
-		er, err := envfile.IsolateFile(wt.MainRepoPath, wt.WorktreePath, rel, cfg, rctx, d.masker)
+		er, err := envfile.IsolateTracked(wt.MainRepoPath, wt.WorktreePath, rel, cfg, rctx, d.masker, inputs)
 		if err != nil {
 			return nil, aperr.Wrap(err, "ENV_ISOLATE_FAILED", fmt.Sprintf("failed to isolate %s: %v", rel, err), "check [env] settings in arboveil.toml")
 		}
 		envResults = append(envResults, er)
 	}
 	// Migration commands read the on-disk .env, so publish the isolated target before provisioning.
-	wtEnv := envfile.Load(wt.WorktreePath, cfg.Env.Files, d.masker)
+	wtEnv, err := envfile.LoadTracked(wt.WorktreePath, cfg.Env.Files, d.masker, inputs)
+	if err != nil {
+		return nil, fmt.Errorf("read worktree environment: %w", err)
+	}
 	opts.WorktreeEnv = wtEnv
 	dbRes, err := d.provisionDB(ctx, opts, false)
 	if err != nil {
@@ -296,10 +307,10 @@ func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Confi
 }
 
 // Keep publication and pinning atomic with respect to eviction, not migrations or readiness.
-func (d *Daemon) dependencies(wt *gitwt.Info, cfg *config.Config, freshDeps bool, callerEnv []string) (*deps.ProvisionResult, error) {
+func (d *Daemon) dependencies(wt *gitwt.Info, cfg *config.Config, freshDeps bool, callerEnv []string, inputs *fileinput.Snapshot) (*deps.ProvisionResult, error) {
 	d.pools.RLock()
 	defer d.pools.RUnlock()
-	depRes, err := deps.ProvisionWithEnv(d.opts.HomeDir, wt.MainRepoPath, wt.WorktreePath, cfg, freshDeps, callerEnv, d.standbys.CancelWorktree)
+	depRes, err := deps.ProvisionTracked(d.opts.HomeDir, wt.MainRepoPath, wt.WorktreePath, cfg, freshDeps, callerEnv, d.standbys.CancelWorktree, inputs)
 	if err != nil {
 		return nil, err
 	}

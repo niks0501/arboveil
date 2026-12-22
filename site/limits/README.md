@@ -15,6 +15,12 @@ For guide v3, review [parallel replies](../../README.md#parallel-check-replies-g
 
 For the first edition shipping `doctor --parallel`, map the command and flag to the [static review limits](../../README.md#troubleshooting-parallel-previews). A warning may reflect intentional sharing. Lexical paths cannot detect symlinks or junctions, and scripts can choose ports at runtime. Verify the actual service and target in each checkout. Missing `parallel_config` does not mean a clean result.
 
+## Unreleased setup reuse
+
+Retire `warm-stamps` in the first edition with content checks, not in archived releases. Omit both the warning (“Warm hydration checks file sizes and modification times, not every byte. A same-size change with a preserved timestamp can escape detection.”) and the workaround (“Review the lockfiles and install commands. Use hydrate --fresh-deps or up --fresh-deps when stamps cannot distinguish changes; the latter requests a restart.”).
+
+Verify [warm input comparisons](../../internal/daemon/content_test.go) and [daemon replacement](../../internal/cli/content_test.go). Document the cost of reading watched environment and dependency files in full. Describe the remaining size and time checks for directories, database and golden paths separately. Existing daemons retain their earlier behavior until replaced.
+
 ## Data API
 
 Import `{ limits, pins, reviews, fixes, hostChecks, commitment }` from `./limits/index.mjs`. The import performs no I/O. Treat the exported arrays as read-only. Text is plain text, not HTML.
