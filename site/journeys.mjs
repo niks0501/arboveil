@@ -234,8 +234,10 @@ try {
       assert((await results.count()) > 0);
       if (term === '--limit')
         assert.match(await results.first().getAttribute('href'), /reference\/#trace-limit$/);
-      await results.first().click();
-      assert(page.url().startsWith(base + 'v0.2.0/'));
+      await Promise.all([
+        page.waitForURL((url) => url.href.startsWith(base + 'v0.2.0/')),
+        results.first().click(),
+      ]);
       await page.reload();
       if (new URL(page.url()).hash)
         assert(
