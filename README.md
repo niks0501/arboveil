@@ -92,7 +92,7 @@ On NTFS, package junctions point to the read-only pool, never the main repositor
 - **Manual:** match your OS and CPU (amd64 or arm64), verify against `SHA256SUMS` at [GitHub Releases](https://github.com/niks0501/arboveil/releases), then extract. Replace only your manual copy when updating.
 - **Go:** `go install github.com/niks0501/arboveil/cmd/arboveil@latest` (requires Go as declared in `go.mod`).
 
-Fresh installs, upgrades from v0.1.0 to v0.2.0 and repeat updates passed with Scoop on Windows x64 and Homebrew on Ubuntu x64 and macOS ARM64. Other manager CPUs, permanent PATH, GUI launches and Gatekeeper remain unverified. Direct installer tests used real archives and staged scripts on all six targets.
+Fresh installs, upgrades from v0.2.0 to v0.2.2 and repeat updates passed with Scoop on Windows x64 and Homebrew on Ubuntu x64 and macOS ARM64 in [Native packages run 50976200733](https://github.com/niks0501/arboveil/actions/runs/50976200733). Pending: that run used the reviewed branch before merge; the main-branch run will replace it. Earlier checks at v0.2.0 covered the same routes. Other manager CPUs, permanent PATH, GUI launches and Gatekeeper remain unverified. Direct installer tests used real archives and staged scripts on all six targets.
 
 Check the install with `arboveil --version`. Binaries built from a git checkout report `dev`.
 
