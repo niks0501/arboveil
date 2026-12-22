@@ -221,7 +221,7 @@ block_live_keys = true
 
 Open [localhost:1355](http://localhost:1355/) to see worktrees, service names, preview states and inbox links. The page uses no JavaScript or external assets. Refresh for a new snapshot, or send `Accept: application/json` for the route list. `status --json` and `ls --json` include `preview_state`.
 
-After 15 minutes without preview traffic the daemon stops the worktree's service processes, keeping its routes, isolated database, `.env` and inbox. Set the top-level `idle_sleep` duration to `"0"` for background workers or clients using upstream ports directly. Open HTTP streams and WebSockets keep a preview awake; visiting the fleet or inbox does not. The next routed request waits for readiness. Concurrent requests share one startup, including WebSocket upgrades. A failed wake returns 503; retry after fixing the service. Run `up --restart` to apply new settings. Explicit `down`, `clean` and daemon shutdown disable automatic wake.
+After 15 minutes without preview traffic the daemon stops the worktree's service processes, keeping its routes, isolated database, `.env` and inbox. Set the top-level `idle_sleep` duration to `"0"` for background workers or clients using upstream ports directly. Open HTTP streams and WebSockets keep a preview awake; visiting the fleet or inbox does not. The next routed request waits for readiness. Concurrent requests share one startup, including WebSocket upgrades. A failed wake returns 503; retry after fixing the service. If a sleep fails partway, the next routed request checks the services and restarts any that stopped. Run `up --restart` to apply new settings. Explicit `down`, `clean` and daemon shutdown disable automatic wake.
 
 ### MySQL and MariaDB
 
