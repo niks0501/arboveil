@@ -7705,8 +7705,46 @@
       ]
     }
   ],
-  "fixes": [],
-  "retired": {},
+  "fixes": [
+    {
+      "key": "interrupted-database-setup",
+      "commit": "3bd9d8407ad021964e47c11c3b0bf62e107b5309",
+      "evidence": [
+        "internal/daemon/hydrate.go",
+        "internal/daemon/hydrate_interrupt_test.go",
+        "internal/db/standby.go"
+      ],
+      "version": "v0.2.2",
+      "developmentOnly": false
+    },
+    {
+      "key": "preview-sleep-recovery",
+      "commit": "a9fa4fc1a755fd31276595020be944e6d720e4b8",
+      "evidence": [
+        "internal/daemon/preview.go",
+        "internal/daemon/preview_sleep_test.go"
+      ],
+      "version": "v0.2.2",
+      "developmentOnly": false
+    },
+    {
+      "key": "setup-content-hashing",
+      "commit": "542f082d14d48ae66eb945f86287b2509dd7d491",
+      "evidence": [
+        "internal/daemon/session.go",
+        "internal/fileinput/snapshot.go",
+        "internal/daemon/content_test.go",
+        "internal/cli/content_test.go"
+      ],
+      "version": "v0.2.2",
+      "developmentOnly": false
+    }
+  ],
+  "retired": {
+    "interrupted-database-setup": "Fixed in v0.2.2: the daemon records the database lease before creating the database, so a retry reuses it and clean can find it. warm-spare keeps the remaining limit for databases orphaned before this fix.",
+    "preview-sleep-recovery": "Fixed in v0.2.2: a routed request after an incomplete sleep checks the services and reuses or restarts them. wake keeps the remaining 503 WAKE_FAILED retry behavior.",
+    "setup-content-hashing": "Fixed in v0.2.2: warm hydration compares the bytes of watched environment files, lockfiles and the worktree dependency manifest. warm-stamps keeps the remaining size and time checks for directory, database and golden-file inputs."
+  },
   "notes": {
     "summary": "Keeps setup reuse exact, keeps the same database after an interrupted setup, recovers previews after a failed sleep, and adds the npm install route.",
     "upgrade": "No action is required. Retry arboveil hydrate with the same settings after an interrupted setup. To change database mode after a failed first setup, run arboveil clean in the worktree first. If hydrate stops because a required environment file, lockfile or dependency manifest cannot be read, restore access to it and run hydrate again.",
@@ -7776,5 +7814,6 @@
         "guide": ""
       }
     ]
-  }
+  },
+  "sums": "f87e07a3dcfa0eec8375f1833dd83aa4f27542720096fdaccc8f7ca38757b7e0  arboveil_0.2.2_darwin_amd64.tar.gz\n86382caaa4a28dd73fb4ba3ca3e64045d60281daaaaf488e590a165cebf7ef34  arboveil_0.2.2_darwin_arm64.tar.gz\n265a84b882d912842ba2d8a2b0680006f88fef355bcad97f0fcaef9b6438b15e  arboveil_0.2.2_linux_amd64.tar.gz\nca8720049d7c001528e7db22ce802e127418adeef7ed176f77146eb558cae06e  arboveil_0.2.2_linux_arm64.tar.gz\n88e788509b9cc36923d5fb50887c981a36613ec8bc2830d73566bd98d7a03a49  arboveil_0.2.2_windows_amd64.zip\n81dc10d71df39732e79d82ed17a346687c84d24d124a797aa8c63007ae182c84  arboveil_0.2.2_windows_arm64.zip\n"
 }

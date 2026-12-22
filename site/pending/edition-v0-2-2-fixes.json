@@ -1,0 +1,13 @@
+{
+  "id": "edition-v0-2-2-fixes",
+  "category": "Maintenance",
+  "title": "Record the v0.2.2 fixes and checksums in the documentation",
+  "impact": "Runtime behavior is unchanged. The v0.2.1 limits now list interrupted database setup, failed preview sleep and timestamp-only setup checks as known issues first fixed in v0.2.2, and the v0.2.2 edition links each fix to its change. The documentation build can now publish v0.2.2 with its verified archive checksums and install commands.",
+  "example": "Open the v0.2.1 limits page and follow First fixed in v0.2.2 on the interrupted database setup entry.",
+  "guide": "",
+  "review": {
+    "limits": "The tag keeps its original edition file, so main carries reviewed errata for both editions. The new v0.2.1 entries describe the defects from the fix commits and their notes; they were not reproduced on a v0.2.1 build. The checksum digest and publication time come from the published v0.2.2 release.",
+    "guideExemption": "Adds data for the existing renderer; the guide templates, CLI and installers are unchanged."
+  },
+  "paths": ["site/editions/v0.2.1.json", "site/editions/v0.2.2.json", "site/automation/review.json"]
+}
