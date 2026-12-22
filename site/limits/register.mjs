@@ -228,7 +228,7 @@ export const historical = [
 
 export const baseline = [
   entry('older-feeds', 'Distribution', unverified, install, 'version', ['docs/packaging/README.md', release],
-    'The public Scoop and Homebrew manifests name 0.2.2 and match the v0.2.2 SHA256SUMS on the December 22, 2026 check. Installs from these feeds were tested at 0.2.0: fresh installs, upgrades from v0.1.0 to v0.2.0 and repeat updates with Scoop on Windows x64 and Homebrew on Ubuntu x64 and macOS ARM64. Installs at 0.2.2, other manager CPUs, permanent PATH, GUI launches and Gatekeeper remain unverified.',
+    'The public Scoop and Homebrew manifests name 0.2.2 and match the v0.2.2 SHA256SUMS on the December 22, 2026 check. Native packages run 50976200733 on the reviewed branch passed fresh installs and upgrades from 0.2.0 to 0.2.2 with Scoop on Windows x64 and Homebrew on Ubuntu x64 and macOS ARM64. Pending: that run came before merge, so the main-branch run will replace it. Other manager CPUs, permanent PATH, GUI launches and Gatekeeper remain unverified.',
     'Keep the original method and check arboveil --version. Direct installer tests used staged scripts with real archives on all six targets. Hashes are not signatures; a matching checksum does not prove an install.',
     'Recheck both public manifests, download URLs and checksums at launch and every refresh.'),
   entry('npm', 'Distribution', unverified, install, 'version', [release, 'npm/scripts/build-packages.mjs'],

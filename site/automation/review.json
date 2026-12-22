@@ -679,9 +679,9 @@
     {
       "version": "v0.2.0",
       "path": "limits/register.mjs",
-      "blob": "44bba8291ab3a678d539189af2e9b7ba0820f1a0",
-      "reason": "Replace the untested-manager warning with the verified native matrix and remaining gaps, list the verified npm route at 0.2.2, and name 0.2.2 for the public Scoop and Homebrew feeds.",
-      "evidence": "Reviewed channels plus GitHub Actions runs 50520236567 (native packages) and 50521024019 (staged direct installers); the Release run 50963033024 that published the seven @niks0501 packages at 0.2.2, a disposable Windows x64 npm install that printed 0.2.2, and the launcher and six platform packages answering 200 at 0.2.2 on December 22, 2026. The public Scoop and Homebrew feeds name 0.2.2 and match the v0.2.2 SHA256SUMS on December 22, 2026."
+      "blob": "5b6e8862055900ffe8ded298edccfb9022bae9bd",
+      "reason": "Replace the untested-manager warning with the verified native matrix and remaining gaps, list the verified npm route at 0.2.2, name 0.2.2 for the public Scoop and Homebrew feeds, and record the v0.2.2 native package run on Ubuntu x64, Windows x64 and macOS ARM64 as pending until the main-branch run.",
+      "evidence": "Reviewed channels plus GitHub Actions runs 50520236567 (native packages) and 50521024019 (staged direct installers); the Release run 50963033024 that published the seven @niks0501 packages at 0.2.2, a disposable Windows x64 npm install that printed 0.2.2, and the launcher and six platform packages answering 200 at 0.2.2 on December 22, 2026. The public Scoop and Homebrew feeds name 0.2.2 and match the v0.2.2 SHA256SUMS on December 22, 2026. Native packages run 50976200733 on the pull request branch passed all six jobs at 0.2.2 (fresh and upgrade from 0.2.0), printing arboveil 0.2.2 on linux/amd64, windows/amd64 and darwin/arm64."
     }
   ]
 }
