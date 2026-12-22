@@ -112,9 +112,10 @@ func (d *Daemon) provision(ctx context.Context, wt *gitwt.Info, cfg *config.Conf
 		return e
 	}
 	if !wt.IsMain {
-		rec.DBMode, rec.DBName, rec.DBPath = cfg.Database.Mode, plannedName, plannedPath
 		rec.Source = &state.CleanupSource{StandbySlug: standby, Files: cfg.Env.Files, Key: cfg.Database.EnvKey, Endpoint: endpoint, ConfigPath: cfgPath, ExplicitDSN: cfg.Database.DSN != ""}
-		if plannedName != "" {
+		// A failed retry with edited settings must not redirect cleanup.
+		if rec.DBName == "" && plannedName != "" {
+			rec.DBMode, rec.DBName, rec.DBPath = cfg.Database.Mode, plannedName, plannedPath
 			if err := saveLease(); err != nil {
 				if !claimed {
 					return nil, err
