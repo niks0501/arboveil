@@ -679,9 +679,9 @@
     {
       "version": "v0.2.0",
       "path": "limits/register.mjs",
-      "blob": "eb2a2d3bfd5a8371587167166b90e14c989cba5a",
-      "reason": "Replace the untested-manager warning with the verified native matrix and remaining gaps, and list the verified npm route at 0.2.2.",
-      "evidence": "Reviewed channels plus GitHub Actions runs 50520236567 (native packages) and 50521024019 (staged direct installers); the Release run 50963033024 that published the seven @niks0501 packages at 0.2.2, a disposable Windows x64 npm install that printed 0.2.2, and the launcher and six platform packages answering 200 at 0.2.2 on December 22, 2026."
+      "blob": "44bba8291ab3a678d539189af2e9b7ba0820f1a0",
+      "reason": "Replace the untested-manager warning with the verified native matrix and remaining gaps, list the verified npm route at 0.2.2, and name 0.2.2 for the public Scoop and Homebrew feeds.",
+      "evidence": "Reviewed channels plus GitHub Actions runs 50520236567 (native packages) and 50521024019 (staged direct installers); the Release run 50963033024 that published the seven @niks0501 packages at 0.2.2, a disposable Windows x64 npm install that printed 0.2.2, and the launcher and six platform packages answering 200 at 0.2.2 on December 22, 2026. The public Scoop and Homebrew feeds name 0.2.2 and match the v0.2.2 SHA256SUMS on December 22, 2026."
     }
   ]
 }
