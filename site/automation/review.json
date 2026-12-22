@@ -656,9 +656,9 @@
     }
   },
   "channels": {
-    "version": "v0.2.1",
-    "scoop": "049d3356ee80dad727ed8377ab96f365ceee8f3afd9861bcef760ed83b25c9f4",
-    "homebrew": "58ed7bff2df9cdd1406ccead29efdb0f40bb08240f1b30f3df9f4af1d94a2763",
+    "version": "v0.2.2",
+    "scoop": "5e8170b6f9afadbefc129dfa91ed5235437648c5d9f5a762d5abc63c8e805daf",
+    "homebrew": "be562d92f4ca0bb6679d671728d6955114bd0290c49c4c57297857d1f5a058f9",
     "npm": [200, 200, 200, 200, 200, 200, 200]
   },
   "errata": [
@@ -679,9 +679,9 @@
     {
       "version": "v0.2.0",
       "path": "limits/register.mjs",
-      "blob": "eb2a2d3bfd5a8371587167166b90e14c989cba5a",
-      "reason": "Replace the untested-manager warning with the verified native matrix and remaining gaps, and list the verified npm route at 0.2.2.",
-      "evidence": "Reviewed channels plus GitHub Actions runs 50520236567 (native packages) and 50521024019 (staged direct installers); the Release run 50963033024 that published the seven @niks0501 packages at 0.2.2, a disposable Windows x64 npm install that printed 0.2.2, and the launcher and six platform packages answering 200 at 0.2.2 on December 22, 2026."
+      "blob": "44bba8291ab3a678d539189af2e9b7ba0820f1a0",
+      "reason": "Replace the untested-manager warning with the verified native matrix and remaining gaps, list the verified npm route at 0.2.2, and name 0.2.2 for the public Scoop and Homebrew feeds.",
+      "evidence": "Reviewed channels plus GitHub Actions runs 50520236567 (native packages) and 50521024019 (staged direct installers); the Release run 50963033024 that published the seven @niks0501 packages at 0.2.2, a disposable Windows x64 npm install that printed 0.2.2, and the launcher and six platform packages answering 200 at 0.2.2 on December 22, 2026. The public Scoop and Homebrew feeds name 0.2.2 and match the v0.2.2 SHA256SUMS on December 22, 2026."
     }
   ]
 }
