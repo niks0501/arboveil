@@ -656,9 +656,9 @@
     }
   },
   "channels": {
-    "version": "v0.2.1",
-    "scoop": "049d3356ee80dad727ed8377ab96f365ceee8f3afd9861bcef760ed83b25c9f4",
-    "homebrew": "58ed7bff2df9cdd1406ccead29efdb0f40bb08240f1b30f3df9f4af1d94a2763",
+    "version": "v0.2.2",
+    "scoop": "5e8170b6f9afadbefc129dfa91ed5235437648c5d9f5a762d5abc63c8e805daf",
+    "homebrew": "be562d92f4ca0bb6679d671728d6955114bd0290c49c4c57297857d1f5a058f9",
     "npm": [200, 200, 200, 200, 200, 200, 200]
   },
   "errata": [

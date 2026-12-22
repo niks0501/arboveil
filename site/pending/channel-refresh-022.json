@@ -1,0 +1,18 @@
+{
+  "id": "channel-refresh-022",
+  "category": "Packaging",
+  "title": "Point the Scoop and Homebrew channels at v0.2.2",
+  "impact": "Runtime behavior is unchanged. The public Scoop and Homebrew manifests now name the v0.2.2 archives, and their checksums match the v0.2.2 SHA256SUMS. npm already answered 200 at 0.2.2 for all seven packages. Installs at 0.2.2 through Scoop or Homebrew are not yet tested.",
+  "example": "Run scoop install arboveil or brew install niks0501/arboveil/arboveil, then arboveil --version. Confirm the output names 0.2.2 before relying on it.",
+  "guide": "install/",
+  "review": {
+    "limits": "Matching URLs and checksums are not an installation test. Scoop and Homebrew installs at 0.2.2 remain unverified until the install check runs.",
+    "guideExemption": "The install page reads the reviewed channel digests and the shared limits register; the CLI, installers and published guides are unchanged."
+  },
+  "paths": [
+    "site/automation/review.json",
+    "site/limits/register.mjs",
+    "docs/packaging/scoop/arboveil.json",
+    "docs/packaging/homebrew/arboveil.rb"
+  ]
+}
