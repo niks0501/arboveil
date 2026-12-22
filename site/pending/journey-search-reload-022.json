@@ -1,0 +1,13 @@
+{
+  "id": "journey-search-reload-022",
+  "category": "Testing",
+  "title": "Wait for search result navigation in the site journey",
+  "impact": "Runtime behavior is unchanged. The site's end-to-end journey now waits for the search result navigation to finish before it reloads the page, so a reload can no longer start while the new document is still loading.",
+  "example": "Run npm run journeys in site and confirm it completes with exit code 0.",
+  "guide": "",
+  "review": {
+    "limits": "The journey checks the published site only; it does not change any shipped behavior or limit.",
+    "guideExemption": "A test-harness change with no reader-visible behavior; the guides and the shared limits register are unchanged."
+  },
+  "paths": ["site/journeys.mjs"]
+}
