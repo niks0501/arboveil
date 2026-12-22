@@ -1,0 +1,13 @@
+{
+  "id": "release-record-022",
+  "category": "Maintenance",
+  "title": "Record the published v0.2.2 release digests",
+  "impact": "Runtime behavior is unchanged. The v0.2.2 review lock gains its published body digest, and the npm install sentence and npm register line now cite the 0.2.2 check. The shared release record stays pending until the documentation run publishes the new stable.",
+  "example": "Inspect site/automation/review.json under releases.v0.2.2 for publishedAt, body and sums.",
+  "guide": "",
+  "review": {
+    "limits": "The npm entry stays unverified on platforms other than Windows x64 and on permanent PATH. The register and README cite only the 0.2.2 check made December 22, 2026.",
+    "guideExemption": "Records already published release facts and the npm check; the CLI, installers and published guides are unchanged."
+  },
+  "paths": ["site/automation/review.json", "site/limits/register.mjs", "README.md"]
+}
