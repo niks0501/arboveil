@@ -1,0 +1,19 @@
+{
+  "id": "short-install-commands",
+  "category": "Documentation",
+  "title": "Show only Scoop, Homebrew and npm on current install pages",
+  "impact": "Runtime behavior and hosted installer files are unchanged. Current and latest stable website install pages now show only Scoop, Homebrew and npm commands without long PowerShell or POSIX shell bootstrap commands or manual archive sections. Older pinned edition pages retain their original direct-script and manual archive instructions.",
+  "example": "Open /arboveil/docs/install/ or /arboveil/v0.2.2/docs/install/ and confirm only Scoop, Homebrew and npm appear.",
+  "guide": "install/",
+  "review": {
+    "limits": "Users without Scoop, Homebrew or Node.js lose a documented standalone install command on the current website install page. Hosted installer scripts and release archives remain available for existing links, and older pinned edition pages keep them. Root README prose still mentions checked shell/PowerShell commands separately."
+  },
+  "paths": [
+    "site/src/Install.astro",
+    "site/src/Guides.astro",
+    "site/README.md",
+    "site/installers/journey.mjs",
+    "site/journeys.mjs",
+    "site/automation/review.json"
+  ]
+}
