@@ -1,12 +1,12 @@
 ---
 import Install from './Install.astro';
-import { repo, slug } from './model.mjs';
-const { stable, edition } = Astro.props;
+import { repo, slug, stable as latest } from './model.mjs';
+const { stable, edition, root, docs, topic, prefix } = Astro.props;
+const historical = Boolean(prefix && stable !== latest);
 const { sample, release, downloads, hostChecks } = edition;
 import { marked } from 'marked';
 import agentText from './agents.md?raw';
 import helpText from './troubleshooting.md?raw';
-const { root, docs, topic } = Astro.props;
 const ref = docs + 'reference/',
   url = repo + '/releases/download/' + stable + '/';
 const platform = { darwin: 'macOS', windows: 'Windows', linux: 'Linux' };
@@ -101,53 +101,57 @@ const rendered = marked.parse(text).replace(/<h2>(.*?)<\/h2>/g, (_, s) => `<h2 i
 ) : topic === 'install/' ? (
   <>
     <Install {...Astro.props} />
-    <h2 id="archives">Manual archives</h2>
-    <p>For manual updates, verify the new download first, stop Arboveil and replace only your previous manual binary.</p>
-    <p>
-      Six GitHub builds for {stable}. Check your OS and processor in system settings. Choose amd64 for Intel
-      or AMD x64, arm64 for Apple silicon or Windows and Linux on ARM64.
-    </p>
-    <div class="filters js" id="filters">
-      {[
-        ['os', platform],
-        ['cpu', { amd64: 'amd64', arm64: 'arm64' }],
-      ].map(([key, values]) => (
-        <label>
-          {key === 'os' ? 'Operating system' : 'CPU'}
-          <select name={key}>
-            <option value="">All</option>
-            {Object.entries(values).map(([v, label]) => (
-              <option value={v}>{label}</option>
-            ))}
-          </select>
-        </label>
-      ))}
-      <button>Reset</button>
-    </div>
-    <p role="status" id="count"></p>
-    <a href={url + 'SHA256SUMS'}>Download SHA256SUMS ↗</a>
-    {downloads.map((d) => (
-      <article data-filter="archive" data-os={d.os} data-cpu={d.cpu}>
-        <h2 id={d.os + '-' + d.cpu}>
-          {platform[d.os]} · {d.cpu}
-        </h2>
-        <a href={url + d.name}>{d.name} ↓</a>
+    {historical && (
+      <>
+        <h2 id="archives">Manual archives</h2>
+        <p>For manual updates, verify the new download first, stop Arboveil and replace only your previous manual binary.</p>
         <p>
-          <code>{d.hash}</code>
+          Six GitHub builds for {stable}. Check your OS and processor in system settings. Choose amd64 for Intel
+          or AMD x64, arm64 for Apple silicon or Windows and Linux on ARM64.
         </p>
-        <pre
-          data-copy
-        >{d.os==='windows'?`Get-FileHash -Algorithm SHA256 .\\${d.name}`:`${d.os==='darwin'?'shasum -a 256':'sha256sum'} ${d.name}`}</pre>
-      </article>
-    ))}
-    <h2 id="verify">Check before first use</h2>
-    <p>
-      Run the checksum command in Downloads (PowerShell on Windows). Match all 64 hexadecimal characters to
-      the line for your archive in SHA256SUMS. Stop on a mismatch. Extract the ZIP or tar.gz and put the
-      binary in a directory on PATH.
-    </p>
-    <pre data-copy>arboveil --version</pre>
-    <p>Expect {stable.slice(1)} and your platform. If different, check which binary your shell finds first.</p>
+        <div class="filters js" id="filters">
+          {[
+            ['os', platform],
+            ['cpu', { amd64: 'amd64', arm64: 'arm64' }],
+          ].map(([key, values]) => (
+            <label>
+              {key === 'os' ? 'Operating system' : 'CPU'}
+              <select name={key}>
+                <option value="">All</option>
+                {Object.entries(values).map(([v, label]) => (
+                  <option value={v}>{label}</option>
+                ))}
+              </select>
+            </label>
+          ))}
+          <button>Reset</button>
+        </div>
+        <p role="status" id="count"></p>
+        <a href={url + 'SHA256SUMS'}>Download SHA256SUMS ↗</a>
+        {downloads.map((d) => (
+          <article data-filter="archive" data-os={d.os} data-cpu={d.cpu}>
+            <h2 id={d.os + '-' + d.cpu}>
+              {platform[d.os]} · {d.cpu}
+            </h2>
+            <a href={url + d.name}>{d.name} ↓</a>
+            <p>
+              <code>{d.hash}</code>
+            </p>
+            <pre
+              data-copy
+            >{d.os==='windows'?`Get-FileHash -Algorithm SHA256 .\\${d.name}`:`${d.os==='darwin'?'shasum -a 256':'sha256sum'} ${d.name}`}</pre>
+          </article>
+        ))}
+        <h2 id="verify">Check before first use</h2>
+        <p>
+          Run the checksum command in Downloads (PowerShell on Windows). Match all 64 hexadecimal characters to
+          the line for your archive in SHA256SUMS. Stop on a mismatch. Extract the ZIP or tar.gz and put the
+          binary in a directory on PATH.
+        </p>
+        <pre data-copy>arboveil --version</pre>
+        <p>Expect {stable.slice(1)} and your platform. If different, check which binary your shell finds first.</p>
+      </>
+    )}
     <a href={docs}>Start the sample →</a>
   </>
 ) : topic === 'guides/' ? (

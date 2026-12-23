@@ -111,6 +111,9 @@ try {
     await page.reload();
     await el('.action').click();
     assert.equal(page.url(), base + 'docs/install/');
+    assert.equal(await el('#powershell, #shell, #archives').count(), 0);
+    await shot('install');
+    await open('v0.2.1/docs/install/');
     for (const os of ['windows', 'darwin', 'linux'])
       for (const cpu of ['amd64', 'arm64']) {
         await el('[name=os]').selectOption(os);
@@ -118,7 +121,6 @@ try {
         assert.equal(await el('article:visible').count(), 1);
         assert((await el('article:visible > a').textContent()).includes(`${os}_${cpu}`));
       }
-    await shot('install');
     for (const [name, path] of Object.entries({
       quickstart: '',
       cleanup: '#cleanup',
@@ -269,7 +271,8 @@ try {
   const plain = await browser.newPage({ javaScriptEnabled: false, viewport: { width: 340, height: 760 } });
   for (const [path, selector, count] of [
     ['', '[data-run]', 6],
-    ['docs/install/', 'article', 6],
+    ['docs/install/', '.command', 8],
+    ['v0.2.1/docs/install/', 'article', 6],
     ['docs/whats-new/', 'article', totalChanges],
     ['docs/search/', '.tiles a', 10],
   ]) {
