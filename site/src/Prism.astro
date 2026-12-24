@@ -1,0 +1,36 @@
+---
+// One glass prism per worktree. `id` keeps the gradient ids unique on the page.
+const { id, tone = '', label } = Astro.props;
+const stop = (offset, color, opacity) => ({ offset, style: `stop-color:var(${color});stop-opacity:${opacity}` });
+const gradients = [
+  ['l', 0, 0, 0.4, 1, [stop(0, '--c', 0.34), stop(0.55, '--c', 0.1), stop(1, '--c', 0.28)]],
+  ['r', 1, 0, 0.3, 1, [stop(0, '--c', 0.14), stop(0.6, '--c', 0.26), stop(1, '--c', 0.1)]],
+  ['s', 0, 0, 1, 1, [stop(0, '--shine', 0.55), stop(1, '--shine', 0.03)]],
+];
+const fill = (key) => `url(#${id}-${key})`;
+---
+
+<svg class:list={['prism', tone]} viewBox="0 0 150 300" role={label ? 'img' : undefined} aria-label={label} aria-hidden={label ? undefined : 'true'}>
+  <defs>
+    {gradients.map(([key, x1, y1, x2, y2, stops]) => (
+      <linearGradient id={`${id}-${key}`} x1={x1} y1={y1} x2={x2} y2={y2}>
+        {stops.map((s) => <stop offset={s.offset} style={s.style} />)}
+      </linearGradient>
+    ))}
+  </defs>
+  <g class="glass">
+    <path d="M10 38 75 74V294L10 258Z" fill={fill('l')} />
+    <path d="M140 38 75 74V294L140 258Z" fill={fill('r')} />
+    <path d="M75 4 140 38 75 74 10 38Z" fill={fill('s')} />
+    <path d="M10 122 46 74 46 58 10 38ZM10 230 75 150V188L10 254Z" fill={fill('s')} opacity=".42" />
+    <path d="M106 57 122 48V250L106 259Z" fill={fill('s')} opacity=".3" />
+  </g>
+  <path class="in" d="M10 258 75 224 140 258M75 224V294M10 38 75 74 140 38M75 74V96" />
+  <path class="halo" d="M75 294V122" />
+  <path class="stem" d="M75 296V118" />
+  <path class="core" d="M75 296V118" />
+  <circle class="ball" cx="75" cy="112" r="14" />
+  <circle class="eye" cx="75" cy="112" r="7" />
+  <path class="edge" d="M75 4 140 38V258L75 294 10 258V38Z" />
+  <path class="hi" d="M16 40.5 72 11" />
+</svg>

@@ -1,4 +1,5 @@
 import { checkInstall } from './installers/journey.mjs';
+import { checkHome } from './design/journey.mjs';
 import { chromium } from 'playwright';
 import { AxeBuilder } from '@axe-core/playwright';
 import { preview } from 'astro';
@@ -81,21 +82,21 @@ try {
     }
     if (width === 1280) {
       const sceneBox = await el('.scenes').boundingBox();
-      const cmdBox = await el('[data-run]:visible .run-cmd').boundingBox();
-      const detailBox = await el('[data-run]:visible .run-detail').boundingBox();
+      const hitBox = await el('#lab .hit:visible').boundingBox();
       assert(sceneBox && sceneBox.y + sceneBox.height <= 960, 'Request controls fit above the fold at 1280x960');
-      assert(cmdBox && detailBox && detailBox.y + detailBox.height <= 960, 'Command and result fit above the fold at 1280x960');
+      assert(hitBox && hitBox.y + hitBox.height <= 960, 'The result fits above the fold at 1280x960');
     }
-    await el('[data-mode=shared]').click();
-    assert(await el('#shared').isVisible());
-    await el('#lab').evaluate((e) => e.scrollIntoView());
+    // Links shared before the redesign still open the shared-port comparison.
+    await open('?mode=shared');
+    await page.waitForFunction(() => Math.abs(document.querySelector('#separate').getBoundingClientRect().top) < 120);
     await shot('collision');
-    await el('#separate').click();
+    await open('');
     for (const run of lab) {
       await el(`[data-branch=${run.branch}]`).click();
       await el(`[data-scene=${run.scene}]`).click();
       const visible = el('[data-run]:visible');
       assert.equal(await visible.count(), 1);
+      await visible.locator('summary').click();
       assert((await visible.innerText()).includes(run.command));
       assert((await visible.innerText()).includes(run.field));
       assert.equal(await el(`[data-branch=${run.peer}] .response`).textContent(), '200 /health');
@@ -105,11 +106,11 @@ try {
       );
       await shot(run.branch + '-' + run.scene);
     }
-    await el('.primary').click();
+    await el('.action').click();
     assert.equal(page.url(), base + 'docs/');
     await page.goBack();
     await page.reload();
-    await el('.action').click();
+    await el('.primary').click();
     assert.equal(page.url(), base + 'docs/install/');
     assert.equal(await el('#powershell, #shell, #archives').count(), 0);
     await shot('install');
@@ -268,6 +269,7 @@ try {
     await context.close();
   }
   await checkInstall(browser, base, stable, guides[stable].installers);
+  await checkHome(browser, base);
   const plain = await browser.newPage({ javaScriptEnabled: false, viewport: { width: 340, height: 760 } });
   for (const [path, selector, count] of [
     ['', '[data-run]', 6],

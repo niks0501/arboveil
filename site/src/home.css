@@ -1,0 +1,1183 @@
+/* The home page. It beats the generic rules in style.css because those sit in a layer. */
+.home {
+  --gutter: max(20px, calc(50% - 540px));
+  --chapter-gap: clamp(88px, 13vw, 144px);
+  font: 400 17px/1.55 var(--face);
+}
+/* The hero starts under the floating bar. */
+body:has(.frame.home) .site-header {
+  margin-bottom: calc(-52px - var(--nav-offset));
+}
+/* Without JavaScript the narrow bar wraps and keeps its own height. */
+@media (max-width: 940px) {
+  :root:not(.enhanced) body:has(.frame.home) .site-header {
+    margin-bottom: 0;
+  }
+}
+.home :where(h1, h2, h3, p, ul, ol, dl, dd, li, figure, pre) {
+  margin: 0;
+  padding: 0;
+}
+.home :where(ul, ol) {
+  list-style: none;
+}
+.home :where(p, li) {
+  max-width: none;
+  color: inherit;
+}
+.home :where(h1, h2, h3) {
+  color: var(--fg);
+  text-wrap: balance;
+}
+.home h2 {
+  font: 700 clamp(32px, 5vw, 60px)/1.06 var(--face);
+  letter-spacing: -0.032em;
+}
+.home h3 {
+  font: 650 clamp(22px, 2.6vw, 28px)/1.2 var(--face);
+  letter-spacing: -0.02em;
+}
+.home :where(button) {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.home :focus-visible {
+  outline: 3px solid var(--cyan);
+  outline-offset: 3px;
+}
+.home ::selection {
+  background: var(--action);
+  color: var(--on-action);
+}
+.home code,
+.home .mono {
+  font-family: var(--mono);
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+  color: inherit;
+  background: none;
+  padding: 0;
+}
+.home .say {
+  font: 400 clamp(18px, 2vw, 21px)/1.48 var(--face);
+  color: var(--muted);
+  text-wrap: pretty;
+  max-width: 34em;
+}
+.home .small {
+  font: 400 14px/1.45 var(--face);
+  color: var(--muted);
+}
+.home .ok {
+  color: var(--mint);
+}
+.home .bad {
+  color: var(--bad);
+}
+.home .more {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  font: 650 17px/1.4 var(--face);
+  text-decoration: none;
+}
+.home .more:hover {
+  text-decoration: underline;
+}
+.home .more svg.i {
+  width: 16px;
+  height: 16px;
+}
+.home .fill:hover {
+  color: var(--on-action-hover);
+}
+
+/* 1. Opening */
+.hero {
+  min-height: 100vh;
+  min-height: 100svh;
+  padding: clamp(80px, 10.8vh, 128px) 20px 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+.home .hero h1 {
+  margin: 0;
+  font: 700 clamp(38px, min(7vw, 8.7vh), 88px)/1.03 var(--face);
+  letter-spacing: -0.037em;
+}
+.hero h1 span {
+  display: block;
+}
+.home .hero .say {
+  margin-top: clamp(10px, 1.8vh, 20px);
+  max-width: 32em;
+}
+.hero .acts,
+.last .acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px 24px;
+  margin-top: clamp(10px, 1.8vh, 22px);
+}
+.stage {
+  flex: 1 0 auto;
+  width: 100%;
+  max-width: 860px;
+  margin-top: clamp(8px, 1.6vh, 24px);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+.trio {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
+}
+.cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.home .pick {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  padding: 6px 14px;
+  border-radius: 18px;
+  transition: background var(--move);
+}
+.home button.pick:hover {
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+}
+:root:not(.enhanced) .home button.pick {
+  pointer-events: none;
+}
+.pick b {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 650 clamp(22px, 2.6vw, 28px)/1.2 var(--face);
+  letter-spacing: -0.02em;
+}
+.pick b::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 9px;
+  box-shadow: inset 0 0 0 1.5px var(--wire);
+}
+.pick[aria-pressed='true'] b::after {
+  background: var(--fg);
+  box-shadow: none;
+}
+.cell.next .pick b::after {
+  display: none;
+}
+.pick .response {
+  font: 650 14px/1.4 var(--mono);
+  color: var(--mint);
+}
+.pick .response.bad {
+  color: var(--bad);
+}
+.pick .ad {
+  font: 400 12.5px/1.4 var(--mono);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.cell.next b,
+.cell.next .response {
+  color: var(--muted);
+}
+.cell.next .response {
+  font-weight: 400;
+}
+
+.prism {
+  --c: var(--cyan);
+  --beam: var(--beam-a);
+  display: block;
+  height: clamp(140px, 20vh, 280px);
+  width: auto;
+  aspect-ratio: 1 / 2;
+  overflow: visible;
+}
+.prism.b {
+  --c: var(--mint);
+  --beam: var(--beam-b);
+}
+.prism.n {
+  --c: var(--wire);
+  --beam: var(--wire);
+}
+.prism.bad {
+  --c: var(--bad);
+  --beam: var(--bad);
+  color: inherit;
+}
+.prism * {
+  transition:
+    fill 420ms ease-out,
+    stroke 420ms ease-out,
+    opacity 700ms ease-out,
+    stop-color 420ms ease-out;
+}
+.prism .edge {
+  fill: none;
+  stroke: var(--c);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+.prism .in {
+  fill: none;
+  stroke: var(--c);
+  stroke-width: 1;
+  opacity: 0.42;
+}
+.prism .hi {
+  fill: none;
+  stroke: var(--shine);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  opacity: 0.85;
+}
+.prism .stem {
+  fill: none;
+  stroke: var(--c);
+  stroke-width: 7;
+  stroke-linecap: round;
+}
+.prism .core {
+  stroke: var(--beam);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+.prism .halo {
+  stroke: var(--beam);
+  stroke-width: 26;
+  stroke-linecap: round;
+  opacity: 0.34;
+  filter: blur(11px);
+}
+.prism .ball {
+  fill: var(--c);
+}
+.prism .eye {
+  fill: var(--beam);
+}
+.prism.n .halo,
+.prism.asleep .halo,
+.prism.asleep .core,
+.prism.asleep .eye {
+  opacity: 0;
+}
+.prism.asleep .edge {
+  opacity: 0.55;
+}
+.prism.asleep .glass {
+  opacity: 0.4;
+}
+.prism.asleep .stem,
+.prism.asleep .ball {
+  opacity: 0.35;
+}
+
+.wires {
+  display: block;
+  width: 100%;
+  height: clamp(34px, 5.4vh, 74px);
+  overflow: visible;
+}
+.wires path {
+  fill: none;
+  stroke-width: 5;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.wires .w {
+  transition: stroke 420ms ease-out;
+}
+.wires .w0 {
+  stroke: var(--cyan);
+}
+.wires .w1 {
+  stroke: var(--mint);
+}
+.wires .w2 {
+  stroke: var(--wire);
+}
+.wires .w.badw {
+  stroke: var(--bad);
+}
+/* The script redraws the wires in real pixels, so the dash below measures along the path. */
+.wires .run {
+  vector-effect: none;
+  stroke: var(--shine);
+  stroke-dasharray: 0.22 1.3;
+  stroke-dashoffset: 0.24;
+  opacity: 0;
+}
+.wires .run.go {
+  animation: run 640ms cubic-bezier(0.3, 0.1, 0.3, 1);
+}
+@keyframes run {
+  0% {
+    stroke-dashoffset: 0.24;
+    opacity: 1;
+  }
+  90% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: -1;
+    opacity: 0;
+  }
+}
+.dock {
+  align-self: center;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  padding: 5px;
+  border-radius: 999px;
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.dock .node {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 12px 0 13px;
+  min-height: 44px;
+  font: 650 14px/1 var(--mono);
+  white-space: nowrap;
+}
+.home .dock .node i,
+.home .join i {
+  width: 12px;
+  height: 12px;
+  border-radius: 9px;
+  background: var(--action);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--action) 28%, transparent);
+}
+.home .seg {
+  display: flex;
+  gap: 2px;
+}
+.home .seg button {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+  font: 650 15px/1 var(--face);
+  color: var(--muted);
+  white-space: nowrap;
+  transition:
+    background var(--move),
+    color var(--move);
+}
+.home .seg button:hover {
+  color: var(--fg);
+}
+.home .seg button[aria-pressed='true'],
+.home .seg button[aria-selected='true'] {
+  background: var(--glow);
+  color: var(--mint);
+}
+.told {
+  min-height: 92px;
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-content: flex-start;
+  align-items: baseline;
+  column-gap: 6px;
+}
+/* The result sentence reads first, on its own line; the replay label stays under it. */
+.home .hit {
+  flex-basis: 100%;
+}
+.told > .small {
+  order: 2;
+}
+.runs {
+  display: contents;
+}
+.home .run-output {
+  display: contents;
+}
+.home .run-output[hidden] {
+  display: none;
+}
+.home .hit code {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.home .hit b {
+  font-weight: 650;
+}
+.home .raw {
+  order: 3;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  text-align: center;
+  font-size: 14px;
+}
+.home .raw summary {
+  display: inline-block;
+  min-height: 28px;
+  color: var(--cyan);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.home .raw[open] {
+  flex-basis: 100%;
+}
+.raw > * + * {
+  text-align: left;
+}
+.home .raw .run-cmd {
+  display: block;
+  margin-top: 10px;
+  color: var(--muted);
+}
+.home pre {
+  font: 400 14px/1.6 var(--mono);
+  background: var(--code-bg);
+  color: var(--code-fg);
+  border-radius: 16px;
+  padding: 18px 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.home .raw pre {
+  max-height: 300px;
+  overflow: auto;
+  margin: 10px 0;
+  text-align: left;
+}
+/* Without JavaScript all six recorded results show, each with its own capture. */
+:root:not(.enhanced) .home .hit {
+  margin-top: 16px;
+}
+.enhanced .arrive .cell {
+  animation: rise 900ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+.enhanced .arrive .cell:nth-child(2) {
+  animation-delay: 90ms;
+}
+.enhanced .arrive .cell:nth-child(3) {
+  animation-delay: 180ms;
+}
+@keyframes rise {
+  from {
+    transform: translateY(46px);
+    opacity: 0;
+  }
+}
+
+/* Chapters */
+.ch {
+  padding: var(--chapter-gap) var(--gutter);
+  background: var(--bg);
+  color: var(--fg);
+}
+.ch.white {
+  background: var(--panel);
+}
+.ch.tint {
+  background: var(--tint);
+}
+.head {
+  max-width: 760px;
+}
+.home .head .say {
+  margin-top: 18px;
+}
+
+/* 2. Pull apart. At rest it shows the final state; the script adds .moving. */
+.pull {
+  --p: 1;
+  position: relative;
+  background: var(--panel);
+}
+.pin {
+  display: grid;
+  justify-items: center;
+  gap: 36px;
+  padding: var(--chapter-gap) 20px;
+  text-align: center;
+}
+.field {
+  position: relative;
+  width: min(100%, 940px);
+  display: grid;
+  place-items: center;
+  align-content: center;
+}
+.win {
+  z-index: 1;
+  grid-area: 1 / 1;
+  position: relative;
+  width: min(440px, 47%);
+  border-radius: 22px;
+  background: var(--bg);
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 18px 40px -18px color-mix(in srgb, var(--code-bg) 34%, transparent);
+  text-align: left;
+  overflow: hidden;
+}
+.win.a {
+  transform: translate(calc((var(--p) * -56%) - 14px * (1 - var(--p))), calc(-20px * (1 - var(--p))));
+}
+.win.z {
+  transform: translate(calc((var(--p) * 56%) + 46px * (1 - var(--p))), calc(46px * (1 - var(--p))));
+}
+.addr {
+  display: grid;
+  padding: 15px 24px;
+  border-bottom: 1px solid var(--line);
+  font: 400 13px/1.4 var(--mono);
+}
+.addr > *,
+.swap > * {
+  grid-area: 1 / 1;
+}
+.swap {
+  display: grid;
+}
+.join {
+  grid-row: 2;
+  width: 57%;
+  height: 100px;
+  margin-top: -2px;
+  position: relative;
+  opacity: clamp(0, calc((var(--p) - 0.6) * 2.6), 1);
+}
+.join::before,
+.join::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 34px;
+  right: 0;
+  width: 50%;
+  border: solid var(--mint);
+  border-width: 0 5px 5px 0;
+  border-radius: 0 0 24px 0;
+}
+.join::before {
+  right: auto;
+  left: 0;
+  border-color: var(--cyan);
+  border-width: 0 0 5px 5px;
+  border-radius: 0 0 0 24px;
+}
+.join span {
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 20px;
+  border-radius: 999px;
+  background: var(--bg);
+  box-shadow: 0 0 0 1px var(--line);
+  font: 650 17px/1.2 var(--mono);
+  white-space: nowrap;
+}
+.old {
+  opacity: clamp(0, calc(1 - var(--p) * 3.2), 1);
+}
+.new {
+  opacity: clamp(0, calc((var(--p) - 0.42) * 3.2), 1);
+}
+.home .win dl {
+  padding: 26px 24px 28px;
+  display: grid;
+  gap: 18px;
+}
+.win dl > b {
+  font: 700 34px/1.1 var(--face);
+  letter-spacing: -0.02em;
+}
+.win dt {
+  font: 400 14px/1.45 var(--face);
+  color: var(--muted);
+}
+.win dd {
+  font: 650 17px/1.4 var(--face);
+}
+.win dd .mono {
+  font-weight: 600;
+}
+.steps3 {
+  display: grid;
+  gap: 14px;
+  width: min(100%, 640px);
+}
+.home .steps3 li {
+  font: 400 clamp(18px, 2vw, 21px)/1.48 var(--face);
+  color: var(--muted);
+  text-wrap: balance;
+}
+.steps3 li b {
+  color: var(--fg);
+}
+.pull.moving {
+  --p: 0;
+  height: 280vh;
+}
+.moving .pin {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  height: 100svh;
+  overflow: hidden;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 0;
+  padding: 96px 20px 34px;
+}
+.moving .steps3 li {
+  grid-area: 1 / 1;
+  opacity: 0;
+  transition: opacity 380ms ease-out;
+}
+.moving[data-step='0'] li:nth-child(1),
+.moving[data-step='1'] li:nth-child(2),
+.moving[data-step='2'] li:nth-child(3) {
+  opacity: 1;
+}
+
+/* 3. Tiles */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 52px;
+}
+.home .tile {
+  grid-column: span 5;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  border: 0;
+  border-radius: 28px;
+  background: var(--panel);
+  padding: 30px;
+  overflow: hidden;
+}
+.home .tile.w7 {
+  grid-column: span 7;
+}
+.tile > p {
+  color: var(--muted);
+}
+.tile .show {
+  margin-top: auto;
+  padding-top: 22px;
+  container-type: inline-size;
+}
+.home .big {
+  font: 600 min(5.1cqi, 30px)/1.25 var(--mono);
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+}
+.big span {
+  color: var(--muted);
+  font-weight: 400;
+}
+.home .big + .big {
+  margin-top: 6px;
+}
+.home .files {
+  display: grid;
+  gap: 8px;
+}
+.home .files li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 16px;
+  border-radius: 14px;
+  background: var(--tint);
+  color: var(--fg);
+  font: 600 14px/1.4 var(--mono);
+}
+.files svg.i {
+  color: var(--cyan);
+}
+.files li:nth-child(2) svg.i {
+  color: var(--mint);
+}
+.home .tile .mail {
+  display: grid;
+  gap: 3px;
+}
+.home .tile .mail {
+  margin-top: auto;
+  padding: 16px 18px;
+  border-radius: 18px;
+  background: var(--tint);
+}
+.home .mail b {
+  font: 650 17px/1.4 var(--face);
+}
+.pool {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 14px;
+}
+.pool span {
+  padding: 13px 16px;
+  border-radius: 14px;
+  background: var(--tint);
+  font: 600 14px/1.4 var(--mono);
+  text-align: center;
+}
+.home .pool i {
+  justify-self: center;
+  width: 4px;
+  height: 20px;
+  background: var(--cyan);
+}
+.home .pool i + i {
+  background: var(--mint);
+}
+.pool b {
+  grid-column: 1 / -1;
+  padding: 15px 18px;
+  border-radius: 14px;
+  background: var(--glow);
+  font: 650 15px/1.4 var(--face);
+  text-align: center;
+}
+
+/* 4. Refusal */
+.duo {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: clamp(32px, 6vw, 76px);
+  align-items: center;
+}
+.home .duo .say {
+  margin-top: 18px;
+}
+.home .duo .more {
+  margin-top: 12px;
+}
+.refuse {
+  border-radius: 28px;
+  background: var(--code-bg);
+  color: var(--code-fg);
+  padding: 28px;
+}
+.refuse .cmd {
+  font: 600 15px/1.5 var(--mono);
+}
+.home .refuse dl {
+  margin-top: 20px;
+  display: grid;
+  gap: 18px;
+}
+.refuse dt {
+  font: 400 14px/1.45 var(--face);
+  opacity: 0.78;
+}
+.home .refuse dd {
+  margin-top: 2px;
+  font: 400 15.5px/1.5 var(--mono);
+}
+.home .refuse .first dd {
+  font: 650 clamp(20px, 2.7vw, 28px)/1.2 var(--mono);
+  letter-spacing: -0.03em;
+  color: var(--beam-b);
+}
+
+/* 5. Sleep */
+.night .duo {
+  grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
+}
+.bed {
+  display: flex;
+  justify-content: center;
+}
+.bed .prism {
+  height: clamp(260px, 52vh, 420px);
+}
+.dial {
+  margin-top: 30px;
+  max-width: 460px;
+}
+.dial .now {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.dial output {
+  font: 700 44px/1 var(--face);
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.dial output small {
+  font: 400 17px/1.55 var(--face);
+  letter-spacing: 0;
+  color: var(--muted);
+}
+.dial .state.muted {
+  color: var(--muted);
+}
+.home .dial input {
+  width: 100%;
+  height: 44px;
+  margin: 4px 0;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+  appearance: none;
+  background: none;
+  --at: calc(var(--n, 6) * 5%);
+}
+.dial input::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 9px;
+  background: linear-gradient(90deg, var(--action) var(--at), var(--line) var(--at));
+}
+.dial input::-moz-range-track {
+  height: 6px;
+  border-radius: 9px;
+  background: linear-gradient(90deg, var(--action) var(--at), var(--line) var(--at));
+}
+.dial input::-webkit-slider-thumb {
+  appearance: none;
+  width: 26px;
+  height: 26px;
+  margin-top: -10px;
+  border-radius: 99px;
+  background: var(--shine);
+}
+.dial input::-moz-range-thumb {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 99px;
+  background: var(--shine);
+}
+.home .quiet {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 22px;
+  border-radius: 999px;
+  background: var(--tint);
+  font: 650 17px/1.4 var(--face);
+}
+.home .quiet:hover {
+  background: var(--glow);
+  color: var(--mint);
+}
+.home .night .duo > div > .small {
+  margin-top: 18px;
+}
+
+/* 6. Limits */
+.home .nots {
+  margin-top: 44px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 34px clamp(32px, 6vw, 76px);
+}
+.nots dt {
+  font: 650 clamp(22px, 2.6vw, 28px)/1.2 var(--face);
+  letter-spacing: -0.02em;
+}
+.home .nots dd {
+  margin-top: 6px;
+  color: var(--muted);
+  max-width: 30em;
+}
+.home .all {
+  margin-top: 34px;
+}
+
+/* 7. Install */
+.get {
+  max-width: 760px;
+  margin-inline: auto;
+  text-align: center;
+}
+.home .get .seg {
+  width: fit-content;
+  max-width: 100%;
+  margin: 34px auto 0;
+  padding: 5px;
+  border-radius: 999px;
+  background: var(--tint);
+}
+.method {
+  margin-top: 18px;
+  text-align: left;
+}
+/* The tab already names the method; without JavaScript the heading does. */
+.enhanced .method > h3 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+:root:not(.enhanced) .method {
+  margin-top: 34px;
+}
+.home .method .lead {
+  margin-top: 14px;
+  font: 650 14px/1.4 var(--face);
+}
+.home .method .small {
+  margin-top: 14px;
+  text-align: center;
+}
+.home .method .command {
+  position: relative;
+  display: block;
+  margin: 8px 0 0;
+}
+.home .method .command pre {
+  margin: 0;
+  padding-right: 108px;
+  min-height: 58px;
+}
+.home .method .command .copy {
+  position: absolute;
+  top: 10px;
+  right: 9px;
+  float: none;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 12px;
+  color: var(--code-fg);
+  background: color-mix(in srgb, var(--code-fg) 13%, transparent);
+  font: 650 14px/1 var(--face);
+}
+.home .method .command .copy:hover {
+  background: color-mix(in srgb, var(--code-fg) 22%, transparent);
+}
+.copy svg.i {
+  width: 16px;
+  height: 16px;
+}
+.method .command [role='status'] {
+  display: block;
+  font-size: 14px;
+  text-align: right;
+}
+.home .facts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px 34px;
+  margin-top: 34px;
+  color: var(--muted);
+}
+.facts b {
+  color: var(--fg);
+  font-weight: 650;
+}
+
+/* 8. Close */
+.last {
+  text-align: center;
+}
+.last .mark {
+  display: block;
+  width: 132px;
+  height: auto;
+  margin: 0 auto 26px;
+}
+.home .last .acts {
+  margin-top: 26px;
+}
+
+@media (max-height: 790px) and (min-width: 481px) {
+  .pick .ad {
+    display: none;
+  }
+  /* Short desktop screens still hold the replay label. */
+  .hero {
+    padding-top: 74px;
+  }
+  .stage .prism {
+    height: 136px;
+  }
+  .told {
+    margin-top: 6px;
+  }
+}
+@media (max-width: 760px) {
+  .duo,
+  .night .duo {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .night .bed {
+    order: 2;
+  }
+  .home .tile,
+  .home .tile.w7 {
+    grid-column: 1 / -1;
+    padding: 24px;
+  }
+  .home .nots {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 26px;
+  }
+  .pick .ad,
+  .dock .node span {
+    display: none;
+  }
+  .bed .prism {
+    height: 260px;
+  }
+  .win {
+    width: min(330px, 92%);
+  }
+  .win.a {
+    transform: translate(calc(-10px * (1 - var(--p))), calc(-54% * var(--p) - 14px * (1 - var(--p))));
+  }
+  .win.z {
+    transform: translate(calc(20px * (1 - var(--p))), calc(54% * var(--p) + 34px * (1 - var(--p))));
+  }
+  .home .win dl {
+    padding: 12px 16px 14px;
+    gap: 6px;
+  }
+  .win dl > div {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+  }
+  .win dl > b {
+    font-size: 24px;
+  }
+  .win dd {
+    font-size: 15px;
+  }
+  .win dd .mono {
+    font-size: 13px;
+  }
+  .win .swap {
+    justify-items: end;
+  }
+  .join {
+    display: none;
+  }
+  .addr {
+    padding: 9px 16px;
+    font-size: 12.5px;
+  }
+  .moving .pin {
+    padding: 80px 16px 24px;
+  }
+  .pull:not(.moving) .field {
+    min-height: 420px;
+  }
+}
+@media (max-width: 480px) {
+  .hero {
+    padding: 78px 14px 18px;
+  }
+  .home .hero .say {
+    margin-top: 12px;
+    font-size: 17px;
+  }
+  .hero .acts {
+    margin-top: 10px;
+  }
+  .home .pick {
+    padding: 4px 8px;
+  }
+  .pick .response {
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .stage .prism {
+    height: clamp(130px, 21vh, 180px);
+  }
+  .home .seg button {
+    padding: 0 13px;
+    font-size: 14.5px;
+  }
+  .home .get .seg button {
+    padding: 0 11px;
+    font-size: 13.5px;
+  }
+  .home .method .command pre {
+    padding: 58px 20px 18px;
+  }
+  .refuse {
+    padding: 22px;
+  }
+  .night .bed .prism {
+    height: 240px;
+  }
+}
+@media (max-width: 350px) {
+  .home .seg button {
+    padding: 0 9px;
+    font-size: 13.5px;
+  }
+  .dock .node {
+    padding: 0 6px 0 9px;
+  }
+  .home .pick {
+    padding-inline: 2px;
+  }
+  .pick .response {
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .home *,
+  .home *::before,
+  .home *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+@media print {
+  .pull,
+  .pull.moving {
+    height: auto;
+  }
+  .moving .pin {
+    position: static;
+    height: auto;
+  }
+}
