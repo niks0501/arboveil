@@ -49,11 +49,13 @@ type EnvConfig struct {
 }
 
 type ServiceConfig struct {
-	Cmd       string            `toml:"cmd" json:"cmd"`
-	Cwd       string            `toml:"cwd,omitempty" json:"cwd,omitempty"`
-	Ready     string            `toml:"ready,omitempty" json:"ready,omitempty"` // http://... | tcp://... | regex:...
-	Route     string            `toml:"route,omitempty" json:"route,omitempty"` // "/" | "/api" | ""
-	HMR       bool              `toml:"hmr,omitempty" json:"hmr,omitempty"`
+	Cmd   string `toml:"cmd" json:"cmd"`
+	Cwd   string `toml:"cwd,omitempty" json:"cwd,omitempty"`
+	Ready string `toml:"ready,omitempty" json:"ready,omitempty"` // http://... | tcp://... | regex:...
+	Route string `toml:"route,omitempty" json:"route,omitempty"` // "/" | "/api" | ""
+	HMR   bool   `toml:"hmr,omitempty" json:"hmr,omitempty"`
+	// HMRPaths are path prefixes the proxy sends to this service before any other routing rule.
+	HMRPaths  []string          `toml:"hmr_paths,omitempty" json:"hmr_paths,omitempty"`
 	Env       map[string]string `toml:"env,omitempty" json:"env,omitempty"`
 	DependsOn []string          `toml:"depends_on,omitempty" json:"depends_on,omitempty"`
 }
@@ -239,6 +241,14 @@ func (c *Config) Validate() error {
 			return aperr.New("CONFIG_INVALID_SERVICE",
 				fmt.Sprintf("service %q is missing cmd", name),
 				fmt.Sprintf("add cmd = \"...\" under [services.%s] in arboveil.toml", name))
+		}
+		for _, p := range svc.HMRPaths {
+			// "/" would take every request, and a query or fragment never matches a path.
+			if !strings.HasPrefix(p, "/") || strings.Trim(p, "/") == "" || strings.ContainsAny(p, "?#") {
+				return aperr.New("CONFIG_INVALID_HMR_PATH",
+					fmt.Sprintf("service %q has hmr_paths entry %q, which is not a path prefix below /", name, p),
+					fmt.Sprintf("set hmr_paths = [\"/_next/webpack-hmr\"] under [services.%s] in arboveil.toml", name))
+			}
 		}
 		for _, dep := range svc.DependsOn {
 			if _, ok := c.Services[dep]; !ok {

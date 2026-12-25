@@ -47,7 +47,9 @@
         "stderr_lines": {
           "type": "array",
           "items": { "type": "string" }
-        }
+        },
+        "origin": { "type": "string" },
+        "cors_error_hint": { "type": "string" }
       }
     }
   }
