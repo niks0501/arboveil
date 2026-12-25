@@ -93,7 +93,7 @@ Fallback never skips verification: run the project's tests and check the result 
 These need a release newer than v0.2.2. An older binary may ignore an unknown flag,
 so confirm `arboveil --help` lists a guard before relying on it.
 
-- Add `--compact` (`-c`) to any command for the same JSON on one line.
+- Add `--compact` (`-c`) for the same JSON on one line; with `exec`, put it before the command.
 - `--linked-only` refuses the main checkout; `--expect-env <VAR>` refuses unless
   that variable holds the current worktree's absolute path. Never drop either to
   get past its refusal.
