@@ -19,6 +19,7 @@
     "internal/daemon/session.go",
     "internal/daemon/fleet.go",
     "internal/daemon/detach_windows.go",
+    "internal/daemon/client_test.go",
     "internal/fileinput/snapshot.go"
   ]
 }
