@@ -17,6 +17,7 @@
     "internal/redact/",
     "internal/db/db.go",
     "internal/db/standby.go",
+    "internal/db/standby_test.go",
     "internal/deps/deps.go",
     "internal/daemon/",
     "internal/supervisor/",
