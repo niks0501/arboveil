@@ -184,11 +184,15 @@ func TestSQLiteMigrateInWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A failed migration leaves no half-built file for the next hydrate to reuse.
+	// A failed migration leaves no half-built file for the next hydrate to reuse, and its error does not
+	// repeat the command.
 	writeFile(t, wt, "database/migrations/2.sql", "NOT SQL")
 	o.CallerEnv = append(o.CallerEnv, "GOOSE_DBSTRING=host=db.internal password=hunter2secret dbname=shop")
 	_, err = Provision(ctx, o, true)
 	requireCode(t, err, "SQLITE_MIGRATE_FAILED")
+	if fix := aperr.From(err).FixCommand; strings.Contains(fix, "TestMigrateHelper") {
+		t.Fatalf("fix_command repeats migrate_cmd: %q", fix)
+	}
 	if strings.Contains(err.Error(), "hunter2secret") || !strings.Contains(err.Error(), "db.internal") {
 		t.Fatalf("migration output is not scrubbed of its password alone: %v", err)
 	}
@@ -465,13 +469,36 @@ func TestPostgres18FileCopyClone(t *testing.T) {
 	defer conn.Close()
 	name := o.MainEnv["DB_DATABASE"] + "_av_cloned"
 	t.Cleanup(func() { _, _ = admin.Exec(fmt.Sprintf(`DROP DATABASE IF EXISTS "%s" WITH (FORCE)`, name)) })
-	if err := createDatabase(ctx, conn, name, ""); err != nil {
+	fileCopy := func(q string) bool {
+		return strings.HasPrefix(q, "CREATE DATABASE") && strings.Contains(q, "STRATEGY = FILE_COPY")
+	}
+	// The strategy only applies to a copy, so one is made.
+	if err := createDatabase(ctx, conn, name, "template0"); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.ContainsFunc(sent, func(q string) bool {
-		return strings.HasPrefix(q, "CREATE DATABASE") && strings.Contains(q, "STRATEGY = FILE_COPY")
-	}) {
+	if !slices.ContainsFunc(sent, fileCopy) {
 		t.Fatalf("statements sent: %q", sent)
+	}
+	// The same server, on a connection left to copy blocks.
+	plain := *cfg
+	plain.RuntimeParams = map[string]string{"file_copy_method": "copy"}
+	var copied statements
+	plain.Tracer = &copied
+	other := stdlib.OpenDB(plain)
+	t.Cleanup(func() { other.Close() })
+	copyConn, err := other.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer copyConn.Close()
+	if _, err := admin.Exec(fmt.Sprintf(`DROP DATABASE "%s"`, name)); err != nil {
+		t.Fatal(err)
+	}
+	if err := createDatabase(ctx, copyConn, name, "template0"); err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(copied, fileCopy) || !slices.ContainsFunc(copied, func(q string) bool { return strings.HasPrefix(q, "CREATE DATABASE") }) {
+		t.Fatalf("statements sent on a copying connection: %q", copied)
 	}
 	res, err := Provision(ctx, o, false)
 	if err != nil {
@@ -488,5 +515,81 @@ func TestPostgres18FileCopyClone(t *testing.T) {
 	defer c.Close()
 	if !queries(c, "SELECT 1 FROM widgets") {
 		t.Fatal("the file-cloned database lacks the template's table")
+	}
+}
+
+// Intent (credentials stay out of errors): a password given in a URL's query is removed from a command's
+// output, with or without userinfo.
+func TestScrubOutputRemovesQueryPasswords(t *testing.T) {
+	env := map[string]string{"DATABASE_URL": "postgres://db.internal/shop?user=dev&password=s3cret%26pw&sslpassword=k3yphrase"}
+	out := scrubOutput(env, "connect s3cret%26pw s3cret&pw k3yphrase at db.internal")
+	if strings.Contains(out, "s3cret") || strings.Contains(out, "k3yphrase") || !strings.Contains(out, "at db.internal") {
+		t.Fatalf("scrubbed output = %q", out)
+	}
+}
+
+// Intent (shadow databases): the shadow is named from the variables a migration and the app are given,
+// and only on the worktree's own server.
+func TestShadowIsNamedOnlyOnTheWorktreesServer(t *testing.T) {
+	o := Options{Config: config.DatabaseConfig{Mode: "pg-template", EnvKey: "DATABASE_URL", DSN: "postgres://u@db.internal:6000/shop"}, CallerEnv: []string{}}
+	if got := shadowFor(o, "shop_av_feat"); got != "" {
+		t.Fatalf("shadow without a variable = %q", got)
+	}
+	o.CallerEnv = []string{"SHADOW_DATABASE_URL=postgres://u@db.internal:6000/shadow"}
+	if got := shadowFor(o, "shop_av_feat"); got != "shop_av__sh_feat" {
+		t.Fatalf("shadow from the caller = %q", got)
+	}
+	// The env file wins over the caller, and here it names another server.
+	o.WorktreeEnv = map[string]string{"SHADOW_DATABASE_URL": "postgres://u@db.internal:5432/shadow"}
+	if got := shadowFor(o, "shop_av_feat"); got != "" {
+		t.Fatalf("shadow on another server = %q", got)
+	}
+}
+
+// Intent (SQLite shadow): Prisma empties the shadow file, so only one arboveil made is ever handed out
+// or removed.
+func TestSQLiteShadowIsArboveilsOwnFile(t *testing.T) {
+	ctx := context.Background()
+	wt := t.TempDir()
+	o := withHelper(Options{MainRepoRoot: t.TempDir(), WorktreeRoot: wt, Project: "shop", Slug: "feat",
+		Config: config.DatabaseConfig{Mode: "sqlite-backup", EnvKey: "DB_DATABASE"}, MainEnv: map[string]string{}}, "sqlite")
+	o.WorktreeEnv = map[string]string{"SHADOW_DATABASE_URL": "file:./shadow.db"}
+	writeFile(t, wt, "database/migrations/1.sql", "CREATE TABLE widgets (id int)")
+	shadow := ".arboveil/db/feat.shadow.sqlite"
+	writeFile(t, wt, shadow, "someone's rows")
+
+	_, err := Provision(ctx, o, false)
+	requireCode(t, err, "SHADOW_DB_NOT_OWNED")
+	path := filepath.Join(wt, filepath.FromSlash(shadow))
+	if kept, err := os.ReadFile(path); err != nil || string(kept) != "someone's rows" {
+		t.Fatalf("the unrecorded file was changed: %q, %v", kept, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := Provision(ctx, o, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("no shadow file was made: %v", err)
+	}
+	// Made once, it is used again.
+	if _, err := Provision(ctx, o, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := Drop(ctx, o, res.DBName, res.DBPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("arboveil's shadow file stayed: %v", err)
+	}
+	writeFile(t, wt, shadow, "someone's rows")
+	if err := Drop(ctx, o, res.DBName, res.DBPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("a file arboveil did not make was removed: %v", err)
 	}
 }

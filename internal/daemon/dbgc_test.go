@@ -15,10 +15,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/niks0501/arboveil/internal/config"
 	"github.com/niks0501/arboveil/internal/daemon/internal/state"
 	"github.com/niks0501/arboveil/internal/db"
+	"github.com/niks0501/arboveil/internal/fileinput"
+	"github.com/niks0501/arboveil/internal/gitwt"
 	"github.com/niks0501/arboveil/internal/redact"
 )
 
@@ -204,7 +207,7 @@ func TestCollectAbandonedMySQLSpares(t *testing.T) {
 
 // Intent (database collection): a leased worktree's template stays through hydrate and db reset, and is
 // collected once no lease was made from it.
-func TestLeasedTemplateIsPinned(t *testing.T) {
+func TestPostgresLeasedTemplateIsPinned(t *testing.T) {
 	addr := os.Getenv("ARBOVEIL_TEST_POSTGRES")
 	if addr == "" {
 		t.Skip("set ARBOVEIL_TEST_POSTGRES to a disposable loopback server")
@@ -244,7 +247,7 @@ func TestLeasedTemplateIsPinned(t *testing.T) {
 		}
 	})
 	d, checkout := hydrationWorktrees(t)
-	wt := checkout("orders")
+	wt, fresh := checkout("orders"), checkout("billing")
 	env := fmt.Sprintf("DB_DATABASE=%s\nDB_HOST=%s\nDB_PORT=%s\nDB_USERNAME=postgres\n", base, host, port)
 	if err := os.WriteFile(filepath.Join(wt.MainRepoPath, ".env"), []byte(env), 0o600); err != nil {
 		t.Fatal(err)
@@ -280,7 +283,36 @@ func TestLeasedTemplateIsPinned(t *testing.T) {
 	if got := collect(); len(got) != 0 {
 		t.Fatalf("collected the reset lease's template: %v", got)
 	}
+	// The same slug on another base is not this lease's database.
+	if err := os.WriteFile(filepath.Join(wt.MainRepoPath, ".env"), []byte(strings.Replace(env, base, base+"x", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := names()
+	w = httptest.NewRecorder()
+	d.handleReset(w, httptest.NewRequest(http.MethodPost, "/db/reset", bytes.NewReader(body)))
+	if w.Code == http.StatusOK || !slices.Equal(names(), before) {
+		t.Fatalf("reset after the base changed: %d %s, databases %v", w.Code, w.Body, names())
+	}
+	if err := os.WriteFile(filepath.Join(wt.MainRepoPath, ".env"), []byte(env), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := d.remove(t.Context(), *mustLease(t, d, wt.WorktreePath), false); err != nil {
+		t.Fatal(err)
+	}
+	// A reset before any hydrate takes the lease that pins its template and lets clean remove its clone.
+	body, err = json.Marshal(hydrateRequest{Worktree: fresh, Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w = httptest.NewRecorder()
+	d.handleReset(w, httptest.NewRequest(http.MethodPost, "/db/reset", bytes.NewReader(body)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("reset before hydrate: %d %s", w.Code, w.Body)
+	}
+	if got := collect(); len(got) != 0 {
+		t.Fatalf("collected the template of a lease taken by reset: %v", got)
+	}
+	if _, err := d.remove(t.Context(), *mustLease(t, d, fresh.WorktreePath), false); err != nil {
 		t.Fatal(err)
 	}
 	if got := collect(); len(got) != 1 || len(names()) != 0 {
@@ -288,8 +320,9 @@ func TestLeasedTemplateIsPinned(t *testing.T) {
 	}
 }
 
-// Intent (database collection): --dry-run previews; an orphaned lease and its database stay.
-func TestDBGCPreviewKeepsOrphanedLeases(t *testing.T) {
+// Intent (database collection): gc --db removes what its preview lists and no more; an orphaned lease and
+// its database stay for the daemon's own lease collection.
+func TestDBGCKeepsOrphanedLeases(t *testing.T) {
 	d, checkout := hydrationWorktrees(t)
 	wt := checkout("orders")
 	cfg := &config.Config{Project: "shop", Database: config.DatabaseConfig{Mode: "sqlite-backup"}}
@@ -299,13 +332,15 @@ func TestDBGCPreviewKeepsOrphanedLeases(t *testing.T) {
 	}
 	lease := mustLease(t, d, wt.WorktreePath)
 	runGit(t, wt.MainRepoPath, "worktree", "remove", "--force", wt.WorktreePath)
-	w := httptest.NewRecorder()
-	d.handleDBGC(w, httptest.NewRequest(http.MethodPost, "/db/gc", strings.NewReader(`{"dry_run":true}`)))
-	if w.Code != http.StatusOK {
-		t.Fatalf("preview: %d %s", w.Code, w.Body)
-	}
-	if mustLease(t, d, lease.WorktreePath).DBName != lease.DBName {
-		t.Fatal("a preview removed an orphaned lease")
+	for _, body := range []string{`{"dry_run":true}`, `{}`} {
+		w := httptest.NewRecorder()
+		d.handleDBGC(w, httptest.NewRequest(http.MethodPost, "/db/gc", strings.NewReader(body)))
+		if w.Code != http.StatusOK {
+			t.Fatalf("gc %s: %d %s", body, w.Code, w.Body)
+		}
+		if mustLease(t, d, lease.WorktreePath).DBName != lease.DBName {
+			t.Fatalf("gc %s removed an orphaned lease", body)
+		}
 	}
 }
 
@@ -349,5 +384,57 @@ func TestSyncTargetsSkipsAChangedBase(t *testing.T) {
 	targets, err := d.syncTargets(t.Context(), []state.WorktreeRecord{lease}, false)
 	if err != nil || len(targets) != 0 {
 		t.Fatalf("adopted %+v, %v", targets, err)
+	}
+}
+
+// Intent (template collection): a template is pinned to the lease as it is used, and a use is told from
+// one a moment earlier.
+func TestUsingATemplatePinsItToTheLease(t *testing.T) {
+	d, checkout := hydrationWorktrees(t)
+	wt := checkout("orders")
+	if _, err := d.register(t.Context(), wt, &config.Config{Project: "shop"}); err != nil {
+		t.Fatal(err)
+	}
+	ledger := dbLedger{d, "127.0.0.1:5432", "shop", wt.WorktreePath}
+	if err := ledger.Created("shop_av_tpl_1", "7"); err != nil {
+		t.Fatal(err)
+	}
+	listed, _, err := d.store.Owned(t.Context(), ledger.endpoint, ledger.base, "shop_av_tpl_1", "7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Longer than any clock's step, far shorter than a second.
+	for start := time.Now(); time.Since(start) < 20*time.Millisecond; {
+	}
+	if err := ledger.Used("shop_av_tpl_1"); err != nil {
+		t.Fatal(err)
+	}
+	used, _, err := d.store.Owned(t.Context(), ledger.endpoint, ledger.base, "shop_av_tpl_1", "7")
+	if err != nil || !used.After(listed) {
+		t.Fatalf("use at %v is not after %v (%v)", used, listed, err)
+	}
+	if pins, err := d.store.PinnedTemplates(ledger.endpoint); err != nil || !pins["shop_av_tpl_1"] {
+		t.Fatalf("pins = %v, %v", pins, err)
+	}
+}
+
+// Intent (companion variables): a cached hydration is not reused for a caller whose database variables
+// differ, or its environment would carry the earlier ones.
+func TestCachedHydrationFollowsCallerDatabaseVars(t *testing.T) {
+	cfg := &config.Config{Database: config.DatabaseConfig{Mode: "sqlite-backup", EnvKey: "DB_DATABASE"}}
+	wt := &gitwt.Info{}
+	req := hydrateRequest{Worktree: wt, Config: cfg, CallerEnv: []string{"PATH=/bin"}}
+	content := &fileinput.Snapshot{}
+	content.Watch(filepath.Join(t.TempDir(), ".env"))
+	s := &session{cached: &Hydration{Worktree: wt, Config: cfg}, content: content, callerDB: callerDatabaseEnv(req)}
+	req.CallerEnv = []string{"PATH=/usr/bin", "EDITOR=vi"}
+	if !s.valid(req) {
+		t.Fatal("an unrelated variable discarded the cached hydration")
+	}
+	for _, added := range []string{"DIRECT_URL=file:./dev.db", "DB_DATABASE=dev.db"} {
+		req.CallerEnv = []string{"PATH=/bin", added}
+		if s.valid(req) {
+			t.Fatalf("reused the cached hydration after %s", added)
+		}
 	}
 }

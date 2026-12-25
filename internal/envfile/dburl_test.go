@@ -43,7 +43,8 @@ func TestIsolatedDatabaseVars(t *testing.T) {
 		"SQLALCHEMY_DATABASE_URI": "postgresql+psycopg://u:p@localhost/shop",
 		"PGDATABASE":              "shop",
 	}
-	got := IsolatedDatabaseVars(env, env, "DATABASE_URL", "pg-template", "shop_av_feat")
+	const server = "127.0.0.1:5432"
+	got := IsolatedDatabaseVars(env, server, "DATABASE_URL", "pg-template", "shop_av_feat")
 	want := map[string]string{
 		"DIRECT_URL":              "postgresql://u:p@localhost:5433/shop_av_feat",
 		"SHADOW_DATABASE_URL":     "postgresql://u:p@127.0.0.1:5432/shop_av__sh_feat",
@@ -60,29 +61,45 @@ func TestIsolatedDatabaseVars(t *testing.T) {
 		}
 	}
 
-	// A shadow database on another server cannot be created here, so its URL is left alone.
-	env["SHADOW_DATABASE_URL"] = "postgresql://u:p@db.example.com:5432/shadow"
-	if v, ok := IsolatedDatabaseVars(env, env, "DATABASE_URL", "pg-template", "shop_av_feat")["SHADOW_DATABASE_URL"]; ok {
-		t.Fatalf("remote shadow URL rewritten to %q", v)
+	// A shadow database is only ever named where it can be created: on the worktree's own server.
+	shadow := func(raw, server string) (string, bool) {
+		v, ok := IsolatedDatabaseVars(map[string]string{"SHADOW_DATABASE_URL": raw}, server, "DATABASE_URL", "pg-template", "shop_av_feat")["SHADOW_DATABASE_URL"]
+		return v, ok
+	}
+	for _, elsewhere := range []string{
+		"postgresql://u:p@db.example.com:5432/shadow",
+		"postgresql://u:p@127.0.0.2:5432/shadow",
+		"postgresql://u:p@127.0.0.1:5433/shadow",
+		"postgresql://u:p@localhost/shadow?host=db.example.com",
+		"postgresql://u:p@localhost/shadow?port=5433",
+		"postgresql://u:p@localhost/shadow?hostaddr=10.0.0.1",
+	} {
+		if v, ok := shadow(elsewhere, server); ok {
+			t.Errorf("%s on another server was rewritten to %q", elsewhere, v)
+		}
+	}
+	if v, ok := shadow("postgresql://u:p@ignored/shadow?host=DB.internal&dbname=shop", "db.internal:5432"); !ok || v != "postgresql://u:p@ignored/shop_av__sh_feat?host=DB.internal" {
+		t.Errorf("shadow named by its query = %q, %v", v, ok)
 	}
 
-	// The server a shadow URL is compared with comes from the main checkout, not only the file holding it.
-	shadowOnly := map[string]string{"SHADOW_DATABASE_URL": "postgresql://u:p@db.internal:5432/shadow"}
-	main := map[string]string{"DATABASE_URL": "postgresql://u:p@db.internal:5432/shop"}
-	if v := IsolatedDatabaseVars(shadowOnly, main, "DATABASE_URL", "pg-template", "shop_av_feat")["SHADOW_DATABASE_URL"]; v != "postgresql://u:p@db.internal:5432/shop_av__sh_feat" {
-		t.Fatalf("shadow on the main server = %q", v)
+	// Neither an escaped dbname nor pgx's database may keep naming the main database.
+	if v, _ := RewriteDatabaseURL("postgres://u@h/shop?%64bname=shop&database=shop&sslmode=disable", "clone"); v != "postgres://u@h/clone?sslmode=disable" {
+		t.Errorf("query override survived: %q", v)
+	}
+	if v := IsolatedDatabaseVars(map[string]string{"GOOSE_DBSTRING": "host=h database=shop"}, "", "DATABASE_URL", "pg-template", "shop_av_feat")["GOOSE_DBSTRING"]; v != "host=h database=shop_av_feat" {
+		t.Errorf("keyword database = %q", v)
 	}
 
 	// Goose's spaced keyword form, and a SQLite path with driver options.
-	if v := IsolatedDatabaseVars(map[string]string{"GOOSE_DBSTRING": "host=127.0.0.1 dbname = shop"}, nil, "DATABASE_URL", "pg-template", "shop_av_feat")["GOOSE_DBSTRING"]; v != "host=127.0.0.1 dbname=shop_av_feat" {
+	if v := IsolatedDatabaseVars(map[string]string{"GOOSE_DBSTRING": "host=127.0.0.1 dbname = shop"}, "", "DATABASE_URL", "pg-template", "shop_av_feat")["GOOSE_DBSTRING"]; v != "host=127.0.0.1 dbname=shop_av_feat" {
 		t.Fatalf("spaced dbname = %q", v)
 	}
-	if v := IsolatedDatabaseVars(map[string]string{"GOOSE_DBSTRING": "dev.db?_busy_timeout=5000"}, nil, "DATABASE_URL", "sqlite-backup", "/wt/clone.db")["GOOSE_DBSTRING"]; v != "/wt/clone.db?_busy_timeout=5000" {
+	if v := IsolatedDatabaseVars(map[string]string{"GOOSE_DBSTRING": "dev.db?_busy_timeout=5000"}, "", "DATABASE_URL", "sqlite-backup", "/wt/clone.db")["GOOSE_DBSTRING"]; v != "/wt/clone.db?_busy_timeout=5000" {
 		t.Fatalf("sqlite path with options = %q", v)
 	}
 
 	// Another family's variables are not this database's.
-	mysql := IsolatedDatabaseVars(map[string]string{"DIRECT_URL": "postgres://u@127.0.0.1/shop", "PGDATABASE": "shop"}, nil, "DB_DATABASE", "mysql", "shop_av_feat")
+	mysql := IsolatedDatabaseVars(map[string]string{"DIRECT_URL": "postgres://u@127.0.0.1/shop", "PGDATABASE": "shop"}, "", "DB_DATABASE", "mysql", "shop_av_feat")
 	if len(mysql) != 0 {
 		t.Fatalf("mysql mode rewrote PostgreSQL variables: %v", mysql)
 	}

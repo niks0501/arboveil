@@ -47,10 +47,6 @@ func (d *Daemon) handleDBGC(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid retention", 400)
 		return
 	}
-	// Lease collection stops services and drops databases, which a preview must not do.
-	if !q.DryRun {
-		d.RunGC(r.Context())
-	}
 	out, err := d.collectDatabases(r.Context(), q, false)
 	if err != nil {
 		d.failure(w, err)
@@ -78,10 +74,22 @@ func (d *Daemon) recordSpare(o db.Options, name string) error {
 	return d.store.RecordWarm(ctx, endpoint, base, name, d.dbOwner())
 }
 
+func (d *Daemon) retireSpare(o db.Options, name string) error {
+	endpoint, err := db.Endpoint(o)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(d.gitContext, 5*time.Second)
+	defer cancel()
+	return d.store.ForgetWarm(ctx, endpoint, name)
+}
+
 // dbLedger keeps, for one server and base database, the record of what arboveil created there.
 type dbLedger struct {
 	d              *Daemon
 	endpoint, base string
+	// worktree is the checkout being provisioned, whose lease a used template is pinned to.
+	worktree string
 }
 
 // context is the daemon's: a caller giving up must not lose the record of a database already created.
@@ -105,7 +113,15 @@ func (l dbLedger) Owns(name, identity string) (bool, error) {
 func (l dbLedger) Used(name string) error {
 	ctx, cancel := l.context()
 	defer cancel()
-	return l.d.store.TouchOwned(ctx, l.endpoint, name)
+	if err := l.d.store.TouchOwned(ctx, l.endpoint, name); err != nil {
+		return err
+	}
+	// Pinned while the template is still locked, so no collection can see it used and unpinned.
+	rec, err := l.d.store.GetWorktree(l.worktree)
+	if err != nil || rec == nil {
+		return err
+	}
+	return l.d.store.PinTemplate(ctx, l.worktree, l.endpoint, name)
 }
 
 func (l dbLedger) Forget(name string) error {
@@ -124,7 +140,7 @@ func (d *Daemon) own(o *db.Options) error {
 	if err != nil {
 		return err
 	}
-	o.Ledger = dbLedger{d, endpoint, base}
+	o.Ledger = dbLedger{d, endpoint, base, o.WorktreeRoot}
 	return nil
 }
 
@@ -133,6 +149,9 @@ func (d *Daemon) pinTemplate(ctx context.Context, worktreePath, endpoint string,
 	if res.TemplateDB == "" && !res.Rebuilt {
 		return nil
 	}
+	// A caller giving up must not leave a built database without its lineage.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	return d.store.PinTemplate(ctx, worktreePath, endpoint, res.TemplateDB)
 }
 
@@ -360,7 +379,8 @@ func (d *Daemon) collectTarget(ctx context.Context, t state.DBTarget, q DBGCRequ
 			skip(name, "it has open sessions")
 			continue
 		}
-		if found && !q.DryRun {
+		// Run without the spare too: a failed build can leave its shadow behind.
+		if !q.DryRun {
 			if err := db.Drop(ctx, o, name, ""); err != nil {
 				skip(name, err.Error())
 				continue

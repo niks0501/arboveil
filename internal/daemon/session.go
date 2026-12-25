@@ -2,14 +2,18 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/niks0501/arboveil/internal/envfile"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,9 +29,11 @@ type session struct {
 	git     gitSnapshot
 	running [32]byte
 	cached  *Hydration
-	inputs  map[string]stamp
-	content *fileinput.Snapshot
-	done    *completion
+	// callerDB digests the caller variables the cached MergedEnv was isolated from.
+	callerDB [32]byte
+	inputs   map[string]stamp
+	content  *fileinput.Snapshot
+	done     *completion
 }
 type stamp struct{ Size, Modified int64 }
 
@@ -57,6 +63,9 @@ func (s *session) valid(req hydrateRequest) bool {
 	if len(req.Config.Hooks.PostHydrate) > 0 && (req.TimeoutSec == 0 || s.running == [32]byte{}) {
 		return false
 	}
+	if callerDatabaseEnv(req) != s.callerDB {
+		return false
+	}
 	if h.ConfigPath != req.Path || *h.Worktree != *req.Worktree || !reflect.DeepEqual(h.Config, req.Config) {
 		return false
 	}
@@ -66,6 +75,16 @@ func (s *session) valid(req hydrateRequest) bool {
 		}
 	}
 	return s.content.Matches()
+}
+
+func callerDatabaseEnv(req hydrateRequest) [32]byte {
+	env := environment(req.CallerEnv)
+	var b strings.Builder
+	for _, key := range append(slices.Clone(envfile.DatabaseKeys), req.Config.Database.EnvKey, "DB_DATABASE") {
+		v, ok := env[key]
+		fmt.Fprintf(&b, "%q %t %q\n", key, ok, v)
+	}
+	return sha256.Sum256([]byte(b.String()))
 }
 
 func watchInputs(wt *gitwt.Info, cfg *config.Config) *fileinput.Snapshot {
@@ -177,6 +196,7 @@ func (d *Daemon) handleHydrate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.remember(h, inputs)
+		s.callerDB = callerDatabaseEnv(req)
 	}
 	out := *h
 	out.DurationMS = time.Since(start).Milliseconds()

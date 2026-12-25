@@ -154,6 +154,24 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 				defer cancel()
 				return nil, errors.Join(err, db.Drop(cleanup, opts, plannedName, plannedPath))
 			}
+			// The lease now accounts for a claimed spare.
+			if claimed {
+				if err := d.retireSpare(opts, plannedName); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	// Claimed before any env file points at it, over the variables those files will hold.
+	if !wt.IsMain {
+		claim := opts
+		claim.WorktreeEnv = maps.Clone(mainEnv)
+		if claim.WorktreeEnv == nil {
+			claim.WorktreeEnv = map[string]string{}
+		}
+		maps.Copy(claim.WorktreeEnv, envfile.Load(wt.WorktreePath, cfg.Env.Files, d.masker))
+		if err := db.ClaimShadow(claim); err != nil {
+			return nil, err
 		}
 	}
 	rctx := envfile.RewriteContext{
@@ -162,6 +180,7 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		ServiceOrigins: serviceOrigins,
 		DBDatabase:     plannedDBEnv,
 		MainEnv:        mainEnv,
+		DBServer:       db.Server(opts),
 		MailHost:       "127.0.0.1",
 		MailPort:       rec.SMTPPort,
 		InboxURL:       inboxURL,
@@ -222,7 +241,7 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 	// identified is never reused.
 	database, _ := databaseFile(rec.DBPath)
 	checkout := checkoutIdentity(wt)
-	overlayEnv(wtEnv, cfg, wt, rec, origin, inboxURL, webhookURL, dbRes.EnvValue, mainEnv, callerEnv)
+	overlayEnv(wtEnv, cfg, wt, rec, origin, inboxURL, webhookURL, dbRes.EnvValue, db.Server(opts), callerEnv)
 
 	for _, hook := range cfg.Hooks.PostHydrate {
 		if err := shell.RunWithEnv(wt.WorktreePath, hook, wtEnv, callerEnv); err != nil {
@@ -260,7 +279,7 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 }
 
 // overlayEnv adds what Arboveil derives for a worktree over its env files.
-func overlayEnv(env map[string]string, cfg *config.Config, wt *gitwt.Info, rec *state.WorktreeRecord, origin, inboxURL, webhookURL, dbValue string, mainEnv map[string]string, callerEnv []string) {
+func overlayEnv(env map[string]string, cfg *config.Config, wt *gitwt.Info, rec *state.WorktreeRecord, origin, inboxURL, webhookURL, dbValue, server string, callerEnv []string) {
 	env["ORIGIN"] = origin
 	env["ARBOVEIL_ORIGIN"] = origin
 	env["ARBOVEIL_INBOX_URL"] = inboxURL
@@ -284,7 +303,7 @@ func overlayEnv(env map[string]string, cfg *config.Config, wt *gitwt.Info, rec *
 			// Hooks, services and exec also inherit variables no env file holds.
 			inherited := environment(os.Environ(), callerEnv)
 			maps.Copy(inherited, env)
-			maps.Copy(env, envfile.ChildDatabaseVars(inherited, mainEnv, cfg.Database.EnvKey, cfg.Database.Mode, value))
+			maps.Copy(env, envfile.ChildDatabaseVars(inherited, server, cfg.Database.EnvKey, cfg.Database.Mode, value))
 			// A URL stays a URL, naming the worktree's database.
 			if rewritten, ok := envfile.RewriteDatabaseURL(inherited[cfg.Database.EnvKey], value); ok {
 				value = rewritten
@@ -454,7 +473,6 @@ func (d *Daemon) retireConsumers(wtKey string) error {
 	return d.store.DeleteServices(wtKey)
 }
 
-// environment merges KEY=value lists, later ones winning.
 func environment(lists ...[]string) map[string]string {
 	out := map[string]string{}
 	for _, list := range lists {

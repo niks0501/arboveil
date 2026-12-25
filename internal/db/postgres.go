@@ -36,8 +36,10 @@ func postgresAdminDSN(opts Options) (adminDSN string, baseDB string, err error) 
 		}
 		baseDB = strings.TrimPrefix(u.Path, "/")
 		// libpq lets the query name the database, over the path.
-		if v := u.Query().Get("dbname"); v != "" {
-			baseDB = v
+		for _, key := range []string{"database", "dbname"} {
+			if v := u.Query().Get(key); v != "" {
+				baseDB = v
+			}
 		}
 		if baseDB == "" {
 			baseDB = opts.Project
@@ -81,7 +83,7 @@ func libpqURL(u *url.URL) {
 			q.Set("sslmode", ssl)
 		}
 	}
-	for _, k := range []string{"ssl", "dbname", "schema", "connection_limit", "pool_timeout", "pgbouncer", "prepared_statement_cache_size"} {
+	for _, k := range []string{"ssl", "dbname", "database", "schema", "connection_limit", "pool_timeout", "pgbouncer", "prepared_statement_cache_size"} {
 		q.Del(k)
 	}
 	u.RawQuery = q.Encode()
@@ -102,7 +104,6 @@ func pgIdentity(ctx context.Context, conn *sql.Conn, name string) (string, bool,
 	return oid, err == nil, err
 }
 
-// recordCreated records a database just created as arboveil's own.
 func recordCreated(ctx context.Context, conn *sql.Conn, opts Options, name string) error {
 	oid, _, err := pgIdentity(ctx, conn, name)
 	if err != nil {
@@ -180,7 +181,7 @@ func buildPostgres(ctx context.Context, conn *sql.Conn, opts Options, baseDB, fr
 	}
 	if strings.TrimSpace(opts.Config.MigrateCmd) != "" {
 		if merr := runMigrateCmd(opts, stage); merr != nil {
-			return aperr.Wrap(merr, "PG_TEMPLATE_MIGRATE_FAILED", fmt.Sprintf("failed to migrate database %s: %v", target, merr), opts.Config.MigrateCmd)
+			return aperr.Wrap(merr, "PG_TEMPLATE_MIGRATE_FAILED", fmt.Sprintf("failed to migrate database %s: %v", target, merr), migrateFix)
 		}
 	}
 	if err := terminateBackends(ctx, conn, stage); err != nil {

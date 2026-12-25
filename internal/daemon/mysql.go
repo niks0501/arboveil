@@ -32,14 +32,14 @@ func (d *Daemon) restoreLease(o *db.Options, rec state.WorktreeRecord) error {
 	}
 	name, _, _ := db.ResolveTarget(*o)
 	if name != rec.DBName || (src.Endpoint != "" && src.Endpoint != endpoint) {
-		return fmt.Errorf("cannot verify original MySQL lease; restore the original database settings")
+		return fmt.Errorf("cannot verify the original database lease; restore the original database settings")
 	}
 	return nil
 }
 
 // ResetDatabase rebuilds a server database through the daemon, which holds the record of what arboveil
 // created and which templates leases use.
-func ResetDatabase(ctx context.Context, home string, wt *gitwt.Info, cfg *config.Config) (*db.Result, error) {
+func ResetDatabase(ctx context.Context, home string, wt *gitwt.Info, cfg *config.Config, cfgPath string) (*db.Result, error) {
 	port, e := config.MachinePort(home, cfg.Proxy.Port)
 	if e != nil {
 		return nil, e
@@ -48,13 +48,32 @@ func ResetDatabase(ctx context.Context, home string, wt *gitwt.Info, cfg *config
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	var res db.Result
-	e = request(ctx, home, port, "/db/reset", hydrateRequest{Worktree: wt, Config: cfg, CallerEnv: os.Environ()}, &res)
+	e = request(ctx, home, port, "/db/reset", hydrateRequest{Worktree: wt, Config: cfg, Path: cfgPath, CallerEnv: os.Environ()}, &res)
 	return &res, e
+}
+
+// leaseReset records the lease and cleanup target of a worktree reset before it was ever hydrated.
+func (d *Daemon) leaseReset(ctx context.Context, o db.Options, wt *gitwt.Info, cfg *config.Config, cfgPath string) error {
+	rec, err := d.register(ctx, wt, cfg, o.MainEnv)
+	if err != nil {
+		return err
+	}
+	endpoint, err := db.Endpoint(o)
+	if err != nil {
+		return err
+	}
+	rec.DBMode = cfg.Database.Mode
+	rec.DBName, rec.DBPath, _ = db.ResolveTarget(o)
+	rec.Source = &state.CleanupSource{Files: cfg.Env.Files, Key: cfg.Database.EnvKey, Endpoint: endpoint, ConfigPath: cfgPath, ExplicitDSN: cfg.Database.DSN != ""}
+	if _, err := d.store.UpsertWorktree(ctx, *rec); err != nil {
+		return err
+	}
+	return d.trackTarget(ctx, o, *rec.Source, wt.MainRepoPath)
 }
 
 func (d *Daemon) handleReset(w http.ResponseWriter, r *http.Request) {
 	var req hydrateRequest
-	if json.NewDecoder(r.Body).Decode(&req) != nil || req.Worktree == nil || req.Config == nil || req.Config.Database.Mode == "sqlite" || req.Config.Database.Mode == "none" || req.Worktree.IsMain || gitwt.PathEqual(req.Worktree.MainRepoPath, req.Worktree.WorktreePath) {
+	if json.NewDecoder(r.Body).Decode(&req) != nil || req.Worktree == nil || req.Config == nil || req.Config.Database.Mode == "sqlite-backup" || req.Config.Database.Mode == "none" || req.Worktree.IsMain || gitwt.PathEqual(req.Worktree.MainRepoPath, req.Worktree.WorktreePath) {
 		http.Error(w, "expected an isolated checkout with a server database", 400)
 		return
 	}
@@ -75,7 +94,7 @@ func (d *Daemon) handleReset(w http.ResponseWriter, r *http.Request) {
 	mysql := cfg.Database.Mode == "mysql"
 	// A PostgreSQL reset also serves a worktree that was never hydrated.
 	leased := rec != nil && rec.DBName != ""
-	if mysql && !leased || leased && (rec.Project != cfg.Project || rec.Slug != wt.Slug || config.DatabaseMode(rec.DBMode) != cfg.Database.Mode || !gitwt.PathEqual(rec.MainRepoPath, wt.MainRepoPath)) {
+	if mysql && !leased || leased && (rec.Project != cfg.Project || rec.Slug != wt.Slug || config.DatabaseMode(rec.DBMode) != cfg.Database.Mode || !gitwt.PathEqual(rec.MainRepoPath, wt.MainRepoPath) || rec.Branch != "" && rec.Branch != wt.Branch) {
 		d.failure(w, fmt.Errorf("hydrate this worktree before resetting its database"))
 		return
 	}
@@ -86,7 +105,7 @@ func (d *Daemon) handleReset(w http.ResponseWriter, r *http.Request) {
 		WorktreeEnv: envfile.Load(wt.WorktreePath, cfg.Env.Files, d.masker),
 		CallerEnv:   req.CallerEnv,
 	}
-	if mysql {
+	if leased {
 		if e = d.restoreLease(&o, *rec); e != nil {
 			d.failure(w, e)
 			return
@@ -95,6 +114,14 @@ func (d *Daemon) handleReset(w http.ResponseWriter, r *http.Request) {
 	if e = d.own(&o); e != nil {
 		d.failure(w, e)
 		return
+	}
+	// A lease taken before the build is what tracks its leftovers and holds its template.
+	if !leased {
+		if e = d.leaseReset(r.Context(), o, wt, cfg, req.Path); e != nil {
+			d.failure(w, e)
+			return
+		}
+		leased = true
 	}
 	res, e := db.Provision(r.Context(), o, true)
 	if e != nil {

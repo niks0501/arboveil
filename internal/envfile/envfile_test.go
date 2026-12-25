@@ -222,3 +222,33 @@ func TestIsolateFileRewritesDatabaseURL(t *testing.T) {
 		t.Fatalf("expected env_key=DATABASE_URL rewritten as URL, got %q", v)
 	}
 }
+
+// Intent (worktree isolation): env_key held only by a later file keeps its URL in the merged environment.
+func TestIsolateKeepsTheURLOfALaterFile(t *testing.T) {
+	mainDir, wtDir := t.TempDir(), t.TempDir()
+	for name, body := range map[string]string{
+		".env":       "APP_NAME=shop\n",
+		".env.local": "DATABASE_URL=postgres://user:pass@127.0.0.1:5432/shop?sslmode=disable\n",
+	} {
+		if err := os.WriteFile(filepath.Join(mainDir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := []string{".env", ".env.local"}
+	cfg := &config.Config{
+		Version:  2,
+		Project:  "shop",
+		Env:      config.EnvConfig{Files: files, DefaultPolicy: "copy-safe"},
+		Database: config.DatabaseConfig{Mode: "pg-template", EnvKey: "DATABASE_URL"},
+	}
+	masker := redact.NewMasker()
+	rctx := RewriteContext{WorktreeSlug: "wt", DBDatabase: "shop_av_wt", MainEnv: Load(mainDir, files, masker)}
+	for _, name := range files {
+		if _, err := IsolateFile(mainDir, wtDir, name, cfg, rctx, masker); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := Load(wtDir, files, masker)["DATABASE_URL"]; got != "postgres://user:pass@127.0.0.1:5432/shop_av_wt?sslmode=disable" {
+		t.Fatalf("merged DATABASE_URL = %q", got)
+	}
+}

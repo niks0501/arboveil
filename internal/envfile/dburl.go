@@ -3,6 +3,7 @@ package envfile
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"net"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -10,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/go-sql-driver/mysql"
-	"github.com/niks0501/arboveil/internal/redisdb"
 )
 
 // DatabaseKeys are the variables that can name a database besides the configured env_key.
@@ -102,10 +102,12 @@ func RewriteDatabaseURL(raw, newDBName string) (string, bool) {
 	}
 	u.Path, u.RawPath = "/"+strings.TrimPrefix(newDBName, "/"), ""
 	// libpq lets a dbname parameter override the path.
-	if DatabaseFamily(u.Scheme) == "postgres" && u.Query().Has("dbname") {
+	if DatabaseFamily(u.Scheme) == "postgres" && u.RawQuery != "" {
 		u.RawQuery = strings.Join(slices.DeleteFunc(strings.Split(u.RawQuery, "&"), func(param string) bool {
 			key, _, _ := strings.Cut(param, "=")
-			return key == "dbname"
+			key, _ = url.QueryUnescape(key)
+			// pgx also takes database.
+			return key == "dbname" || key == "database"
 		}), "&")
 	}
 	return u.String(), true
@@ -143,42 +145,53 @@ func ShadowName(db string) string {
 	return name
 }
 
-var keywordDBName = regexp.MustCompile(`(^|\s)dbname\s*=\s*('[^']*'|\S+)`)
+var keywordDBName = regexp.MustCompile(`(^|\s)(dbname|database)\s*=\s*('[^']*'|\S+)`)
 
-// sameServer reports whether the shadow URL is on the server the worktree's database is on,
-// the only place a shadow database can be created for it.
-func sameServer(shadow string, env map[string]string, envKey, mode string) bool {
-	port := map[string]string{"postgres": "5432", "mysql": "3306"}[modeFamily(mode)]
-	address := func(raw string) string {
-		u, err := url.Parse(strings.TrimSpace(raw))
-		if err != nil {
-			return ""
+// sameServer reports whether the shadow URL is on server, the only place a shadow database can be
+// created for it. Only localhost and 127.0.0.1 are taken for one another: other spellings, loopback
+// ones included, can reach different servers.
+func sameServer(shadow, server, mode string) bool {
+	family := modeFamily(mode)
+	defaultPort := map[string]string{"postgres": "5432", "mysql": "3306"}[family]
+	u, err := url.Parse(strings.TrimSpace(shadow))
+	if err != nil {
+		return false
+	}
+	q := u.Query()
+	// These name a server that cannot be compared.
+	if q.Has("hostaddr") || q.Has("service") {
+		return false
+	}
+	host, port := u.Hostname(), u.Port()
+	if family == "postgres" {
+		if v := q.Get("host"); v != "" {
+			host = v
 		}
-		p := u.Port()
-		if p == "" {
-			p = port
-		}
-		return RedisEndpoint(u.Hostname(), p)
-	}
-	for _, key := range []string{envKey, "DATABASE_URL"} {
-		if v := env[key]; strings.Contains(v, "://") && urlMatchesDBMode(v, mode) {
-			return redisdb.SameServer(address(shadow), address(v))
+		if v := q.Get("port"); v != "" {
+			port = v
 		}
 	}
-	host, p := env["DB_HOST"], env["DB_PORT"]
-	if host == "" {
-		host = "127.0.0.1"
+	wantHost, wantPort, err := net.SplitHostPort(server)
+	if err != nil {
+		wantHost, wantPort = server, ""
 	}
-	if p == "" {
-		p = port
+	address := func(host, port string) string {
+		host = strings.ToLower(host)
+		if host == "localhost" || host == "" && family == "mysql" {
+			host = "127.0.0.1"
+		}
+		if port == "" {
+			port = defaultPort
+		}
+		return net.JoinHostPort(host, port)
 	}
-	return redisdb.SameServer(address(shadow), RedisEndpoint(host, p))
+	return address(host, port) == address(wantHost, wantPort)
 }
 
 // IsolatedDatabaseVars returns the variables present in env that must change to reach target instead.
-// main holds the main checkout's merged settings, which name the server a shadow URL is compared with.
+// server is the host:port the worktree's database is on.
 // env_key is left to the caller, which sets it even when it is absent.
-func IsolatedDatabaseVars(env, main map[string]string, envKey, mode, target string) map[string]string {
+func IsolatedDatabaseVars(env map[string]string, server, envKey, mode, target string) map[string]string {
 	out := map[string]string{}
 	for _, key := range DatabaseKeys {
 		value := env[key]
@@ -192,7 +205,7 @@ func IsolatedDatabaseVars(env, main map[string]string, envKey, mode, target stri
 			}
 		case key == "SHADOW_DATABASE_URL":
 			// Prisma empties this database, so it must never be the worktree's own.
-			if urlMatchesDBMode(value, mode) && (mode == "sqlite-backup" || sameServer(value, main, envKey, mode)) {
+			if urlMatchesDBMode(value, mode) && (mode == "sqlite-backup" || sameServer(value, server, mode)) {
 				if v, ok := RewriteDatabaseURL(value, ShadowName(target)); ok {
 					out[key] = v
 				}
@@ -212,8 +225,8 @@ func IsolatedDatabaseVars(env, main map[string]string, envKey, mode, target stri
 
 // ChildDatabaseVars returns what a process started for a worktree must be given so that nothing it
 // inherits still names the main database.
-func ChildDatabaseVars(env, main map[string]string, envKey, mode, target string) map[string]string {
-	out := IsolatedDatabaseVars(env, main, envKey, mode, target)
+func ChildDatabaseVars(env map[string]string, server, envKey, mode, target string) map[string]string {
+	out := IsolatedDatabaseVars(env, server, envKey, mode, target)
 	if v := env["DB_DATABASE"]; v != "" && envKey != "DB_DATABASE" {
 		if rewritten, ok := RewriteDatabaseURL(v, target); ok {
 			out["DB_DATABASE"] = rewritten
@@ -232,7 +245,7 @@ func rewriteGoose(value, mode, target string) (string, bool) {
 	switch modeFamily(mode) {
 	case "postgres":
 		if keywordDBName.MatchString(value) {
-			return keywordDBName.ReplaceAllString(value, "${1}dbname="+target), true
+			return keywordDBName.ReplaceAllString(value, "${1}${2}="+target), true
 		}
 	case "mysql":
 		if cfg, err := mysql.ParseDSN(value); err == nil && cfg.DBName != "" {

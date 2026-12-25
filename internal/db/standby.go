@@ -22,8 +22,11 @@ import (
 // One spare per project. Claims transfer the actual database name, not its
 // tables: MySQL cannot atomically rename databases with views and triggers.
 type Standbys struct {
-	// Record stores a spare's name before it is created, so a later daemon can collect it after a crash.
-	Record   func(o Options, name string) error
+	// Record stores a spare once it is created, so a later daemon can collect it after a crash. A name
+	// that only was planned proves nothing: the database under it may be someone else's.
+	Record func(o Options, name string) error
+	// Retire removes that record once the spare is dropped.
+	Retire   func(o Options, name string) error
 	mu       sync.Mutex
 	projects map[project]*slot
 	workers  sync.WaitGroup
@@ -51,8 +54,9 @@ type slot struct {
 	ready  *spare
 }
 type spare struct {
-	opts Options
-	name string
+	opts   Options
+	name   string
+	retire func(o Options, name string) error
 }
 
 func schemaHash(o Options) ([32]byte, error) {
@@ -149,27 +153,31 @@ func (p *Standbys) Refill(ctx context.Context, o Options) {
 		rand.Read(id[:])
 		o.Slug = "warm_" + hex.EncodeToString(id[:])
 		o.standby = true
-		name, _, _ := ResolveTarget(o)
-		var res *Result
-		var err error
-		if p.Record != nil {
-			err = p.Record(o, name)
+		var created string
+		o.onCreate = func(name string) error {
+			if p.Record != nil {
+				if err := p.Record(o, name); err != nil {
+					return err
+				}
+			}
+			created = name
+			return nil
 		}
-		if err == nil {
-			res, err = provisionMySQL(build, o, false)
-		}
+		_, err := provisionMySQL(build, o, false)
 		// What drops a spare outlives the request, without its environment.
 		kept := o
 		kept.WorktreeEnv = nil
 		kept.CallerEnv = nil
-		var running *supervisor.StillRunning
-		if errors.As(err, &running) {
-			left := &spare{opts: kept, name: name}
-			p.keep(s.root, &stuck{project: key, stop: running.Stop, dispose: left.drop})
-		}
+		// A failed build still drops through the spare, which removes its shadow and record too.
 		var db *spare
-		if err == nil {
-			db = &spare{opts: kept, name: res.DBName}
+		if created != "" {
+			db = &spare{opts: kept, name: created, retire: p.Retire}
+		}
+		// A migration runs only in a database already created.
+		var running *supervisor.StillRunning
+		if errors.As(err, &running) && db != nil {
+			p.keep(s.root, &stuck{project: key, stop: running.Stop, dispose: db.drop})
+			db = nil
 		}
 		final, e := schemaHash(o)
 		p.mu.Lock()
@@ -270,7 +278,10 @@ func (s *stuck) retry() error {
 func (s *spare) drop() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_ = Drop(ctx, s.opts, s.name, "")
+	// A record kept by a failed drop or retirement is what a later cleanup goes by.
+	if Drop(ctx, s.opts, s.name, "") == nil && s.retire != nil {
+		_ = s.retire(s.opts, s.name)
+	}
 }
 
 func (p *Standbys) Close() {
@@ -306,7 +317,7 @@ func migrateMySQL(ctx context.Context, o Options, name string) error {
 		o.CallerEnv = os.Environ()
 	}
 	var env []string
-	for k, v := range migrateEnv(o.Config.Mode, o.Config.EnvKey, name, o.WorktreeEnv, o.MainEnv, o.CallerEnv) {
+	for k, v := range migrateEnv(o.Config.Mode, o.Config.EnvKey, name, Server(o), o.WorktreeEnv, o.CallerEnv) {
 		env = append(env, k+"="+v)
 	}
 	return supervisor.RunBackground(ctx, o.Config.MigrateCmd, o.WorktreeRoot, env)

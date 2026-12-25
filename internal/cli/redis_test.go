@@ -298,3 +298,33 @@ redis_isolate=true
 		t.Fatalf("exit %d: %s / %s", code, out, errOut)
 	}
 }
+
+// Intent (database reset): a SQLite reset is done by the command itself, with no daemon.
+func TestSQLiteResetNeedsNoDaemon(t *testing.T) {
+	bin := buildTestBinary(t)
+	home, repo := t.TempDir(), t.TempDir()
+	t.Setenv("ARBOVEIL_PROXY_PORT", strconv.Itoa(pickFreePort(t)))
+	runGitClean(t, repo, "init", "-b", "main")
+	mustWriteFile(t, filepath.Join(repo, "arboveil.toml"), `version=2
+project="shop"
+[database]
+mode="sqlite-backup"
+golden_path="shop.sqlite"
+[deps]
+strategy="none"
+`)
+	mustWriteFile(t, filepath.Join(repo, "shop.sqlite"), "")
+	runGitClean(t, repo, "add", "arboveil.toml")
+	runGitClean(t, repo, "commit", "-m", "shop")
+	dir := filepath.Join(t.TempDir(), "a")
+	runGitClean(t, repo, "worktree", "add", "-b", "a", dir)
+	// Windows cannot remove the binary while a daemon runs.
+	t.Cleanup(func() { _, _, _ = runCLI(t, bin, t.TempDir(), home, "daemon", "stop", "--json") })
+	code, out, errOut := runCLI(t, bin, dir, home, "db", "reset", "--json")
+	if code != 0 {
+		t.Fatalf("db reset: %s / %s", out, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(home, "daemon.json")); !os.IsNotExist(err) {
+		t.Fatalf("a SQLite reset started a daemon: %v", err)
+	}
+}

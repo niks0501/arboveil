@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -136,7 +137,7 @@ func DropDerived(ctx context.Context, o Options, found Derived, unused func() (b
 }
 
 // SpareState reports whether a MySQL database is there and whether it or its shadow has sessions. An
-// error means neither can be told, so the caller leaves it.
+// error means that cannot be told, so the caller leaves both.
 func SpareState(ctx context.Context, o Options, name string) (found, busy bool, err error) {
 	dsn, _, err := mysqlAdminDSN(o)
 	if err != nil {
@@ -147,10 +148,22 @@ func SpareState(ctx context.Context, o Options, name string) (found, busy bool, 
 		return false, false, err
 	}
 	defer conn.Close()
-	if found, err = mysqlExists(ctx, conn, name); err != nil || !found {
+	if found, err = mysqlExists(ctx, conn, name); err != nil {
+		return false, false, err
+	}
+	shadowFound, err := mysqlExists(ctx, conn, envfile.ShadowName(name))
+	if err != nil || !found && !shadowFound {
 		return found, false, err
+	}
+	// Without PROCESS the list silently leaves out other accounts' sessions.
+	var visible int
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM INFORMATION_SCHEMA.USER_PRIVILEGES WHERE PRIVILEGE_TYPE = 'PROCESS' AND GRANTEE = CONCAT(QUOTE(SUBSTRING_INDEX(CURRENT_USER(), '@', 1)), '@', QUOTE(SUBSTRING_INDEX(CURRENT_USER(), '@', -1)))`).Scan(&visible); err != nil {
+		return found, false, err
+	}
+	if visible == 0 {
+		return found, false, errors.New("the account lacks the PROCESS privilege")
 	}
 	var sessions int
 	err = conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM INFORMATION_SCHEMA.PROCESSLIST WHERE DB IN (?,?) AND ID <> CONNECTION_ID()`, name, envfile.ShadowName(name)).Scan(&sessions)
-	return true, sessions > 0, err
+	return found, sessions > 0, err
 }

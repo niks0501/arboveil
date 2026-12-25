@@ -311,6 +311,8 @@ type RewriteContext struct {
 	ServiceOrigins map[string]string
 	DBDatabase     string
 	// MainEnv is the main checkout's merged settings, which one env file alone may not show.
+	// DBServer is the host:port the worktree's database is on.
+	DBServer   string
 	MainEnv    map[string]string
 	MailHost   string
 	MailPort   int
@@ -538,7 +540,6 @@ func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Conf
 
 	// Apply DB isolation env key, rewriting URL-shaped DSNs (e.g. DATABASE_URL) instead of replacing them with a bare DB name.
 	if cfg.Database.Mode != "none" && cfg.Database.EnvKey != "" && rctx.DBDatabase != "" {
-		// Read before env_key changes: it names the server a shadow URL is compared with.
 		before := doc.Map()
 		existingVal, hasExisting := doc.Get(cfg.Database.EnvKey)
 		if hasExisting {
@@ -547,16 +548,15 @@ func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Conf
 			} else {
 				doc.Set(cfg.Database.EnvKey, rctx.DBDatabase)
 			}
+		} else if rewritten, ok := RewriteDatabaseURL(rctx.MainEnv[cfg.Database.EnvKey], rctx.DBDatabase); ok {
+			// The first file wins the merge, so a bare name here would hide the URL a later file holds.
+			doc.Set(cfg.Database.EnvKey, rewritten)
 		} else {
 			doc.Set(cfg.Database.EnvKey, rctx.DBDatabase)
 		}
 		res.RewrittenKeys = append(res.RewrittenKeys, cfg.Database.EnvKey)
 
-		main := rctx.MainEnv
-		if len(main) == 0 {
-			main = before
-		}
-		isolated := IsolatedDatabaseVars(before, main, cfg.Database.EnvKey, cfg.Database.Mode, rctx.DBDatabase)
+		isolated := IsolatedDatabaseVars(before, rctx.DBServer, cfg.Database.EnvKey, cfg.Database.Mode, rctx.DBDatabase)
 		for _, k := range DatabaseKeys {
 			if v, ok := isolated[k]; ok {
 				doc.Set(k, v)

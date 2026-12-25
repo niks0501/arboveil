@@ -61,7 +61,7 @@ func (s *Store) DBTargets() ([]DBTarget, error) {
 // RecordOwned keeps the evidence that arboveil created a database: its server, base, name and the
 // server's own identifier for it. A name alone never shows that.
 func (s *Store) RecordOwned(ctx context.Context, endpoint, base, name, identity string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO db_owned(endpoint,name,base,identity,last_used) VALUES(?,?,?,?,?)`, endpoint, name, base, identity, time.Now().Unix())
+	_, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO db_owned(endpoint,name,base,identity,last_used) VALUES(?,?,?,?,?)`, endpoint, name, base, identity, time.Now().UnixNano())
 	return err
 }
 
@@ -72,11 +72,11 @@ func (s *Store) Owned(ctx context.Context, endpoint, base, name, identity string
 	if err == sql.ErrNoRows {
 		return time.Time{}, false, nil
 	}
-	return time.Unix(at, 0), err == nil, err
+	return time.Unix(0, at), err == nil, err
 }
 
 func (s *Store) TouchOwned(ctx context.Context, endpoint, name string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE db_owned SET last_used=? WHERE endpoint=? AND name=?`, time.Now().Unix(), endpoint, name)
+	_, err := s.db.ExecContext(ctx, `UPDATE db_owned SET last_used=? WHERE endpoint=? AND name=?`, time.Now().UnixNano(), endpoint, name)
 	return err
 }
 
@@ -113,7 +113,7 @@ func (s *Store) PinnedTemplates(endpoint string) (map[string]bool, error) {
 	return out, rows.Err()
 }
 
-// RecordWarm notes a spare database before it is created, with the daemon that holds it.
+// RecordWarm notes a spare database just created, with the daemon that holds it.
 func (s *Store) RecordWarm(ctx context.Context, endpoint, base, name, owner string) error {
 	_, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO db_warm(endpoint,base,name,owner) VALUES(?,?,?,?)`, endpoint, base, name, owner)
 	return err

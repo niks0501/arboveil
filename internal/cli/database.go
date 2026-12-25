@@ -21,7 +21,7 @@ func (r *Runner) cmdDB(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	cfg, _, err := config.Load(wt.WorktreePath, wt.MainRepoPath, r.CfgPath)
+	cfg, cfgPath, err := config.Load(wt.WorktreePath, wt.MainRepoPath, r.CfgPath)
 	if err != nil {
 		return err
 	}
@@ -33,8 +33,8 @@ func (r *Runner) cmdDB(ctx context.Context, args []string) error {
 		return err
 	}
 	var res *db.Result
-	if cfg.Database.Mode != "sqlite" {
-		res, err = daemon.ResetDatabase(ctx, r.HomeDir, wt, cfg)
+	if cfg.Database.Mode != "sqlite-backup" {
+		res, err = daemon.ResetDatabase(ctx, r.HomeDir, wt, cfg, cfgPath)
 	} else {
 		mainEnv := envfile.Load(wt.MainRepoPath, cfg.Env.Files, r.Masker)
 		wtEnv := envfile.Load(wt.WorktreePath, cfg.Env.Files, r.Masker)

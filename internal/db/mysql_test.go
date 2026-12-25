@@ -6,10 +6,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/niks0501/arboveil/internal/envfile"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -203,5 +206,78 @@ func TestMySQLStandbyCancellation(t *testing.T) {
 	}
 	if id := pool.Claim(&o); id != "" {
 		t.Fatal("cancelled standby published")
+	}
+}
+
+// Intent (spare collection): an account that cannot see other accounts' sessions cannot call a spare idle.
+func TestMySQLSpareStateNeedsTheProcessPrivilege(t *testing.T) {
+	admin, o := disposableMySQL(t)
+	base := o.MainEnv["DB_DATABASE"]
+	user := "limited_" + base[len("shop_"):]
+	for _, q := range []string{
+		"CREATE USER '" + user + "'@'%'",
+		"CREATE USER '" + user + "'@'localhost'",
+		"GRANT ALL ON `" + base + "`.* TO '" + user + "'@'%'",
+		"GRANT ALL ON `" + base + "`.* TO '" + user + "'@'localhost'",
+	} {
+		if _, err := admin.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, host := range []string{"%", "localhost"} {
+			if _, err := admin.Exec("DROP USER '" + user + "'@'" + host + "'"); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	if found, busy, err := SpareState(context.Background(), o, base); err != nil || !found || busy {
+		t.Fatalf("with PROCESS: found %v busy %v, %v", found, busy, err)
+	}
+	o.MainEnv = maps.Clone(o.MainEnv)
+	o.MainEnv["DB_USERNAME"] = user
+	if _, _, err := SpareState(context.Background(), o, base); err == nil || !strings.Contains(err.Error(), "PROCESS") {
+		t.Fatalf("without PROCESS: %v", err)
+	}
+}
+
+// Intent (spare collection): a spare is recorded only once arboveil has created it, and a failed build
+// removes the spare, its shadow and the record.
+func TestMySQLFailedSpareLeavesNothing(t *testing.T) {
+	admin, o := disposableMySQL(t)
+	base, port := o.MainEnv["DB_DATABASE"], o.MainEnv["DB_PORT"]
+	o.Ledger = memoryLedger{}
+	o.Config.MigrateCmd = "exit 1"
+	o.CallerEnv = []string{}
+	o.WorktreeEnv = map[string]string{"SHADOW_DATABASE_URL": "mysql://root@127.0.0.1:" + port + "/shadow"}
+	there := func(name string) bool {
+		var n int
+		if err := admin.QueryRow("SELECT COUNT(*) FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = ?", name).Scan(&n); err != nil {
+			t.Error(err)
+		}
+		return n == 1
+	}
+	var recorded string
+	var existed bool
+	retired := make(chan string, 1)
+	p := &Standbys{
+		Record: func(_ Options, name string) error {
+			recorded, existed = name, there(name)
+			return nil
+		},
+		Retire: func(_ Options, name string) error {
+			retired <- name
+			return nil
+		},
+	}
+	defer p.Close()
+	p.Refill(context.Background(), o)
+	select {
+	case name := <-retired:
+		if name != recorded || !existed || there(name) || there(envfile.ShadowName(name)) {
+			t.Fatalf("recorded %q (existed %v), retired %q, spare left %v, shadow left %v", recorded, existed, name, there(name), there(envfile.ShadowName(name)))
+		}
+	case <-time.After(time.Minute):
+		t.Fatalf("the failed spare %q of %s was not retired", recorded, base)
 	}
 }
