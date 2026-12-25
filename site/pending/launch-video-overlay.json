@@ -1,0 +1,21 @@
+{
+  "id": "launch-video-overlay",
+  "category": "Documentation",
+  "title": "Add a launch video link and modal player overlay to the home page",
+  "impact": "The home page hero adds a Watch launch video hyperlink beside Read the docs. Clicking it opens the bundled launch video in a modal dialog with playback controls, close button, Escape handling, backdrop dismiss, and focus return. The video is not embedded on the page and loads only when clicked; without JavaScript the link opens the local MP4 file directly. Compact mobile hero spacing keeps the links and replay controls above the fold. Arboveil CLI behavior is unchanged.",
+  "example": "Open /arboveil/, click Watch launch video, verify the modal video player opens and plays, press Escape to close it, and check focus returns to the link.",
+  "guide": "",
+  "review": {
+    "limits": "The launch video is served locally from the site root as a 50-second MP4 without captions or external hosting.",
+    "guideExemption": "Website presentation only; CLI commands, TOML settings, JSON schemas and release behavior are unchanged."
+  },
+  "paths": [
+    "site/automation/review.json",
+    "site/build.mjs",
+    "site/media/arboveil-launch-voiceover.mp4",
+    "site/src/Home.astro",
+    "site/src/Icon.astro",
+    "site/src/home.css",
+    "site/src/home.js"
+  ]
+}

@@ -93,6 +93,9 @@ body:has(.frame.home) .site-header {
   width: 16px;
   height: 16px;
 }
+.home .video-link {
+  gap: 6px;
+}
 .home .fill:hover {
   color: var(--on-action-hover);
 }
@@ -1030,6 +1033,67 @@ body:has(.frame.home) .site-header {
   margin-top: 26px;
 }
 
+/* Launch video overlay */
+.video-dialog {
+  width: min(960px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100svh - 32px);
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--panel);
+  color: var(--fg);
+  box-shadow: 0 24px 64px color-mix(in srgb, var(--code-bg) 45%, transparent);
+  overflow: auto;
+}
+.video-dialog::backdrop {
+  background: color-mix(in srgb, var(--code-bg) 78%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+.video-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.video-title {
+  font: 650 17px/1.4 var(--face);
+  color: var(--fg);
+}
+.home .video-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--tint);
+  color: var(--fg);
+  transition:
+    background var(--move),
+    color var(--move);
+}
+.home .video-close:hover {
+  background: var(--glow);
+  color: var(--mint);
+}
+.video-frame {
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--code-bg);
+}
+.video-frame video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
 @media (max-height: 790px) and (min-width: 481px) {
   /* Short desktop screens still hold the replay label. */
   .hero {
@@ -1121,14 +1185,28 @@ body:has(.frame.home) .site-header {
 }
 @media (max-width: 480px) {
   .hero {
-    padding: 78px 14px 18px;
+    padding: 72px 14px 12px;
   }
   .home .hero .say {
-    margin-top: 12px;
+    margin-top: 8px;
     font-size: 17px;
   }
   .hero .acts {
-    margin-top: 10px;
+    gap: 2px 20px;
+    margin-top: 8px;
+  }
+  .stage {
+    margin-top: 4px;
+  }
+  .prism {
+    height: clamp(92px, 12.6vh, 132px);
+  }
+  .wires {
+    height: clamp(26px, 4vh, 44px);
+  }
+  .told {
+    min-height: 76px;
+    margin-top: 6px;
   }
   .home .pick {
     padding: 4px 8px;

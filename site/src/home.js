@@ -12,6 +12,7 @@ export default function home() {
   sleep();
   install();
   night();
+  videoOverlay();
 }
 
 // Arrow keys move between the buttons of one group.
@@ -203,4 +204,27 @@ function night() {
   }
   addEventListener('scroll', check, { passive: true });
   check();
+}
+
+// Keep the video off the page until the visitor clicks the launch video link.
+function videoOverlay() {
+  const link = one('[data-video-open]');
+  const dialog = one('#launch-video-dialog');
+  if (!link || !dialog || !dialog.showModal) return;
+  const video = one('video', dialog);
+  const closeButton = one('[data-video-close]', dialog);
+  link.addEventListener('click', (e) => {
+    e.preventDefault();
+    if (!video.src) video.src = video.dataset.src;
+    dialog.showModal();
+    video.play().catch(() => {});
+  });
+  closeButton.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('click', (e) => {
+    if (e.target === dialog) dialog.close();
+  });
+  dialog.addEventListener('close', () => {
+    video.pause();
+    link.focus();
+  });
 }

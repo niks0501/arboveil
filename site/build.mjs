@@ -30,6 +30,8 @@ const output = '.generated/public';
 mkdirSync(output, { recursive: true });
 // The Public Sans licence travels with the font the pages load.
 copyFileSync('src/fonts/OFL.txt', `${output}/fonts-OFL.txt`);
+// The launch video is served locally from the site root so it opens without external requests.
+copyFileSync('media/arboveil-launch-voiceover.mp4', `${output}/arboveil-launch-voiceover.mp4`);
 const git = (...args) => execFileSync('git', args, { maxBuffer: 8 * 1024 * 1024 });
 const blob = (pin, path) => git('show', `${pin}:${path}`);
 for (const version of Object.keys(guides)) {
