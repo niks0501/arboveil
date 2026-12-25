@@ -264,3 +264,57 @@ func TestIsolateKeepsTheURLOfALaterFile(t *testing.T) {
 		t.Fatalf("strict DATABASE_URL = %q", got)
 	}
 }
+
+// Intent: no line of an isolated file holds a live key, including the earlier
+// lines of a repeated key that dotenv loaders ignore but a reader still sees.
+func TestIsolateFileBlanksEveryLineOfARepeatedLiveKey(t *testing.T) {
+	// Each repeats a key with the live value on an earlier line: before a harmless
+	// one, before another live one, and before a value isolation itself rewrites.
+	env := "STRIPE_SECRET=sk_live_first_11111111\n" +
+		"STRIPE_SECRET=sk_test_local\n" +
+		"export PAYMENT_KEY=\"sk_live_second_22222222\" # old\n" +
+		"PAYMENT_KEY=sk_live_third_33333333\n" +
+		"APP_URL=sk_live_fourth_44444444\n" +
+		"APP_URL=http://localhost:8000\n" +
+		"SHARED_KEY=sk_live_shared_55555555\n" +
+		"SHARED_KEY=sk_live_shared_66666666\n"
+	for _, policy := range []string{"copy-safe", "template-only"} {
+		t.Run(policy, func(t *testing.T) {
+			mainDir, wtDir := t.TempDir(), t.TempDir()
+			source := ".env"
+			if policy == "template-only" {
+				source = ".env.example"
+			}
+			if err := os.WriteFile(filepath.Join(mainDir, source), []byte(env), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg := &config.Config{
+				Env: config.EnvConfig{
+					DefaultPolicy: policy,
+					Share:         []string{"SHARED_KEY"},
+					Rewrite:       map[string]string{"APP_URL": "${ORIGIN}"},
+				},
+				Guard: config.GuardConfig{BlockLiveKeys: true},
+			}
+			if _, err := IsolateFile(mainDir, wtDir, ".env", cfg, RewriteContext{Origin: "http://wt.localhost"}, nil); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(filepath.Join(wtDir, ".env"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "STRIPE_SECRET=\n" +
+				"STRIPE_SECRET=sk_test_local\n" +
+				"export PAYMENT_KEY=\"\" # old\n" +
+				"PAYMENT_KEY=\n" +
+				"APP_URL=\n" +
+				"APP_URL=http://wt.localhost\n" +
+				"SHARED_KEY=sk_live_shared_55555555\n" +
+				"SHARED_KEY=sk_live_shared_66666666\n"
+			// template-only appends nothing: the main checkout has no file to share from.
+			if string(got) != want {
+				t.Fatalf("isolated file:\n%s\nwant:\n%s", got, want)
+			}
+		})
+	}
+}

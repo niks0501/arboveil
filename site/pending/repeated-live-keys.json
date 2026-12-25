@@ -1,0 +1,15 @@
+{
+  "id": "repeated-live-keys",
+  "category": "Fixed",
+  "title": "Blank live keys on every line of a repeated key",
+  "impact": "With block_live_keys on, an isolated env file no longer keeps a live key on an earlier line of a key that appears more than once.",
+  "example": "Two STRIPE_SECRET lines in the main .env: neither holds a live key in the worktree copy.",
+  "guide": "reference/",
+  "review": {
+    "limits": "Comment lines and keys listed in [env] share are left as they are. A worktree gets the fix the next time its env files are written.",
+    "guideExemption": "block_live_keys already promises that live keys stay out of worktrees."
+  },
+  "paths": [
+    "internal/envfile/"
+  ]
+}
