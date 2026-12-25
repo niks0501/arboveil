@@ -284,7 +284,7 @@ func runTree(cmd *exec.Cmd, timeout time.Duration) (execResult, error) {
 		expired = time.After(timeout)
 	}
 	var stopSignal os.Signal
-	forced := false
+	forced, ctrlC := false, false
 	kill := func() {
 		forced = true
 		if err := tree.Kill(); err != nil {
@@ -311,6 +311,7 @@ wait:
 		case sig := <-signals:
 			// The terminal has already sent Ctrl+C to the whole tree.
 			if interactive && sig == os.Interrupt {
+				ctrlC = true
 				continue
 			}
 			res.interrupted, stopSignal = true, sig
@@ -334,6 +335,9 @@ wait:
 		}
 	}
 	switch {
+	case ctrlC && res.code != 0:
+		// Ctrl+C ended the command; a grandchild may have ignored it.
+		tree.StopLeftovers()
 	case !res.timedOut && !res.interrupted:
 		tree.Release()
 	case !forced:

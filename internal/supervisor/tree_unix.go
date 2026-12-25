@@ -88,6 +88,10 @@ func (t *Tree) Kill() error {
 	return err
 }
 
+// StopLeftovers only stands the guard down here: exec calls it for a child that
+// shared our group, whose survivors cannot be found once it has exited.
+func (t *Tree) StopLeftovers() { t.Release() }
+
 // Release stands the guard down, leaving whatever still runs alone.
 func (t *Tree) Release() {
 	if t.guard == nil {

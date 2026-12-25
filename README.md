@@ -279,7 +279,7 @@ If the first setup fails after Arboveil records the database lease, retry with t
 
 JSON output reports `stdout_truncated`, `stderr_truncated`, `stdout_total_bytes` and `stderr_total_bytes`. A truncated stream carries a `[... output truncated ...]` line, which is not counted toward the limit.
 
-A timeout, Ctrl+C or SIGTERM stops the whole process tree, so test runners do not leave browsers or workers behind. Processes a command leaves running after it finishes normally are not touched. On macOS and Linux, a command run from a terminal without `--timeout` stays in the terminal's process group so it can prompt and be suspended.
+A timeout or SIGTERM stops the whole process tree, so test runners do not leave browsers or workers behind. So does Ctrl+C, except that on macOS and Linux at a terminal without `--timeout`, a child process that ignores Ctrl+C can stay running. Processes a command leaves running after it finishes normally are not touched. On macOS and Linux, a command run from a terminal without `--timeout` stays in the terminal's process group so it can prompt and be suspended.
 
 ### Troubleshooting parallel previews
 

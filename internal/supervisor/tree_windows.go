@@ -106,6 +106,9 @@ func (t *Tree) Signal(os.Signal) {}
 // Kill terminates the whole tree.
 func (t *Tree) Kill() error { return t.job.Terminate() }
 
+// StopLeftovers ends whatever outlived a command that has already exited.
+func (t *Tree) StopLeftovers() { _ = t.job.Terminate() }
+
 // Release lets processes the command left behind on purpose keep running after
 // a normal exit.
 func (t *Tree) Release() {
