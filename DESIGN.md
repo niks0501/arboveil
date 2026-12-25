@@ -59,6 +59,12 @@ typography:
     fontWeight: 700
     lineHeight: 1.08
     letterSpacing: -0.032em
+  section:
+    fontFamily: Public Sans, system-ui, sans-serif
+    fontSize: clamp(24px, 2.8vw, 32px)
+    fontWeight: 700
+    lineHeight: 1.2
+    letterSpacing: -0.025em
   title:
     fontFamily: Public Sans, system-ui, sans-serif
     fontSize: clamp(22px, 2.6vw, 28px)
@@ -203,7 +209,9 @@ names for values already in the list, so a role can be read from its name.
 | `beam-auth`, `beam-billing` | The light inside a prism, the same in both themes |
 
 **One filled button per view.** Only Install is filled. Every other action is a
-link or a quiet button on `tint`.
+link or a quiet button on `tint`. On the home page the bar's Install is a quiet
+button on `tint`, because the opening and the close hold the filled one. Every
+other page keeps the filled bar Install as its only one.
 
 **Colour never speaks alone.** A failed prism also reads `500 /boom`, and a
 chosen worktree also has a filled dot.
@@ -231,12 +239,19 @@ the site itself as one 27 KB variable file, and keeps `I`, `l` and `1` apart.
 Its licence file ships beside it. Commands, addresses, status codes and file
 names use the visitor's own monospace face.
 
-- `launch` is for the home headline only: two short lines, balanced.
+- `launch` is for the home headline only: two short sentences, one per line,
+  balanced. On phones the second may take two lines.
 - `chapter` opens each home chapter. `page-title` opens each documentation page.
+- `section` opens a section of a documentation page.
 - `title` names a tile, a limit or a prism.
 - `lead` follows a headline. It is one or two sentences, at most 34em wide.
 - `body` is 17px. `detail` is 14px and is the smallest size for a sentence.
 - Navigation labels, group names and addresses under a prism may be 12.5–13px.
+  Every other size is one named here, and text inside a sentence, a row or a
+  headline takes the size around it.
+- Names of commands, settings, flags and files are monospace wherever they
+  appear: in headings, links and sentences. A flag never breaks across lines
+  outside a command block.
 - Tracking tightens only on headlines, never below -0.04em.
 - Use sentence case everywhere. Never use all capitals, a small label above a
   headline, or gradient text.
@@ -343,6 +358,8 @@ Menu, which Escape closes. The first Tab stop is "Skip to content".
 **Prism.** One per worktree: `cyan` for auth, `mint` for billing, `wire` for the
 visitor's own. States are healthy, failed (`bad`), asleep (no light) and unused.
 The name, status and address above it are the button, never the drawing alone.
+On phones the full address of the chosen prism shows once, on one line above the
+three names.
 
 **Request dock.** Three choices: Check it, Break it, Send mail. The result
 appears below it in one sentence and is announced politely. The full capture and
@@ -356,6 +373,8 @@ happened, why, and what to do next.
 **Command block.** One command or one step, with a Copy button that has a spoken
 name and confirms with "Copied". If the clipboard is blocked, it selects the
 text and says so. On phones the button sits above the command, never over it.
+In the dark theme every command block has a 1px `line` edge, because `code-bg`
+nearly matches `bg`.
 
 **Tabs.** Arrow keys move between them. Without JavaScript every panel shows.
 

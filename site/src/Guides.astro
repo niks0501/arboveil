@@ -1,5 +1,7 @@
 ---
 import Install from './Install.astro';
+import Icon from './Icon.astro';
+import { mono, monoHtml } from './names.mjs';
 import { repo, slug, stable as latest } from './model.mjs';
 const { stable, edition, root, docs, topic, prefix } = Astro.props;
 const historical = Boolean(prefix && stable !== latest);
@@ -45,7 +47,7 @@ const diagrams = [
   ],
 ];
 const text = topic === 'agents/' ? agentText : helpText;
-const rendered = marked.parse(text).replace(/<h2>(.*?)<\/h2>/g, (_, s) => `<h2 id="${slug(s)}">${s}</h2>`);
+const rendered = monoHtml(marked.parse(text)).replace(/<h2>(.*?)<\/h2>/g, (_, s) => `<h2 id="${slug(s)}">${s}</h2>`);
 ---
 
 {topic === '' ? (
@@ -56,9 +58,9 @@ const rendered = marked.parse(text).replace(/<h2>(.*?)<\/h2>/g, (_, s) => `<h2 i
       <h2 id="before">Before you start</h2>
       <a class="head-link" href={docs + 'install/'}>Install and verify Arboveil</a>
     </div>
-    <p>{sample.prerequisites}</p>
-    <p><a href={`${repo}/tree/${release.commit}/${release.fixture}`}>Inspect the source fixture ↗</a></p>
-    <p class="callout">{sample.safety}</p>
+    <p set:html={mono(sample.prerequisites)} />
+    <p><a href={`${repo}/tree/${release.commit}/${release.fixture}`}>Inspect the source fixture<Icon name="out" /></a></p>
+    <p class="callout" set:html={mono(sample.safety)} />
     <div class="steps-head">
       <h2 id="steps">Preview in 10 steps</h2>
       <button type="button" class="bulk-steps js" data-steps-toggle aria-controls="guide-steps">
@@ -70,7 +72,7 @@ const rendered = marked.parse(text).replace(/<h2>(.*?)<\/h2>/g, (_, s) => `<h2 i
         <details class="step" id={'step-' + (i + 1)} data-step={i + 1} open={i === 0}>
           <summary class="step-summary">
             <span class="step-num">{i + 1}</span>
-            <span class="step-title">{s.title}</span>
+            <span class="step-title" set:html={mono(s.title)} />
           </summary>
           <div class="step-body">
             <div class="command">
@@ -78,19 +80,19 @@ const rendered = marked.parse(text).replace(/<h2>(.*?)<\/h2>/g, (_, s) => `<h2 i
               <pre data-copy={s.title}>{s.command}</pre>
             </div>
             <p class="step-expected">
-              <strong>What to check.</strong> {s.expected}
+              <strong>What to check.</strong> <Fragment set:html={mono(s.expected)} />
             </p>
           </div>
         </details>
       ))}
     </div>
     <h2 id="cleanup">Optional cleanup</h2>
-    <p>{sample.cleanup}</p>
+    <p set:html={mono(sample.cleanup)} />
     <div class="links" data-pagefind-ignore>
       {['down', 'clean', 'db reset', 'wt rm'].map((c) => (
-        <a href={ref + '#' + slug(c)}>{c}</a>
+        <a href={ref + '#' + slug(c)}><code>{c}</code></a>
       ))}
-      <a href={docs + 'troubleshooting/'}>Diagnose a refusal →</a>
+      <a href={docs + 'troubleshooting/'}>Diagnose a refusal<Icon name="arrow" /></a>
     </div>
     <div class="links related-guides" data-pagefind-ignore>
       <a href={docs + 'guides/'}>How a preview works</a>
@@ -127,13 +129,13 @@ const rendered = marked.parse(text).replace(/<h2>(.*?)<\/h2>/g, (_, s) => `<h2 i
           <button>Reset</button>
         </div>
         <p role="status" id="count"></p>
-        <a href={url + 'SHA256SUMS'}>Download SHA256SUMS ↗</a>
+        <a href={url + 'SHA256SUMS'}>Download <code>SHA256SUMS</code><Icon name="out" /></a>
         {downloads.map((d) => (
           <article data-filter="archive" data-os={d.os} data-cpu={d.cpu}>
             <h2 id={d.os + '-' + d.cpu}>
               {platform[d.os]} · {d.cpu}
             </h2>
-            <a href={url + d.name}>{d.name} ↓</a>
+            <a href={url + d.name}><code>{d.name}</code><Icon name="download" /></a>
             <p>
               <code>{d.hash}</code>
             </p>
@@ -145,14 +147,14 @@ const rendered = marked.parse(text).replace(/<h2>(.*?)<\/h2>/g, (_, s) => `<h2 i
         <h2 id="verify">Check before first use</h2>
         <p>
           Run the checksum command in Downloads (PowerShell on Windows). Match all 64 hexadecimal characters to
-          the line for your archive in SHA256SUMS. Stop on a mismatch. Extract the ZIP or tar.gz and put the
+          the line for your archive in <code>SHA256SUMS</code>. Stop on a mismatch. Extract the ZIP or tar.gz and put the
           binary in a directory on PATH.
         </p>
         <pre data-copy>arboveil --version</pre>
         <p>Expect {stable.slice(1)} and your platform. If different, check which binary your shell finds first.</p>
       </>
     )}
-    <a href={docs}>Start the sample →</a>
+    <a href={docs}>Start the sample<Icon name="arrow" /></a>
   </>
 ) : topic === 'guides/' ? (
   <>
@@ -170,11 +172,11 @@ const rendered = marked.parse(text).replace(/<h2>(.*?)<\/h2>/g, (_, s) => `<h2 i
               <img loading="lazy" src={root + image + '-' + theme + '.svg'} alt={'Enlarge: ' + title} />
             </a>
           ))}
-          <figcaption>{text}</figcaption>
+          <figcaption set:html={mono(text)} />
         </figure>
         <div class="links" data-pagefind-ignore>
           <a href={ref + 'config/#' + key}>Configuration</a>
-          <a href={ref + '#' + cmd}>arboveil {cmd}</a>
+          <a href={ref + '#' + cmd}><code>arboveil {cmd}</code></a>
           <a href={docs + 'troubleshooting/'}>Recovery</a>
         </div>
       </section>
@@ -203,7 +205,7 @@ const rendered = marked.parse(text).replace(/<h2>(.*?)<\/h2>/g, (_, s) => `<h2 i
               {c.os} · {c.arch}
             </span>
             <span>
-              {c.scenario} <a href={repo + '/commit/' + c.build}>Build {c.build.slice(0, 7)}</a>
+              <Fragment set:html={mono(c.scenario)} /> <a href={repo + '/commit/' + c.build}>Build {c.build.slice(0, 7)}</a>
             </span>
           </div>
         ))}

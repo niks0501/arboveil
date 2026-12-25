@@ -35,7 +35,7 @@
   --move: 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
   --nav-offset: 12px;
   --nav-clearance: 5.5rem;
-  font: 16px/1.6 var(--face);
+  --code-edge: transparent;
 }
 [data-theme='dark'] {
   color-scheme: dark;
@@ -53,6 +53,7 @@
   --shine: #eff7ff;
   --dark: block;
   --light: none;
+  --code-edge: var(--line);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
@@ -71,6 +72,7 @@
     --shine: #eff7ff;
     --dark: block;
     --light: none;
+    --code-edge: var(--line);
   }
 }
 /* Generic page rules sit in a layer so the home page's own rules win without specificity fights. */
@@ -84,7 +86,18 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
+  font: 400 17px/1.55 var(--face);
   overflow-wrap: anywhere;
+}
+a,
+button,
+summary {
+  transition:
+    color var(--move),
+    background-color var(--move),
+    border-color var(--move),
+    text-decoration-color var(--move),
+    transform var(--move);
 }
 [hidden],
 :root:not(.enhanced) .js,
@@ -109,7 +122,7 @@ a:hover {
   left: 16px;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 999px;
   padding: 10px 14px;
   z-index: 20;
 }
@@ -156,7 +169,7 @@ a:hover {
   display: flex;
   align-items: center;
   gap: 8px;
-  font: 700 18px/1 var(--face);
+  font: 700 17px/1 var(--face);
   letter-spacing: -0.02em;
   color: var(--fg);
 }
@@ -195,6 +208,15 @@ a:hover {
   font: 550 14px/1 var(--face);
   white-space: nowrap;
   cursor: pointer;
+}
+/* The home page's opening and close hold the filled Install, so its bar stays quiet. */
+.bar .fill.quiet-fill {
+  background: var(--tint);
+  color: var(--fg);
+}
+.bar .fill.quiet-fill:hover {
+  background: var(--glow);
+  color: var(--mint);
 }
 #nav a:hover,
 .bar .tool:hover,
@@ -369,6 +391,7 @@ pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font: 400 14px/1.6 var(--mono);
+  border: 1px solid var(--code-edge);
 }
 h1,
 h2,
@@ -382,9 +405,13 @@ li,
 figcaption {
   color: var(--muted);
 }
+/* A name takes the size of the text around it: DESIGN.md lists every size. */
 code,
-.example {
-  font-size: 0.92em;
+kbd {
+  font-size: inherit;
+}
+.flag {
+  white-space: nowrap;
 }
 
 /* Command blocks: the Copy button sits in the block's corner, and above the command on phones. */
@@ -444,16 +471,17 @@ code,
 .docs h1 {
   font: 700 clamp(34px, 4.6vw, 48px)/1.08 var(--face);
   letter-spacing: -0.032em;
-  margin: 6px 0 20px;
+  margin: 6px 0 8px;
 }
 .docs h2 {
-  font-size: 28px;
+  font-size: clamp(24px, 2.8vw, 32px);
+  line-height: 1.2;
   font-weight: 700;
   letter-spacing: -0.025em;
   margin: 48px 0 14px;
 }
 .docs h3 {
-  font-size: clamp(22px, 2.6vw, 26px);
+  font-size: clamp(22px, 2.6vw, 28px);
   font-weight: 650;
   letter-spacing: -0.02em;
   margin: 8px 0 10px;
@@ -478,7 +506,7 @@ code,
 .docs li {
   margin: 8px 0;
 }
-.docs h1 + p:not([class]),
+.docs .page-edition + p:not([class]),
 .docs .lead {
   margin-top: 0;
   font-size: clamp(18px, 2vw, 21px);
@@ -486,9 +514,25 @@ code,
   max-width: 34em;
   text-wrap: pretty;
 }
-.docs .page-edition {
+.docs main .page-edition,
+.docs main .caption {
   color: var(--muted);
   font-size: 14px;
+  line-height: 1.45;
+}
+.docs main .page-edition {
+  margin: 0 0 20px;
+}
+.docs main .caption {
+  margin: -6px 0 10px;
+}
+.docs main a svg.i,
+footer a svg.i {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-left: 0.25em;
+  vertical-align: -0.125em;
 }
 .docs p code,
 .docs li code,
@@ -501,10 +545,16 @@ code,
 .docs .example {
   padding: 12px 14px;
 }
-.docs .kicker {
-  color: var(--mint);
-  font-size: 13px;
-  font-weight: 650;
+/* The whole example is already monospace; its names need no chip of their own. */
+.docs .example code {
+  background: none;
+  padding: 0;
+}
+/* A usage line or a command on its own line is code, at the code size. */
+.docs main section > code,
+.docs .example-body > code {
+  display: block;
+  font-size: 14px;
 }
 .docs .callout {
   background: var(--glow);
@@ -568,6 +618,7 @@ code,
 .docs .cmd-box {
   margin: 0 0 4px;
 }
+.docs main > div > .cmd-box,
 .docs main > .cmd-box,
 .docs section > .cmd-box,
 .docs article > .cmd-box,
@@ -618,8 +669,14 @@ code,
 .steps {
   background: var(--panel);
   border-radius: 22px;
-  overflow: hidden;
   margin-bottom: 28px;
+}
+/* The panel does not clip, so a row's focus ring can sit outside it; the end rows keep its corners. */
+.step:first-child > .step-summary {
+  border-radius: 22px 22px 0 0;
+}
+.step:last-child:not([open]) > .step-summary {
+  border-radius: 0 0 22px 22px;
 }
 .step + .step {
   border-top: 1px solid var(--line);
@@ -637,10 +694,6 @@ code,
   font-size: 17px;
   font-weight: 650;
   line-height: 1.4;
-}
-.docs .step-summary:focus-visible {
-  outline-offset: -3px;
-  border-radius: 18px;
 }
 .step-summary::-webkit-details-marker,
 .docs summary::-webkit-details-marker {
@@ -724,8 +777,7 @@ code,
 .docs article details:not(.step) {
   background: var(--tint);
 }
-.docs .example-body code {
-  display: block;
+.docs .example-body > code {
   margin-bottom: 8px;
 }
 
@@ -756,9 +808,9 @@ code,
 .docs article strong {
   color: var(--fg);
 }
+/* A linked place is marked with a surface: a ring means focus. */
 .docs :target:not(main) {
-  outline: 3px solid var(--cyan);
-  outline-offset: 3px;
+  background-color: var(--glow);
   border-radius: 10px;
 }
 
@@ -1077,9 +1129,6 @@ code,
   .frame.docs {
     padding-inline: max(20px, env(safe-area-inset-left, 0px));
   }
-  .docs h2 {
-    font-size: 24px;
-  }
   .step-summary {
     padding: 13px 14px;
     gap: 8px;
@@ -1099,9 +1148,6 @@ code,
   }
 }
 @media (max-width: 480px) {
-  .brand {
-    font-size: 17px;
-  }
   .bar .tag {
     padding: 8px 2px;
     font-size: 12.5px;
@@ -1116,7 +1162,7 @@ code,
     display: none;
   }
   .brand {
-    font-size: 15.5px;
+    font-size: 14px;
     gap: 5px;
   }
   .brand img {
@@ -1125,9 +1171,9 @@ code,
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .step-summary::after,
-  .topics-toggle::after,
-  .docs summary::after {
+  *,
+  *::before,
+  *::after {
     transition: none !important;
   }
 }

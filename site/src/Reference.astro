@@ -1,5 +1,7 @@
 ---
 import { base, repo, slug, fields, guide, pins, limits, reviews } from './model.mjs';
+import Icon from './Icon.astro';
+import { mono, flags } from './names.mjs';
 const { stable, edition } = Astro.props;
 const { commands, globalFlags, settings, examples, provenance, schemas } = edition;
 const { topic, docs, root } = Astro.props;
@@ -16,35 +18,39 @@ function warnings(kind, name) {
 const items = topic === 'reference/' ? commands : settings;
 ---
 
-<h1>
-  {schema
-    ? schema.title
-    : topic === 'reference/'
-      ? 'Command reference'
-      : topic === 'reference/config/'
-        ? 'TOML settings'
-        : 'JSON responses'}
-</h1>
+{schema && stem !== 'error' ? (
+  <h1><code set:html={flags(schema.title)} /></h1>
+) : (
+  <h1>
+    {schema
+      ? schema.title
+      : topic === 'reference/'
+        ? 'Command reference'
+        : topic === 'reference/config/'
+          ? 'TOML settings'
+          : 'JSON responses'}
+  </h1>
+)}
 <div class="links" data-pagefind-ignore>
   <a href={ref}>CLI</a>
-  <a href={config}>arboveil.toml</a>
+  <a href={config}><code>arboveil.toml</code></a>
   <a href={json}>JSON index</a>
   <a href={json + 'error/'}>Shared errors</a>
 </div>
 {schema ? (
   <>
-    <p>{schema.description}</p>
+    <p set:html={mono(schema.description)} />
     <p>
       <a download href={`${base}raw/${stable}/${stem}.schema.json`}>
         Download raw schema
       </a>{' '}
-      · <a href={`${repo}/blob/${pins[stable]}/docs/schemas/${stem}.schema.json`}>Pinned source ↗</a>
+      · <a href={`${repo}/blob/${pins[stable]}/docs/schemas/${stem}.schema.json`}>Pinned source<Icon name="out" /></a>
     </p>
     <div class="links" data-pagefind-ignore>
       {commands
         .filter((c) => c.schema === stem)
         .map((c) => (
-          <a href={ref + '#' + slug(c.name)}>arboveil {c.name}</a>
+          <a href={ref + '#' + slug(c.name)}><code>arboveil {c.name}</code></a>
         ))}
     </div>
     <h2 id="fields">Fields and variants</h2>
@@ -61,21 +67,21 @@ const items = topic === 'reference/' ? commands : settings;
           </code>
         </a>
         <span>
-          {f.required ? 'Required' : 'Optional'} · {f.label}
+          {f.required ? 'Required' : 'Optional'} · <Fragment set:html={mono(f.label)} />
         </span>
       </div>
     ))}
     <h2 id="examples">Complete examples</h2>
-    <p>{provenance.examples}</p>
+    <p set:html={mono(provenance.examples)} />
     {examples
       .filter((e) => e.schema === stem)
       .map((e, i) => (
         <details class="example-fold" id={'example-' + (i + 1)} open={i === 0}>
           <summary>
-            {e.variant} · exit {e.exitCode}
+            <Fragment set:html={mono(e.variant)} /> · exit {e.exitCode}
           </summary>
           <div class="example-body">
-            <code>{e.command}</code>
+            <code set:html={flags(e.command)} />
             <pre data-copy={e.variant}>{JSON.stringify(e.output,null,2)}</pre>
           </div>
         </details>
@@ -89,8 +95,8 @@ const items = topic === 'reference/' ? commands : settings;
     </p>
     {Object.entries(schemas).map(([key, s]) => (
       <div class="row">
-        <a href={json + key + '/'}>{key}</a>
-        <span>{s.description || s.title}</span>
+        <a href={json + key + '/'}><code>{key}</code></a>
+        <span set:html={mono(s.description || s.title)} />
       </div>
     ))}
   </>
@@ -101,29 +107,25 @@ const items = topic === 'reference/' ? commands : settings;
         <h2 id="diagnosis">Why did this request fail?</h2>
         <pre data-copy>arboveil trace --errors --limit 5 --json</pre>
         <p>
-          Run in the affected worktree. <a href="#trace">--errors</a> filters failures; --limit normally
-          asks for 50. Read <a href={json + 'trace/#traces-status'}>traces[].status</a> and optional{' '}
-          <a href={json + 'trace/#traces-stderr-lines'}>traces[].stderr_lines</a>. The recorder retains 200
+          Run in the affected worktree. <a href="#trace"><code class="flag">--errors</code></a> filters failures; <code class="flag">--limit</code> normally
+          asks for 50. Read <a href={json + 'trace/#traces-status'}><code>traces[].status</code></a> and optional{' '}
+          <a href={json + 'trace/#traces-stderr-lines'}><code>traces[].stderr_lines</code></a>. The recorder retains 200
           requests per worktree.
         </p>
-        <a href={root + '?scene=boom#lab'}>Replay the 500 →</a>
+        <a href={root + '?scene=boom#lab'}>Replay the 500<Icon name="arrow" /></a>
         <h2 id="global">Global flags</h2>
         <p>
-          Before or after the command, up to <code>--</code>. The rest belongs to the child for exec.
+          Before or after the command, up to <code>--</code>. The rest belongs to the child for <code>exec</code>.
         </p>
         {globalFlags.map((f) => (
           <div class="row">
-            <code>
-              {[f.name, ...f.aliases].join(', ')} {f.value}
-            </code>
-            <span>
-              {f.effect} Default: {f.default}.
-            </span>
+            <code set:html={flags([[f.name, ...f.aliases].join(', '), f.value].join(' '))} />
+            <span set:html={mono(`${f.effect} Default: ${f.default}.`)} />
           </div>
         ))}
         <p>
           These are independent examples, not a setup script. Review side effects before copying. Skill
-          switches also accept explicit booleans; --global must be true.
+          switches also accept explicit booleans; <code class="flag">--global</code> must be true.
         </p>
       </>
     ) : (
@@ -134,44 +136,38 @@ const items = topic === 'reference/' ? commands : settings;
     )}
     <div class="links" data-pagefind-ignore>
       {items.map((c) => (
-        <a href={'#' + slug(c.name ?? c.key)}>{c.name ?? c.key}</a>
+        <a href={'#' + slug(c.name ?? c.key)}><code>{c.name ?? c.key}</code></a>
       ))}
     </div>
     {items.map((c) => (
       <section>
-        <h2 id={slug(c.name ?? c.key)}>{c.name ?? c.key}</h2>
-        <p>{c.effect}</p>
+        <h2 id={slug(c.name ?? c.key)}><code>{c.name ?? c.key}</code></h2>
+        <p set:html={mono(c.effect)} />
         {c.name ? (
           <>
-            <code>{c.usage}</code>
-            {c.aliases.length > 0 && <p>Aliases: {c.aliases.join(', ')}</p>}
+            <code set:html={flags(c.usage)} />
+            {c.aliases.length > 0 && <p>Aliases: {c.aliases.map((a, i) => <>{i > 0 && ', '}<code set:html={flags(a)} /></>)}</p>}
             {c.flags.map((f) => (
               <div class="row" id={slug(c.name + ' ' + f.name)}>
-                <code>
-                  {[f.name, ...f.aliases].join(', ')} {f.value}
-                </code>
-                <span>
-                  {f.effect} Default: {f.default}. {f.inline && 'Also accepts =value.'}
-                </span>
+                <code set:html={flags([[f.name, ...f.aliases].join(', '), f.value].join(' '))} />
+                <span set:html={mono(`${f.effect} Default: ${f.default}. ${f.inline ? 'Also accepts =value.' : ''}`)} />
               </div>
             ))}
-            <p>Exit: {c.exit}</p>
+            <p set:html={mono('Exit: ' + c.exit)} />
           </>
         ) : (
-          <p>
-            {c.type} · Default: {c.default}
-          </p>
+          <p set:html={mono(`${c.type} · Default: ${c.default}`)} />
         )}
         {['wt rm', 'db reset', 'gc', 'clean'].includes(c.name) ? (
           <p>
-            Destructive example · <code>{c.example}</code>
+            Destructive example · <code set:html={flags(c.example)} />
           </p>
         ) : (
           <pre data-copy>{c.example}</pre>
         )}
         <div class="links" data-pagefind-ignore>
           <a href={docs + guide(c.guide)}>Related guide</a>
-          {c.schema && <a href={json + c.schema + '/'}>JSON · {c.schema}</a>}
+          {c.schema && <a href={json + c.schema + '/'}>JSON · <code>{c.schema}</code></a>}
         </div>
         <div class="links" data-pagefind-ignore>
           Limits:{' '}

@@ -1,5 +1,6 @@
 ---
 import { commitment } from '../limits/index.mjs';
+import { mono } from './names.mjs';
 import { repo, stable as latest, releases, limits, fixes, pins, slug, topics } from './model.mjs';
 const { stable, edition } = Astro.props;
 const { delta, commands, changed } = edition;
@@ -34,7 +35,7 @@ const affected = {
 {register ? (
   <>
     <p>Arboveil configures local services. It is not a sandbox for untrusted code.</p>
-    <p>{commitment} A design boundary or untested combination is not a promised feature.</p>
+    <p><Fragment set:html={mono(commitment)} /> A design boundary or untested combination is not a promised feature.</p>
   </>
 ) : (
   <div class="links" data-pagefind-ignore>
@@ -94,15 +95,15 @@ const affected = {
         .filter((l) => l.version === r.version)
         .map((l) => (
           <article data-filter={l.topic} id={l.id}>
-            <div class="kicker">
-              {l.topic} / {l.status}
-            </div>
             <h3>
               <a href={'#' + l.id}>{l.key.replaceAll('-', ' ')}</a>
             </h3>
-            <p>{l.impact}</p>
+            <p class="caption">
+              {l.topic} / {l.status}
+            </p>
+            <p set:html={mono(l.impact)} />
             <p>
-              <strong>What to do:</strong> {l.workaround}
+              <strong>What to do:</strong> <Fragment set:html={mono(l.workaround)} />
             </p>
             {l.fixed ? (
               <p>
@@ -111,7 +112,7 @@ const affected = {
                 </a>
               </p>
             ) : (
-              <p>Review: {l.followup}</p>
+              <p>Review: <Fragment set:html={mono(l.followup)} /></p>
             )}
             {l.version === stable && (
               <div class="links" data-pagefind-ignore>
@@ -119,7 +120,7 @@ const affected = {
                   <a href={docs + g}>{topics[g]}</a>
                 ))}
                 {l.commands.map((c) => (
-                  <a href={ref + '#' + slug(c)}>{c}</a>
+                  <a href={ref + '#' + slug(c)}><code>{c}</code></a>
                 ))}
               </div>
             )}
@@ -128,7 +129,7 @@ const affected = {
               {[...l.evidence, ...l.fixEvidence].map((path, i) => (
                 <p>
                   <a href={`${repo}/blob/${pins[i < l.evidence.length ? l.version : l.fixed]}/${path}`}>
-                    {i < l.evidence.length ? l.version : l.fixed} · {path}
+                    {i < l.evidence.length ? l.version : l.fixed} · <code>{path}</code>
                   </a>
                 </p>
               ))}
@@ -143,10 +144,10 @@ const affected = {
             .map((cat) => `${r.entries.filter((e) => e.category === cat).length} ${cat.toLowerCase()}`)
             .join(' · ')}
         </p>
-        <p>{r.summary}</p>
+        <p set:html={mono(r.summary)} />
         <div class="callout">
           <strong>Upgrading</strong>
-          <p>{r.upgrade}</p>
+          <p set:html={mono(r.upgrade)} />
         </div>
         <div class="links" data-pagefind-ignore>
           <a href={repo + '/releases/tag/' + r.version}>GitHub release</a>
@@ -163,18 +164,18 @@ const affected = {
           const cmd = r.version === stable && commands.find((c) => c.name === affected[e.id]);
           return (
             <article data-filter={e.category} id={r.version + '-' + e.id}>
-              <span class="kicker">{e.category}</span>
               <h3>
-                <a href={`${archive}${r.version}/#${r.version}-${e.id}`}>{e.title}</a>
+                <a href={`${archive}${r.version}/#${r.version}-${e.id}`} set:html={mono(e.title)} />
               </h3>
-              <p>{e.impact}</p>
-              <p class="example">{e.example}</p>
+              <p class="caption">{e.category}</p>
+              <p set:html={mono(e.impact)} />
+              <p class="example" set:html={mono(e.example)} />
               {warning && (
                 <p>
                   <a href={docs + 'limits/#' + warning.id}>
                     {fix.developmentOnly ? 'Startup scope' : 'Fixed in ' + warning.fixed}
                   </a>{' '}
-                  · {warning.impact}
+                  · <Fragment set:html={mono(warning.impact)} />
                 </p>
               )}
               <div class="links" data-pagefind-ignore>
@@ -183,7 +184,7 @@ const affected = {
                 </a>
                 {cmd && (
                   <>
-                    <a href={ref + '#' + slug(cmd.name)}>{cmd.name}</a>
+                    <a href={ref + '#' + slug(cmd.name)}><code>{cmd.name}</code></a>
                     <a href={ref + 'json/' + cmd.schema + '/'}>JSON examples</a>
                   </>
                 )}
@@ -203,7 +204,7 @@ const affected = {
             .filter((l) => l.version === r.version)
             .map((l) => (
               <p>
-                <a href={docs + 'limits/#' + l.id}>{l.key.replaceAll('-', ' ')}</a> · {l.workaround}
+                <a href={docs + 'limits/#' + l.id}>{l.key.replaceAll('-', ' ')}</a> · <Fragment set:html={mono(l.workaround)} />
               </p>
             ))}
         </details>
@@ -216,14 +217,14 @@ const affected = {
     <h2 id="comparison">{delta.from} → {delta.to}</h2>
     {stable === 'v0.2.0' ? (
     <p>
-      24 → 26 JSON schemas. Two new contracts, eight edited. A successful <a href={ref + 'json/up/'}>up</a>{' '}
-      used to include origin. Check bypassed first.
+      24 → 26 JSON schemas. Two new contracts, eight edited. A successful <a href={ref + 'json/up/'}><code>up</code></a>{' '}
+      used to include <code>origin</code>. Check bypassed first.
     </p>
-    ) : <p>{edition.comparison}</p>}
+    ) : <p set:html={mono(edition.comparison)} />}
     {changed.map((c) => (
       <div class="row">
         <a href={ref + 'json/' + c.name + '/'}>
-          {c.name} · {c.added ? 'added' : 'edited'}
+          <code>{c.name}</code> · {c.added ? 'added' : 'edited'}
         </a>
         {!c.added && (
           <a href={`${repo}/blob/${pins[delta.from]}/docs/schemas/${c.name}.schema.json`}>
@@ -232,16 +233,16 @@ const affected = {
         )}
       </div>
     ))}
-    <p>New commands: {delta.addedCommands.join(', ')}.{stable === 'v0.2.0' ? ' No command removals or changes to TOML key names.' : ''}</p>
+    <p>New commands: {delta.addedCommands.map((c, i) => <>{i > 0 && ', '}<code>{c}</code></>)}.{stable === 'v0.2.0' ? ' No command removals or changes to TOML key names.' : ''}</p>
     {Object.entries(delta.addedFlags).map(([key, flags]) => (
       <p>
-        {key}: {flags.join(', ')}
+        <code>{key}</code>: {flags.map((f, i) => <>{i > 0 && ', '}<code class="flag">{f}</code></>)}
       </p>
     ))}
     {Object.entries(delta.behavior).map(([key, text]) => (
       <div class="row">
         <code>{key}</code>
-        <span>{text}</span>
+        <span set:html={mono(text)} />
       </div>
     ))}
   </section>

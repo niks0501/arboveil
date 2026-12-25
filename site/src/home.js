@@ -78,6 +78,7 @@ function replay(still) {
       one(`.w${i}`, svg)?.classList.toggle('badw', bad);
     });
     for (const card of all('[data-run]', lab)) card.hidden = card !== run;
+    one('.addressed', lab).textContent = one(`[data-branch="${state.branch}"] .ad`, lab).textContent;
   }
   function press() {
     for (const [key, buttons] of [['branch', picks], ['scene', scenes]])

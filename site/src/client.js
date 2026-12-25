@@ -1,4 +1,5 @@
 import home from './home.js';
+import { mono } from './names.mjs';
 const one = (selector) => document.querySelector(selector);
 const all = (selector) => [...document.querySelectorAll(selector)];
 const { root, docs } = document.body.dataset;
@@ -49,7 +50,9 @@ for (const link of all('[data-edition]'))
 for (const heading of all('main h2[id],main h3[id]')) {
   const link = document.createElement('a');
   link.href = '#' + heading.id;
-  link.textContent = heading.textContent;
+  // Copies the heading's own markup so monospace names stay monospace, without nesting its links.
+  for (const node of heading.childNodes)
+    link.append(...(node.nodeName === 'A' ? [...node.childNodes] : [node]).map((n) => n.cloneNode(true)));
   if (heading.tagName === 'H2' && !heading.closest('[data-filter]')) one('.toc nav')?.append(link);
   if (!heading.querySelector('a')) {
     const anchor = link.cloneNode(true);
@@ -152,9 +155,10 @@ if (one('#search')) {
         const url = new URL(hit.sub_results?.[0]?.url || hit.url, location.href);
         const path = url.pathname.replace(/^\/arboveil\//, '').replace(/^v[0-9][^/]*\//, '');
         a.href = root + path.replace(/index\.html$/, '') + url.hash;
-        a.textContent = hit.meta.title;
+        a.innerHTML = mono(hit.meta.title);
         const p = document.createElement('p');
-        p.textContent = hit.excerpt.replace(/<\/?mark>/g, '');
+        // Pagefind escapes its excerpt; read it as text before marking names.
+        p.innerHTML = mono(new DOMParser().parseFromString(hit.excerpt, 'text/html').body.textContent);
         results.append(a, p);
       }
     } catch {

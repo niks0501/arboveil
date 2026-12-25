@@ -1,0 +1,35 @@
+{
+  "id": "arboveil-design-rules",
+  "category": "Documentation",
+  "title": "Make every website page follow DESIGN.md",
+  "impact": "Edition and category lines sit under titles. Command, setting, flag and file names are monospace in headings, links and sentences, without raw backticks. Section titles and code use listed sizes, hovers take 320ms, dark command blocks have an edge and the review page has the shared navigation. The home page has one filled Install per view and shows the chosen prism address on phones and short windows, with shorter prisms so the opening fits. Visible wording is unchanged. Arboveil CLI behavior is unchanged.",
+  "example": "Open /arboveil/ at 390px, choose billing, then open /arboveil/docs/reference/json/trace/.",
+  "guide": "",
+  "review": {
+    "limits": "Release diagrams keep their own colours. Names are recognised by their written form, so a name written as an ordinary word stays in the text face.",
+    "guideExemption": "Website presentation only; CLI commands, TOML settings, JSON schemas and release behavior are unchanged."
+  },
+  "paths": [
+    "DESIGN.md",
+    "site/automation/review.json",
+    "site/design/journey.mjs",
+    "site/design/names.test.mjs",
+    "site/design/rules.mjs",
+    "site/journeys.mjs",
+    "site/src/Archive.astro",
+    "site/src/Guides.astro",
+    "site/src/Home.astro",
+    "site/src/Icon.astro",
+    "site/src/Install.astro",
+    "site/src/Layout.astro",
+    "site/src/Reference.astro",
+    "site/src/client.js",
+    "site/src/home.css",
+    "site/src/home.js",
+    "site/src/names.mjs",
+    "site/src/pages/404.astro",
+    "site/src/pages/[...path].astro",
+    "site/src/pages/review.astro",
+    "site/src/style.css"
+  ]
+}

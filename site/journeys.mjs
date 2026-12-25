@@ -1,5 +1,6 @@
 import { checkInstall } from './installers/journey.mjs';
 import { checkHome } from './design/journey.mjs';
+import { checkDesign } from './design/rules.mjs';
 import { chromium } from 'playwright';
 import { AxeBuilder } from '@axe-core/playwright';
 import { preview } from 'astro';
@@ -274,6 +275,7 @@ try {
   }
   await checkInstall(browser, base, stable, guides[stable].installers);
   await checkHome(browser, base);
+  await checkDesign(browser, base);
   const plain = await browser.newPage({ javaScriptEnabled: false, viewport: { width: 340, height: 760 } });
   for (const [path, selector, count] of [
     ['', '[data-run]', 6],

@@ -18,7 +18,8 @@ const nav = [
   ['Limits', docs + 'limits/'],
   ['What’s new', docs + 'whats-new/'],
 ];
-const active = home
+// A title names a page outside the topics, so it belongs to no section of the bar.
+const active = home || Astro.props.title
   ? null
   : topic.startsWith('reference/')
     ? 'Reference'
@@ -27,6 +28,9 @@ const active = home
       : topic === 'limits/'
         ? 'Limits'
         : 'Docs';
+// The edition line follows the title (DESIGN.md: no small label above a headline).
+const line = `<p class="page-edition">${prefix ? 'Pinned · ' : 'Stable · '}${stable} / ${topic.startsWith('reference/') ? 'Reference' : 'Docs'}</p>`;
+const body = home || Astro.props.title ? null : (await Astro.slots.render('default')).replace('</h1>', () => '</h1>' + line);
 ---
 
 <!doctype html>
@@ -35,7 +39,7 @@ const active = home
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>{name} · Arboveil {stable}</title>
-    {(draft || prefix) && <meta name="robots" content="noindex" />}
+    {(draft || prefix || Astro.props.noindex) && <meta name="robots" content="noindex" />}
     <link rel="icon" href={logo} />
     <link rel="preload" as="font" type="font/woff2" href={font} crossorigin />
     <script is:inline>
@@ -98,12 +102,12 @@ const active = home
             </button>
           </div>
         </div>
-        <a class="fill" href={docs + 'install/'}>Install</a>
+        <a class:list={['fill', { 'quiet-fill': home }]} href={docs + 'install/'}>Install</a>
       </div>
     </header>
     <div class:list={['frame', home ? 'home' : 'docs']}>
       {!home && (
-        <aside class="sidebar">
+        <aside class="sidebar" aria-label="Sidebar">
           <details class="topics-drawer" open>
             <summary class="topics-toggle">Guide topics</summary>
             <nav aria-label="Guide topics">
@@ -131,18 +135,12 @@ const active = home
         tabindex="-1"
         data-pagefind-filter={'edition:' + stable}
         data-pagefind-body={!Astro.props.title && (!prefix || stable !== latest) && topic !== 'search/' && topic !== 'whats-new/' ? '' : undefined}
-        data-pagefind-ignore={(prefix && stable === latest) || topic === 'search/' || topic === 'whats-new/' ? 'all' : undefined}
+        data-pagefind-ignore={Astro.props.noindex || (prefix && stable === latest) || topic === 'search/' || topic === 'whats-new/' ? 'all' : undefined}
       >
-        {!home && (
-          <div class="page-edition">
-            {prefix ? 'Pinned · ' : 'Stable · '}
-            {stable} / {topic.startsWith('reference/') ? 'Reference' : 'Docs'}
-          </div>
-        )}
-        <slot />
+        {body === null ? <slot /> : <Fragment set:html={body} />}
       </main>
       {!home && (
-        <aside class="toc">
+        <aside class="toc" aria-label="Contents">
           <nav aria-label="On this page">
             <span class="toc-title">On this page</span>
           </nav>
@@ -157,7 +155,7 @@ const active = home
       </span>
       <a href={docs + 'limits/'}>Limits</a>
       <a href={docs + 'whats-new/'}>What’s new</a>
-      <a href={repo + '/tree/' + stable}>GitHub ↗</a>
+      <a href={repo + '/tree/' + stable}>GitHub<Icon name="out" /></a>
     </footer>
     {!home && <template id="copy-icon"><Icon name="copy" /></template>}
     <script src="./client.js"></script>
