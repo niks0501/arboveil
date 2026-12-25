@@ -12,6 +12,7 @@
   "paths": [
     "README.md",
     "internal/daemon/",
-    "internal/envfile/"
+    "internal/envfile/",
+    "site/pending/lazy-mail-sink.json"
   ]
 }
