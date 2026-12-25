@@ -52,6 +52,10 @@
           "type": ["array", "null"],
           "items": { "$ref": "#/$defs/envRewriteResult" }
         },
+        "copied_files": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/copiedFile" }
+        },
         "duration_ms": { "type": "integer" }
       }
     },
@@ -105,6 +109,10 @@
           "type": ["array", "null"],
           "items": { "$ref": "#/$defs/envRewriteResult" }
         },
+        "copied_files": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/copiedFile" }
+        },
         "duration_ms": { "type": "integer" },
         "services": {
           "type": ["array", "null"],
@@ -128,6 +136,28 @@
     }
   ],
   "$defs": {
+    "copiedFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": { "type": "string" },
+        "blocked_live_keys": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file", "key", "pattern", "masked"],
+            "properties": {
+              "file": { "type": "string" },
+              "key": { "type": "string" },
+              "pattern": { "type": "string" },
+              "masked": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
     "worktreeInfo": {
       "type": "object",
       "additionalProperties": false,
@@ -166,6 +196,18 @@
         "reset": { "type": "boolean" }
       }
     },
+    "tier1Diagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "command", "error"],
+      "properties": {
+        "tool": { "type": "string" },
+        "command": { "type": "string" },
+        "flag_drift": { "type": "boolean" },
+        "error": { "type": "string" },
+        "hint": { "type": "string" }
+      }
+    },
     "depPathResult": {
       "type": "object",
       "additionalProperties": false,
@@ -184,7 +226,11 @@
         "lockfile_hash": { "type": "string" },
         "pool_path": { "type": "string" },
         "drifted": { "type": "boolean" },
-        "note": { "type": "string" }
+        "note": { "type": "string" },
+        "diagnostics": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/tier1Diagnostic" }
+        }
       }
     },
     "depsProvisionResult": {
@@ -200,6 +246,10 @@
         "mutable_caches": {
           "type": ["array", "null"],
           "items": { "type": "string" }
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/tier1Diagnostic" }
         }
       }
     },

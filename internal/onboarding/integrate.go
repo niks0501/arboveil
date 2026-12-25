@@ -48,7 +48,7 @@ func Integrate(repo string, harnesses []string) (*IntegrateResult, error) {
 		}
 		for _, name := range names {
 			switch name {
-			case "agents", "infinitary", "codex", "gemini", "gemini-cli", "antigravity":
+			case "agents", "infinitary", "codex", "gemini", "gemini-cli", "antigravity", "cursor", "opencode":
 				name = "universal"
 			case "claude-code":
 				name = "claude-skill"

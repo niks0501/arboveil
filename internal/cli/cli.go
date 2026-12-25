@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"runtime/debug"
@@ -61,6 +62,8 @@ type Runner struct {
 	HomeDir     string
 	CfgPath     string
 	cwdExplicit bool
+	linkedOnly  bool
+	expectEnv   string
 }
 
 // NewRunner constructs a default CLI runner wired to OS stdio and auto-detected TTY state.
@@ -129,6 +132,11 @@ func (r *Runner) Run(args []string) int {
 			return r.emitError(herr)
 		}
 		r.HomeDir = h
+	}
+
+	// Before the bypass, which would otherwise answer for a refused checkout.
+	if err := r.checkGuards(); err != nil {
+		return r.emitError(err)
 	}
 
 	ctx := context.Background()
@@ -251,6 +259,21 @@ func (r *Runner) extractGlobalFlags(args []string) (string, []string, error) {
 		switch {
 		case a == "--json":
 			r.JSONOut = true
+		case a == "--linked-only":
+			r.linkedOnly = true
+		case a == "--expect-env" || strings.HasPrefix(a, "--expect-env="):
+			name, inline := strings.CutPrefix(a, "--expect-env=")
+			if !inline {
+				name = ""
+				if i+1 < len(args) {
+					i++
+					name = args[i]
+				}
+			}
+			if name == "" || strings.HasPrefix(name, "-") {
+				return "", nil, aperr.New("INVALID_FLAG", "--expect-env requires a variable name", "arboveil --expect-env <VAR> ...")
+			}
+			r.expectEnv = name
 		case a == "--cwd":
 			if i+1 >= len(args) {
 				return "", nil, aperr.New("INVALID_FLAG", "--cwd requires a path argument", "arboveil --cwd <path> ...")
@@ -290,6 +313,35 @@ func (r *Runner) extractGlobalFlags(args []string) (string, []string, error) {
 		}
 	}
 	return sub, rest, nil
+}
+
+// checkGuards refuses a checkout the caller did not mean to act on, for a
+// launcher that cannot verify its own directory.
+func (r *Runner) checkGuards() error {
+	if !r.linkedOnly && r.expectEnv == "" {
+		return nil
+	}
+	wt, err := gitwt.Detect(r.Cwd)
+	if err != nil {
+		return err
+	}
+	if r.linkedOnly && wt.IsMain {
+		return aperr.New("NOT_LINKED_WORKTREE", "--linked-only refuses the main checkout", "run from a linked worktree, or create one with arboveil wt new <branch>")
+	}
+	if r.expectEnv == "" {
+		return nil
+	}
+	value := os.Getenv(r.expectEnv)
+	if filepath.IsAbs(value) {
+		want, wantErr := os.Stat(value)
+		got, gotErr := os.Stat(wt.WorktreePath)
+		if wantErr == nil && gotErr == nil && os.SameFile(want, got) {
+			return nil
+		}
+	}
+	return aperr.New("EXPECT_ENV_MISMATCH",
+		fmt.Sprintf("%s does not name the current worktree %s", r.expectEnv, wt.WorktreePath),
+		"set "+r.expectEnv+" to the worktree root and pass it as --cwd")
 }
 
 func (r *Runner) emitJSON(v any) {
@@ -355,7 +407,7 @@ Commands:
   inspect                Scan repository stacks, .env keys (masked), and onboarding questions
   init                   Generate arboveil.toml (--from-json <file|-> or --defaults)
   skill install --global Enable the bundled user skill (preview with --dry-run; see skill --help)
-  integrate              Main checkout: --harnesses universal,codex,gemini,antigravity,claude-skill
+  integrate              Main checkout: --harnesses universal,codex,gemini,cursor,opencode,antigravity,claude-skill
                          Existing execution targets: claude,pi,git or all
   integrate --startup codex,gemini,antigravity,claude
                          Approve reviewed config for the current checkout's startup hydration.
@@ -384,6 +436,8 @@ Commands:
                          --parallel adds advisory service port and working directory checks
   bypass on|off|status   Manage local gitignored bypass (--project|--global, --reason)
   clean                  Stop services, drop ephemeral DB, safely unlink junctions & lease
+  clean --merged [--dry-run]
+                         Release every hydrated linked worktree already merged (checkouts stay)
   wt new|rm <branch>     Create+hydrate or safely remove a git worktree (--force overrides guards)
   hook <event>           Quiet harness hook runner (session-start | worktree-remove | post-checkout)
   daemon                 Manage the on-demand local daemon (status | stop | --foreground)
@@ -394,6 +448,8 @@ Global flags:
   --home <path>          Override state directory (default: ~/.arboveil or $ARBOVEIL_HOME)
                          For skill, override the user home unless --user-home is given
   --config <path>        Explicit path to arboveil.toml
+  --linked-only          Refuse to run in the main checkout
+  --expect-env <VAR>     Refuse unless $VAR is the absolute path of the current worktree
 `
 	fmt.Fprint(r.Stdout, usage)
 }

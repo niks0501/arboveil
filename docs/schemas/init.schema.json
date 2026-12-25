@@ -103,6 +103,10 @@
         "ports": {
           "type": ["object", "null"],
           "additionalProperties": { "type": "integer" }
+        },
+        "copy_files": {
+          "type": "array",
+          "items": { "type": "string" }
         }
       }
     },
@@ -148,6 +152,10 @@
           "items": { "type": "string" }
         },
         "mutable_caches": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "mutable_entries": {
           "type": "array",
           "items": { "type": "string" }
         },

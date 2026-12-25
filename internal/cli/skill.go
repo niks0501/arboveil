@@ -12,7 +12,7 @@ import (
 )
 
 const skillUsage = `arboveil skill install|status|update|uninstall --global [--dry-run] [--json]
-  --targets codex,gemini,claude,antigravity (default: all; Codex and Gemini share one file)
+  --targets codex,gemini,cursor,opencode,claude,antigravity (default: all; the first four share one file)
   --user-home <absolute directory> (default: OS user home; --home also scopes skill commands)`
 
 func (r *Runner) cmdSkill(args []string) error {

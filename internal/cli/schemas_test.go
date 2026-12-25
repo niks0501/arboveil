@@ -525,6 +525,13 @@ block_live_keys = true
 	}
 	validateAgainstSchema(t, schemas, seen, "clean.schema.json", out)
 
+	// Intent: the clean --merged ask - its report has its own documented shape.
+	code, out, errOut = runCLI(t, bin, repoDir, homeDir, "clean", "--merged", "--dry-run", "--json")
+	if code != 0 {
+		t.Fatalf("clean --merged --json failed: %s / %s", out, errOut)
+	}
+	validateAgainstSchema(t, schemas, seen, "clean.schema.json", out)
+
 	// 19. hook variants: post-checkout skipped (flag=0), session-start, post-checkout (flag=1), worktree-remove
 	code, out, errOut = runCLI(t, bin, wtDir, homeDir, "hook", "post-checkout", "aaa", "bbb", "0", "--json")
 	if code != 0 {

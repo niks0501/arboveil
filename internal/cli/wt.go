@@ -122,6 +122,7 @@ func (r *Runner) cmdWTNew(ctx context.Context, args []string) error {
 					"database":            out.Database,
 					"deps":                out.Deps,
 					"env_files":           out.EnvFiles,
+					"copied_files":        out.CopiedFiles,
 					"duration_ms":         out.DurationMS,
 				}
 				if startUp {
