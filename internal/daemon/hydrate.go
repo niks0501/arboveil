@@ -295,7 +295,7 @@ func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Confi
 	if len(mainEnv) > 0 {
 		tracked = mainEnv[0]
 	}
-	lease, err := d.redisLease(ctx, wt, cfg, tracked, old)
+	lease, err := d.redisLease(ctx, wt, cfg, tracked, old, old != nil && !sameLease)
 	if err != nil {
 		return nil, err
 	}
@@ -336,6 +336,11 @@ func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Confi
 		DBMode:       cfg.Database.Mode,
 	}, state.AllocateRedis(lease))
 	if err != nil {
+		// Without a row no clean or collection would ever release these.
+		if old == nil {
+			d.proxySrv.RemoveWorktree(wtKey)
+			d.sinkMgr.RemoveWorktree(wtKey)
+		}
 		return nil, err
 	}
 

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/niks0501/arboveil/internal/aperr"
@@ -27,7 +28,10 @@ func (r *Runner) cmdDB(ctx context.Context, args []string) error {
 	if cfg.Database.Mode == "none" {
 		return aperr.New("DB_NOT_CONFIGURED", "database isolation is disabled (mode = \"none\")", "configure [database] in arboveil.toml")
 	}
-	flushRedis := r.redisFlusher(ctx, wt, cfg)
+	flushRedis, err := r.redisFlusher(ctx, wt, cfg)
+	if err != nil {
+		return err
+	}
 	var res *db.Result
 	if cfg.Database.Mode == "mysql" {
 		res, err = daemon.ResetMySQL(ctx, r.HomeDir, wt, cfg)
@@ -63,15 +67,21 @@ func (r *Runner) cmdDB(ctx context.Context, args []string) error {
 
 // redisFlusher names this worktree's Redis lease before the database reset and
 // returns what empties it once the reset has succeeded. The daemon owns the leases.
-func (r *Runner) redisFlusher(ctx context.Context, wt *gitwt.Info, cfg *config.Config) func() string {
+func (r *Runner) redisFlusher(ctx context.Context, wt *gitwt.Info, cfg *config.Config) (func() string, error) {
 	if wt.IsMain || !cfg.Guard.RedisIsolate || !envfile.ReadRedis(envfile.Load(wt.MainRepoPath, cfg.Env.Files, r.Masker)).Present {
-		return func() string { return "" }
+		return func() string { return "" }, nil
 	}
 	failed := func(err error) string { return "failed: " + r.Masker.Scrub(err.Error()) }
 	port, err := config.MachinePort(r.HomeDir, cfg.Proxy.Port)
 	var generation, status string
 	if err == nil {
 		generation, status, err = daemon.RedisLeaseGeneration(ctx, r.HomeDir, port, wt.WorktreePath, wt.Branch)
+	}
+	// An older daemon stops the reset before data changes; one that is merely
+	// unreachable only costs the flush.
+	var coded *aperr.Error
+	if errors.As(err, &coded) && coded.Code == "DAEMON_OUTDATED" {
+		return nil, err
 	}
 	return func() string {
 		if err != nil {
@@ -85,5 +95,5 @@ func (r *Runner) redisFlusher(ctx context.Context, wt *gitwt.Info, cfg *config.C
 			return failed(err)
 		}
 		return status
-	}
+	}, nil
 }

@@ -14,10 +14,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/niks0501/arboveil/internal/config"
 	"github.com/niks0501/arboveil/internal/daemon/internal/state"
+	"github.com/niks0501/arboveil/internal/envfile"
 	"github.com/niks0501/arboveil/internal/gitwt"
 )
 
@@ -200,7 +202,7 @@ func TestRedisFlushOnlyVerifiedData(t *testing.T) {
 
 // Intent (assign only databases Redis confirms are empty, and
 // sibling isolation): a database holding keys or a server that cannot be asked
-// is not assigned, and what ran on a released database is stopped.
+// is not assigned, and a released database's services are deregistered.
 func TestRedisAssignsOnlyConfirmedEmptyDatabases(t *testing.T) {
 	d := startRedisTestDaemon(t)
 	ln := listen(t, "127.0.0.1:0")
@@ -226,8 +228,12 @@ func TestRedisAssignsOnlyConfirmedEmptyDatabases(t *testing.T) {
 	if rec, err := d.register(t.Context(), worktree("b"), cfg("auto"), url(offline)); err != nil || rec.RedisMode != "prefix" {
 		t.Fatalf("offline under auto: %+v (%v)", rec, err)
 	}
-	if _, err := d.register(t.Context(), worktree("c"), cfg("db"), url(offline)); err == nil || !strings.Contains(err.Error(), "REDIS_SLOTS_EXHAUSTED") {
+	c := worktree("c")
+	if _, err := d.register(t.Context(), c, cfg("db"), url(offline)); err == nil || !strings.Contains(err.Error(), "REDIS_SLOTS_EXHAUSTED") {
 		t.Fatalf("offline under db: %v", err)
+	}
+	if port := d.sinkMgr.SMTPPort(c.WorktreePath); port != 0 {
+		t.Fatalf("the refused worktree still listens on %d", port)
 	}
 
 	if err := d.store.UpsertService(state.ServiceRecord{WorktreePath: a.WorktreePath, Name: "web"}); err != nil {
@@ -280,7 +286,7 @@ func TestRedisPrefixWithoutEnvFiles(t *testing.T) {
 	}
 	cfg.Env.Files = nil
 	h := hydrate(linked)
-	if got, want := h.MergedEnv["REDIS_PREFIX"], "av_"+strings.ReplaceAll(h.Worktree.Slug, "-", "_")+"_"; got != want {
+	if got, want := h.MergedEnv["REDIS_PREFIX"], envfile.RedisPrefix(h.Worktree.Slug); got != want {
 		t.Fatalf("REDIS_PREFIX %q, want %q", got, want)
 	}
 }
@@ -312,5 +318,137 @@ func TestOlderDaemonIsNotAsked(t *testing.T) {
 	defer mu.Unlock()
 	if slices.Contains(asked, "/worktree/clean") {
 		t.Fatalf("the older daemon was asked: %q", asked)
+	}
+}
+
+// redisProject registers linked worktrees of one main checkout with Redis on.
+type redisProject struct {
+	t    *testing.T
+	d    *Daemon
+	main string
+}
+
+func (p redisProject) worktree(name string) *gitwt.Info {
+	return &gitwt.Info{WorktreePath: filepath.Join(p.t.TempDir(), name), MainRepoPath: p.main, Branch: name, Slug: name}
+}
+
+func (p redisProject) register(wt *gitwt.Info, mode string, env map[string]string, files ...string) *state.WorktreeRecord {
+	p.t.Helper()
+	cfg := &config.Config{Project: "shop", Database: config.DatabaseConfig{Mode: "none"}, Guard: config.GuardConfig{RedisIsolate: true, RedisMode: mode}}
+	cfg.Env.Files = files
+	rec, err := p.d.register(p.t.Context(), wt, cfg, env)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return rec
+}
+
+// Intent (assign only databases Redis confirms are empty): a path that changed
+// branch is checked as a new worktree, and a server that stops qualifying loses
+// its number.
+func TestRedisLeaseIsCheckedAgain(t *testing.T) {
+	p := redisProject{t, startRedisTestDaemon(t), t.TempDir()}
+	ln := listen(t, "127.0.0.1:0")
+	var filled atomic.Bool
+	serveRedis(t, ln, func(selected, command string) string {
+		if filled.Load() {
+			return emptyRedis("1")(selected, command)
+		}
+		return emptyRedis("")(selected, command)
+	})
+	env := map[string]string{"REDIS_URL": "redis://" + ln.Addr().String()}
+	wt := p.worktree("a")
+	if rec := p.register(wt, "auto", env); rec.RedisDB != 1 {
+		t.Fatalf("first lease: %+v", rec)
+	}
+	// The first branch leaves keys behind and another takes the same path.
+	filled.Store(true)
+	wt.Branch, wt.Slug = "b", "b"
+	if rec := p.register(wt, "auto", env); rec.RedisDB != 2 {
+		t.Fatalf("the new branch was given the old keys: %+v", rec)
+	}
+	env["REDIS_URL"] = "rediss://" + ln.Addr().String()
+	if rec := p.register(wt, "auto", env); rec.RedisMode != "prefix" || rec.RedisDB != 0 {
+		t.Fatalf("a TLS server kept its number: %+v", rec)
+	}
+}
+
+// Intent (main data is never leased): every configured file's database is
+// reserved on its own server, and an unreadable file grants no new number.
+func TestRedisReservesEveryFilesDatabases(t *testing.T) {
+	p := redisProject{t, startRedisTestDaemon(t), t.TempDir()}
+	ln := listen(t, "127.0.0.1:0")
+	serveRedis(t, ln, emptyRedis(""))
+	url := "redis://" + ln.Addr().String()
+	writeEnv(t, filepath.Join(p.main, ".env"), "REDIS_URL="+url+"/0\n")
+	writeEnv(t, filepath.Join(p.main, ".env.local"), "REDIS_URL="+url+"/1\n")
+	env := map[string]string{"REDIS_URL": url + "/0"}
+	if rec := p.register(p.worktree("a"), "auto", env, ".env", ".env.local"); rec.RedisDB != 2 {
+		t.Fatalf("database 1 belongs to the main checkout: %+v", rec)
+	}
+	if err := os.Mkdir(filepath.Join(p.main, ".env.broken"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if rec := p.register(p.worktree("b"), "auto", env, ".env", ".env.broken"); rec.RedisMode != "prefix" {
+		t.Fatalf("a number was granted without reading every file: %+v", rec)
+	}
+
+	// A Laravel checkout on another port uses nothing on this one.
+	writeEnv(t, filepath.Join(p.main, "artisan"), "")
+	elsewhere := map[string]string{"REDIS_URL": "redis://127.0.0.1:6380/0", "REDIS_DB": "2"}
+	used, err := p.d.mainDatabases(p.main, nil, elsewhere, "127.0.0.1:6379")
+	if err != nil || len(used) != 0 {
+		t.Fatalf("port 6379 reserved %v (%v)", used, err)
+	}
+}
+
+// Intent (sibling isolation): the database a running arboveil exec command was
+// given goes to nobody else and is not emptied under it.
+func TestRunningCommandKeepsItsDatabase(t *testing.T) {
+	p := redisProject{t, startRedisTestDaemon(t), t.TempDir()}
+	ln := listen(t, "127.0.0.1:0")
+	log := serveRedis(t, ln, emptyRedis(""))
+	env := map[string]string{"REDIS_URL": "redis://" + ln.Addr().String()}
+	hold := func(wt *gitwt.Info) {
+		t.Helper()
+		h, err := HoldExec(t.Context(), p.d.opts.HomeDir, wt.WorktreePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { h.Close() })
+	}
+	a := p.worktree("a")
+	p.register(a, "auto", env)
+	hold(a)
+	p.register(a, "prefix", env)
+	b := p.worktree("b")
+	if rec := p.register(b, "auto", env); rec.RedisDB != 2 {
+		t.Fatalf("a command still uses database 1: %+v", rec)
+	}
+	hold(b)
+	log.take()
+	out, err := p.d.removeLease(t.Context(), *mustLease(t, p.d, b.WorktreePath), false)
+	if err != nil || out.RedisFlush != "skipped: a command started by arboveil exec is still running" {
+		t.Fatalf("clean under a running command: %q (%v)", out.RedisFlush, err)
+	}
+	if got := log.take(); len(got) != 0 {
+		t.Fatalf("clean sent %q", got)
+	}
+}
+
+// Intent (small resource footprint): a server that refuses numbered databases is
+// asked once.
+func TestRedisRefusalIsAskedOnce(t *testing.T) {
+	p := redisProject{t, startRedisTestDaemon(t), t.TempDir()}
+	ln := listen(t, "127.0.0.1:0")
+	log := serveRedis(t, ln, func(_, command string) string {
+		if command == "SELECT" {
+			return "-ERR SELECT is not allowed in cluster mode"
+		}
+		return "+OK"
+	})
+	rec := p.register(p.worktree("a"), "auto", map[string]string{"REDIS_URL": "redis://" + ln.Addr().String()})
+	if got := log.take(); rec.RedisMode != "prefix" || !slices.Equal(got, []string{"SELECT 15"}) {
+		t.Fatalf("mode %q after %q", rec.RedisMode, got)
 	}
 }

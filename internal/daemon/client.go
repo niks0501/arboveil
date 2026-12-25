@@ -346,12 +346,12 @@ func (c *Client) Shutdown(ctx context.Context) error {
 }
 
 // HoldExec keeps an authenticated request active until the child exits or its caller disconnects.
-func HoldExec(ctx context.Context, home string) (io.ReadCloser, error) {
+func HoldExec(ctx context.Context, home string, worktree ...string) (io.ReadCloser, error) {
 	meta, e := ReadMeta(home)
 	if e != nil {
 		return nil, e
 	}
-	req, e := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+meta.ControlAddr+"/exec/hold", nil)
+	req, e := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+meta.ControlAddr+"/exec/hold?"+url.Values{"worktree": worktree}.Encode(), nil)
 	if e != nil {
 		return nil, e
 	}

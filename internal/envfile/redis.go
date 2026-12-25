@@ -3,6 +3,7 @@ package envfile
 import (
 	"net"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -79,9 +80,27 @@ func redisValue(env map[string]string, key string) string {
 	return ""
 }
 
+var hostName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
+// namedHost returns REDIS_HOST and REDIS_PORT when they are a plain host and
+// port. Anything else, such as a URL with a password, is dropped: the endpoint
+// is stored and shown.
+func namedHost(env map[string]string) (host, port string, ok bool) {
+	host = strings.Trim(strings.TrimPrefix(redisValue(env, "REDIS_HOST"), "tls://"), "[]")
+	port = redisValue(env, "REDIS_PORT")
+	if n, err := strconv.Atoi(port); port != "" && (err != nil || n < 1 || n > 65535) {
+		return "", "", false
+	}
+	if host != "" && net.ParseIP(host) == nil && !hostName.MatchString(host) {
+		return "", "", false
+	}
+	return host, port, true
+}
+
 // hostEndpoint is what a client configured by REDIS_HOST and REDIS_PORT dials.
 func hostEndpoint(env map[string]string) string {
-	return RedisEndpoint(strings.TrimPrefix(redisValue(env, "REDIS_HOST"), "tls://"), redisValue(env, "REDIS_PORT"))
+	host, port, _ := namedHost(env)
+	return RedisEndpoint(host, port)
 }
 
 // LeaseServes reports whether every way env selects a numbered database reaches
@@ -97,7 +116,8 @@ func ReadRedis(env map[string]string) RedisSettings {
 	s.Endpoint = hostEndpoint(env)
 	s.TLS = strings.HasPrefix(host, "tls://")
 	s.Username, s.Password = redisValue(env, "REDIS_USERNAME"), redisValue(env, "REDIS_PASSWORD")
-	s.Identified = host != ""
+	named, _, valid := namedHost(env)
+	s.Identified = valid && named != ""
 	// REDIS_URL outranks the host, the host outranks a queue's URL, and a broken
 	// URL leaves the server unknown.
 	for _, key := range redisURLKeys {
@@ -134,7 +154,9 @@ func ReadRedis(env map[string]string) RedisSettings {
 		}
 		if strings.HasPrefix(key, "REDIS_") && strings.HasSuffix(key, "_DB") || strings.HasSuffix(key, "_REDIS_DB") {
 			database(s.Endpoint, value)
-			database(hostEndpoint(env), value)
+			if host != "" {
+				database(hostEndpoint(env), value)
+			}
 		}
 		if u, ok := parseRedisURL(value); ok {
 			s.Present = true

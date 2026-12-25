@@ -349,7 +349,11 @@ func (d *Daemon) removeLease(ctx context.Context, wt state.WorktreeRecord, orpha
 	// The lease still holds the database here, so no other worktree can be given it mid-flush.
 	// Background collection of an orphan deletes no Redis data.
 	if !orphan {
-		out.RedisFlush = d.flushRedis(ctx, *current)
+		if current.RedisDB > 0 && d.pinned(current.RedisEndpoint, "", nil)[current.RedisDB] {
+			out.RedisFlush = "skipped: a command started by arboveil exec is still running"
+		} else {
+			out.RedisFlush = d.flushRedis(ctx, *current)
+		}
 	}
 	d.sinkMgr.RemoveWorktree(wt.WorktreePath)
 	out.DBName = wt.DBName

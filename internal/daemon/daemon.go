@@ -55,11 +55,13 @@ type Options struct {
 
 // Daemon hosts the *.localhost reverse proxy, Flight Recorder, process supervisor, SMTP/webhook sink, SQLite WAL state, and orphan GC.
 type Daemon struct {
-	standbys   db.Standbys
-	writer     *os.File
-	active     int
-	closing    bool
-	sessions   sync.Map
+	standbys db.Standbys
+	writer   *os.File
+	active   int
+	closing  bool
+	sessions sync.Map
+	// pins holds an *execPin per running arboveil exec command.
+	pins       sync.Map
 	previews   atomic.Int64
 	pools      sync.RWMutex
 	opts       Options
@@ -190,6 +192,9 @@ func Start(opts Options) (*Daemon, error) {
 	sinkMgr.BeginCapture = d.beginActivity
 	mux := http.NewServeMux()
 	mux.HandleFunc("/exec/hold", d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if path := r.URL.Query().Get("worktree"); path != "" {
+			defer d.pin(gitwt.NormalizePath(path))()
+		}
 		if http.NewResponseController(w).Flush() != nil {
 			return
 		}

@@ -102,6 +102,9 @@ func TestReadRedisIdentifiesTheServer(t *testing.T) {
 		{map[string]string{"REDIS_URL": "127.0.0.1:6379/x y"}, "127.0.0.1:6379", false},
 		{map[string]string{"REDIS_URL": "redis://[::1", "REDIS_HOST": "127.0.0.1"}, "127.0.0.1:6379", false},
 		{map[string]string{"MIRROR": "redis://cache.example.com:6379/2"}, "127.0.0.1:6379", false},
+		// The endpoint is stored and shown, so a password pasted here must not become one.
+		{map[string]string{"REDIS_HOST": "redis://user:secret@127.0.0.1:6380"}, "127.0.0.1:6379", false},
+		{map[string]string{"REDIS_HOST": "127.0.0.1", "REDIS_PORT": "secret@6380"}, "127.0.0.1:6379", false},
 	} {
 		if got := ReadRedis(c.env); got.Endpoint != c.endpoint || got.Identified != c.identified {
 			t.Errorf("%v: %s identified %v, want %s %v", c.env, got.Endpoint, got.Identified, c.endpoint, c.identified)

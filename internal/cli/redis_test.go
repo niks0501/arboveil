@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -159,5 +161,50 @@ redis_isolate=true
 	}
 	if _, err := os.Stat(filepath.Join(a, ".env")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Intent (truthful automation across an upgrade): a reset that an older daemon
+// cannot finish changes no data.
+func TestOlderDaemonStopsResetBeforeData(t *testing.T) {
+	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	defer old.Close()
+	bin := buildTestBinary(t)
+	home, repo := t.TempDir(), t.TempDir()
+	runGitClean(t, repo, "init", "-b", "main")
+	mustWriteFile(t, filepath.Join(repo, "arboveil.toml"), `version=2
+project="shop"
+[env]
+files=[".env"]
+[database]
+mode="sqlite-backup"
+golden_path="shop.sqlite"
+[deps]
+strategy="none"
+[guard]
+redis_isolate=true
+`)
+	mustWriteFile(t, filepath.Join(repo, ".env"), "DB_DATABASE=shop.sqlite\nREDIS_URL=redis://127.0.0.1:6379\n")
+	mustWriteFile(t, filepath.Join(repo, "shop.sqlite"), "")
+	runGitClean(t, repo, "add", "arboveil.toml")
+	runGitClean(t, repo, "commit", "-m", "shop")
+	dir := filepath.Join(t.TempDir(), "a")
+	runGitClean(t, repo, "worktree", "add", "-b", "a", dir)
+	mustWriteFile(t, filepath.Join(dir, "shop.sqlite"), "local rows")
+	// daemon.json as v0.2 wrote it: no protocol.
+	meta, err := json.Marshal(map[string]any{"pid": os.Getpid(), "control_addr": strings.TrimPrefix(old.URL, "http://"), "token": "t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWriteFile(t, filepath.Join(home, "daemon.json"), string(meta))
+
+	code, out, errOut := runCLI(t, bin, dir, home, "db", "reset", "--json")
+	if code == 0 || !strings.Contains(out+errOut, "DAEMON_OUTDATED") {
+		t.Fatalf("exit %d: %s / %s", code, out, errOut)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "shop.sqlite")); err != nil || string(got) != "local rows" {
+		t.Fatalf("the database changed: %q (%v)", got, err)
 	}
 }

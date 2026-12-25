@@ -57,19 +57,30 @@ func Loopback(endpoint string) bool {
 	return err == nil && ip != nil && ip.IsLoopback()
 }
 
-// Occupied lists the databases in 1..15 that are not confirmed empty.
+// Occupied lists the databases in 1..15 that are not confirmed empty. A non-zero
+// t.DB is selected first, and ErrRefused returned if the server cannot.
 func Occupied(ctx context.Context, t Target) (map[int]bool, error) {
 	c, err := open(ctx, t)
 	if err != nil {
 		return nil, err
 	}
 	defer c.Close()
+	if t.DB != 0 {
+		if err := c.ok("SELECT", strconv.Itoa(t.DB)); errors.Is(err, errGeneric) {
+			return nil, ErrRefused
+		} else if err != nil {
+			return nil, err
+		}
+	}
 	occupied := map[int]bool{}
 	for db := 1; db <= 15; db++ {
 		err := c.ok("SELECT", strconv.Itoa(db))
 		if errors.Is(err, errGeneric) {
-			occupied[db] = true
-			continue
+			// Indexes are contiguous from 0, so every higher one is refused too.
+			for ; db <= 15; db++ {
+				occupied[db] = true
+			}
+			break
 		}
 		if err != nil {
 			return nil, err

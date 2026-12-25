@@ -188,7 +188,7 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 		return err
 	}
 
-	hold, err := daemon.HoldExec(ctx, r.HomeDir)
+	hold, err := daemon.HoldExec(ctx, r.HomeDir, out.Worktree.WorktreePath)
 	if err != nil {
 		return err
 	}

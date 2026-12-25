@@ -279,3 +279,22 @@ func TestRedisLeasesThatMayShareAServer(t *testing.T) {
 		t.Fatalf("::1 shares port 6379's databases: %d (%v)", alias.RedisDB, err)
 	}
 }
+
+// Intent (assign only databases Redis confirms are empty): an older lease's
+// number is checked like any other before it is tied to a server.
+func TestOldNumberIsBoundOnlyWhenEmpty(t *testing.T) {
+	st := openStore(t)
+	if _, err := hydrate(t, st, "shop", 1, AllocateRedis(local)); err != nil {
+		t.Fatal(err)
+	}
+	// What an older version stored: database 3 and no endpoint.
+	if _, err := st.db.Exec(`UPDATE worktrees SET redis_db = 3, redis_endpoint = '', redis_mode = ''`); err != nil {
+		t.Fatal(err)
+	}
+	filled := local
+	filled.Occupied = map[int]bool{3: true}
+	rec, err := hydrate(t, st, "shop", 1, AllocateRedis(filled))
+	if err != nil || rec.RedisDB != 1 {
+		t.Fatalf("database 3 holds keys: %+v (%v)", rec, err)
+	}
+}

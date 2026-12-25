@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,15 +19,31 @@ import (
 )
 
 // mainDatabases lists the databases one main checkout uses on endpoint's server.
-func mainDatabases(mainRepo string, env map[string]string, endpoint string) map[int]bool {
-	used := envfile.ReadRedis(env).DatabasesOn(endpoint)
-	// Laravel caches in database 1 unless told otherwise.
-	if _, set := env["REDIS_CACHE_DB"]; !set {
+// merged is what its files add up to; each file is also read on top of it, since
+// a tool may load one whose values an earlier file hides. The error reports a
+// file that could not be read.
+func (d *Daemon) mainDatabases(mainRepo string, files []string, merged map[string]string, endpoint string) (map[int]bool, error) {
+	settings := envfile.ReadRedis(merged)
+	used := settings.DatabasesOn(endpoint)
+	// Laravel caches in database 1 of its own server unless told otherwise.
+	if _, set := merged["REDIS_CACHE_DB"]; !set && redisdb.SameServer(settings.Endpoint, endpoint) {
 		if _, err := os.Stat(filepath.Join(mainRepo, "artisan")); err == nil {
 			used[1] = true
 		}
 	}
-	return used
+	var unread error
+	for _, file := range files {
+		own, err := d.readEnv(mainRepo, []string{file})
+		if err != nil {
+			unread = err
+			continue
+		}
+		view := map[string]string{}
+		maps.Copy(view, merged)
+		maps.Copy(view, own)
+		maps.Copy(used, envfile.ReadRedis(view).DatabasesOn(endpoint))
+	}
+	return used, unread
 }
 
 func (d *Daemon) readEnv(root string, files []string) (map[string]string, error) {
@@ -36,13 +53,12 @@ func (d *Daemon) readEnv(root string, files []string) (map[string]string, error)
 // reservedDatabases lists what any main checkout uses on endpoint's server, read
 // from mainEnv and from every set of env files a lease was made with: projects
 // can share one server. The error reports a source it could not read.
-func (d *Daemon) reservedDatabases(mainRepo string, mainEnv map[string]string, endpoint string) (map[int]bool, error) {
-	reserved := mainDatabases(mainRepo, mainEnv, endpoint)
+func (d *Daemon) reservedDatabases(mainRepo string, files []string, mainEnv map[string]string, endpoint string) (map[int]bool, error) {
+	reserved, unread := d.mainDatabases(mainRepo, files, mainEnv, endpoint)
 	records, err := d.store.ListWorktrees("")
 	if err != nil {
 		return reserved, err
 	}
-	var unread error
 	seen := map[string]bool{}
 	for _, rec := range records {
 		src, err := d.store.Source(rec.WorktreePath)
@@ -60,48 +76,91 @@ func (d *Daemon) reservedDatabases(mainRepo string, mainEnv map[string]string, e
 			unread = err
 			continue
 		}
-		for db := range mainDatabases(rec.MainRepoPath, env, endpoint) {
-			reserved[db] = true
+		used, err := d.mainDatabases(rec.MainRepoPath, src.Files, env, endpoint)
+		if err != nil {
+			unread = err
 		}
+		maps.Copy(reserved, used)
 	}
 	return reserved, unread
 }
 
 // redisLease says what this worktree asks of Redis; old is its stored lease.
-func (d *Daemon) redisLease(ctx context.Context, wt *gitwt.Info, cfg *config.Config, mainEnv map[string]string, old *state.WorktreeRecord) (state.RedisLease, error) {
+func (d *Daemon) redisLease(ctx context.Context, wt *gitwt.Info, cfg *config.Config, mainEnv map[string]string, old *state.WorktreeRecord, replaced bool) (state.RedisLease, error) {
 	// The main checkout's environment is never rewritten, so it leases nothing.
 	if !cfg.Guard.RedisIsolate || wt.IsMain {
 		return state.RedisLease{}, nil
 	}
 	settings := envfile.ReadRedis(mainEnv)
-	// An unreadable source does not block a hydrate; a flush checks again and skips.
-	reserved, _ := d.reservedDatabases(wt.MainRepoPath, mainEnv, settings.Endpoint)
-	lease := state.RedisLease{Isolate: true, Endpoint: settings.Endpoint, Mode: cfg.Guard.RedisMode, Cluster: settings.Cluster, Reserved: reserved}
+	// An unreadable source does not block a hydrate; it only stops a new number,
+	// and a flush checks again.
+	reserved, unread := d.reservedDatabases(wt.MainRepoPath, cfg.Env.Files, mainEnv, settings.Endpoint)
 	// Only a loopback server without TLS that the environment names can be asked anything.
 	reachable := settings.Identified && !settings.TLS && redisdb.Loopback(settings.Endpoint)
-	target := redisdb.Target{Endpoint: settings.Endpoint, Username: settings.Username, Password: settings.Password, DB: 15}
-	if lease.Mode == "auto" && !lease.Cluster && reachable {
-		// Asked on every provision, since a server offline last time has not answered yet.
-		// An "ERR" to SELECT 15 is taken as a Cluster or a server with fewer databases.
+	lease := state.RedisLease{Isolate: true, Endpoint: settings.Endpoint, Mode: cfg.Guard.RedisMode, Cluster: settings.Cluster, Unnumbered: !reachable, Replaced: replaced}
+	// What a running command still writes to is given to nobody else.
+	keeps := ""
+	if old != nil && !replaced {
+		keeps = wt.WorktreePath
+	}
+	maps.Copy(reserved, d.pinned(settings.Endpoint, keeps, old))
+	lease.Reserved = reserved
+	target := redisdb.Target{Endpoint: settings.Endpoint, Username: settings.Username, Password: settings.Password}
+	// Asked on every provision, since a server offline last time has not answered yet.
+	// An "ERR" to SELECT 15 is taken as a Cluster or a server with fewer databases.
+	check := reachable && lease.Mode == "auto" && !lease.Cluster
+	if check {
+		target.DB = 15
+	}
+	assign := reachable && lease.Mode != "prefix" && !(lease.Cluster && lease.Mode != "db") && (old == nil || !lease.Satisfied(*old))
+	switch {
+	case assign:
+		occupied, err := redisdb.Occupied(ctx, target)
+		lease.Cluster = lease.Cluster || check && errors.Is(err, redisdb.ErrRefused)
+		if err != nil || unread != nil {
+			// Another app's keys may be in any database that could not be looked at.
+			occupied = map[int]bool{}
+			for db := 1; db <= 15; db++ {
+				occupied[db] = true
+			}
+		}
+		lease.Occupied = occupied
+	case check:
 		lease.Cluster = errors.Is(redisdb.Probe(ctx, target), redisdb.ErrRefused)
 	}
-	if lease.Mode == "prefix" || old != nil && lease.Satisfied(*old) {
-		return lease, nil
-	}
-	var occupied map[int]bool
-	var err error
-	if reachable {
-		occupied, err = redisdb.Occupied(ctx, target)
-	}
-	if !reachable || err != nil {
-		// Another app's keys may be in any database that could not be looked at.
-		occupied = map[int]bool{}
-		for db := 1; db <= 15; db++ {
-			occupied[db] = true
-		}
-	}
-	lease.Occupied = occupied
 	return lease, nil
+}
+
+// execPin is the database a command started by arboveil exec was given.
+type execPin struct {
+	path, endpoint string
+	db             int
+}
+
+// pin holds the worktree's numbered database until the returned release runs.
+// It takes no session lock: a long hydrate would time the exec command out.
+func (d *Daemon) pin(path string) (release func()) {
+	rec, err := d.store.GetWorktree(path)
+	if err != nil || rec == nil || rec.RedisDB < 1 {
+		return func() {}
+	}
+	p := &execPin{path, rec.RedisEndpoint, rec.RedisDB}
+	d.pins.Store(p, true)
+	return func() { d.pins.Delete(p) }
+}
+
+// pinned lists what running commands hold on endpoint's server, leaving out the
+// database keeper still leases.
+func (d *Daemon) pinned(endpoint, keeper string, kept *state.WorktreeRecord) map[int]bool {
+	held := map[int]bool{}
+	d.pins.Range(func(k, _ any) bool {
+		p := k.(*execPin)
+		if redisdb.SameServer(p.endpoint, endpoint) && !(p.path == keeper && kept != nil && p.db == kept.RedisDB) {
+			held[p.db] = true
+		}
+		return true
+	})
+	return held
 }
 
 // flushRedis empties the database wt leased and says what happened; empty means
@@ -133,7 +192,7 @@ func (d *Daemon) flushRedis(ctx context.Context, wt state.WorktreeRecord) string
 	case !redisdb.Loopback(wt.RedisEndpoint):
 		return "skipped: the Redis server is not loopback"
 	}
-	reserved, err := d.reservedDatabases(wt.MainRepoPath, env, wt.RedisEndpoint)
+	reserved, err := d.reservedDatabases(wt.MainRepoPath, src.Files, env, wt.RedisEndpoint)
 	if err != nil || reserved[wt.RedisDB] {
 		return "skipped: a main checkout may use this database"
 	}

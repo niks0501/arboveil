@@ -216,16 +216,23 @@ type RedisLease struct {
 	// Occupied holds databases not confirmed empty: none is newly assigned, but a
 	// worktree keeps the one it already has, whatever is in it.
 	Occupied map[int]bool
+	// Unnumbered marks a server that is not named, loopback and without TLS.
+	Unnumbered bool
+	// Replaced marks a path now holding another branch or project: nothing of
+	// the stored lease carries over.
+	Replaced bool
 }
 
-func (l RedisLease) usable(db int) bool { return db >= 1 && db <= 15 && !l.Reserved[db] }
+func (l RedisLease) usable(db int) bool {
+	return !l.Unnumbered && db >= 1 && db <= 15 && !l.Reserved[db]
+}
 
 // Satisfied reports whether rec's stored lease still answers l, so it can stay.
 func (l RedisLease) Satisfied(rec WorktreeRecord) bool {
 	if !l.Isolate {
 		return rec.RedisDB == 0 && rec.RedisMode == ""
 	}
-	if rec.RedisEndpoint != l.Endpoint {
+	if l.Replaced || rec.RedisEndpoint != l.Endpoint {
 		return false
 	}
 	prefix := rec.RedisMode == "prefix" && rec.RedisDB == 0
@@ -371,8 +378,9 @@ func allocateRedis(ctx context.Context, conn *sql.Conn, rec *WorktreeRecord, l R
 	if err != nil {
 		return err
 	}
-	// Such a lease keeps its own database unless another lease may hold it.
-	if legacy && l.usable(stored) && !held[stored] && !unknown[stored] {
+	// Such a lease was never tied to a server, so its own number is preferred
+	// but must pass the same checks as any other.
+	if legacy && !l.Replaced && l.usable(stored) && !held[stored] && !unknown[stored] && !l.Occupied[stored] {
 		rec.RedisDB, rec.RedisMode = stored, "db"
 		return nil
 	}
