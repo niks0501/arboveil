@@ -109,7 +109,12 @@ func recordCreated(ctx context.Context, conn *sql.Conn, opts Options, name strin
 	if err != nil {
 		return err
 	}
-	return opts.created(name, oid)
+	// Unrecorded, it would be refused from now on and removed by nothing.
+	if err := opts.created(name, oid); err != nil {
+		_, derr := conn.ExecContext(context.Background(), fmt.Sprintf(`DROP DATABASE IF EXISTS "%s"`, name))
+		return errors.Join(err, derr)
+	}
+	return nil
 }
 
 // pgStillOwned refuses a database put at name since it was recorded, which a long migration leaves

@@ -359,3 +359,50 @@ func (l *spareLedger) Forget(name string) error {
 	l.retired <- name
 	return err
 }
+
+// Intent (MySQL ownership): a failed build removes only the database that still carries its mark, and a
+// shadow that could not be recorded is not left behind.
+func TestMySQLFailedBuildDropsOnlyItsOwn(t *testing.T) {
+	admin, o := disposableMySQL(t)
+	ctx := context.Background()
+	o.Ledger, o.CallerEnv, o.Config.MigrateCmd = memoryLedger{}, []string{}, "exit 1"
+	wtDB := SanitizeDBName(o.MainEnv["DB_DATABASE"], o.Slug)
+	dropAfter(t, admin, wtDB)
+	o.onCreate = func(name, identity string) error {
+		for _, q := range []string{"DROP DATABASE `" + name + "`", "CREATE DATABASE `" + name + "`"} {
+			if _, err := admin.Exec(q); err != nil {
+				return err
+			}
+		}
+		return o.created(name, identity)
+	}
+	_, err := Provision(ctx, o, false)
+	requireCode(t, err, "MYSQL_MIGRATE_FAILED")
+	there := func(name string) int {
+		t.Helper()
+		var n int
+		if err := admin.QueryRow("SELECT COUNT(*) FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = ?", name).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if there(wtDB) != 1 {
+		t.Fatal("the failed build dropped a database that took its name")
+	}
+
+	shadow := envfile.ShadowName(wtDB)
+	dropAfter(t, admin, shadow)
+	o.Ledger = refusingLedger{memoryLedger{}}
+	if err := ensureMySQLShadow(ctx, admin, o, shadow); !errors.Is(err, errRefused) {
+		t.Fatalf("unrecorded shadow: %v", err)
+	}
+	if there(shadow) != 0 {
+		t.Fatal("the unrecorded shadow was left")
+	}
+}
+
+var errRefused = errors.New("the record cannot be written")
+
+type refusingLedger struct{ memoryLedger }
+
+func (refusingLedger) Created(string, string) error { return errRefused }

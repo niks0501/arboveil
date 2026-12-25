@@ -247,6 +247,7 @@ func TestResetEnvRequiresLeaseValues(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
 		main, worktree map[string]string
+		suffix         []string
 		copyOnly       bool
 		refused        bool
 	}{
@@ -259,12 +260,15 @@ func TestResetEnvRequiresLeaseValues(t *testing.T) {
 		{name: "another webhook catcher", main: webhook, worktree: map[string]string{"ARBOVEIL_WEBHOOK_URL": "http://127.0.0.1:1355/w"}, refused: true},
 		{name: "leased webhook", main: webhook, worktree: map[string]string{"ARBOVEIL_WEBHOOK_URL": hook}},
 		{name: "redis", main: map[string]string{"REDIS_HOST": "127.0.0.1"}, refused: true},
-		{name: "leased redis", main: map[string]string{"REDIS_HOST": "127.0.0.1"}, worktree: map[string]string{"CACHE_PREFIX": prefix}},
+		{name: "leased redis database", main: map[string]string{"REDIS_HOST": "127.0.0.1"}, worktree: map[string]string{"REDIS_DB": "3"}},
+		{name: "cache prefix alone", main: map[string]string{"REDIS_HOST": "127.0.0.1"}, worktree: map[string]string{"CACHE_PREFIX": prefix}, refused: true},
+		{name: "leased database beside a suffixed cache prefix", main: map[string]string{"REDIS_HOST": "127.0.0.1", "CACHE_PREFIX": "shop"}, worktree: map[string]string{"REDIS_DB": "3", "CACHE_PREFIX": "shop_feat"}, suffix: []string{"CACHE_PREFIX"}},
+		{name: "suffixed application prefix", main: map[string]string{"REDIS_HOST": "127.0.0.1", "REDIS_PREFIX": "shop"}, worktree: map[string]string{"REDIS_PREFIX": "shop_feat"}, suffix: []string{"REDIS_PREFIX"}},
 		{name: "cache prefix over the main Redis URL", main: redisURL, worktree: map[string]string{"REDIS_URL": redisURL["REDIS_URL"], "CACHE_PREFIX": prefix}, refused: true},
 		{name: "cache prefix and another database", main: redisURL, worktree: map[string]string{"REDIS_URL": "redis://127.0.0.1:6379/3", "CACHE_PREFIX": prefix}},
 		{name: "application prefix", main: redisURL, worktree: map[string]string{"REDIS_URL": redisURL["REDIS_URL"], "REDIS_PREFIX": prefix}},
 	} {
-		cfg := &config.Config{Database: config.DatabaseConfig{Mode: "sqlite-backup", EnvKey: "DB_DATABASE", MigrateCmd: "exit 0"}, Guard: guards}
+		cfg := &config.Config{Database: config.DatabaseConfig{Mode: "sqlite-backup", EnvKey: "DB_DATABASE", MigrateCmd: "exit 0"}, Guard: guards, Env: config.EnvConfig{Suffix: tc.suffix}}
 		if tc.copyOnly {
 			cfg.Database.MigrateCmd = ""
 		}
@@ -301,14 +305,27 @@ func TestSQLiteLinkedDirectoryIsLeftAlone(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// Windows lets any account make a junction, but not a symbolic link.
-	if runtime.GOOS == "windows" {
-		if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, outside).CombinedOutput(); err != nil {
-			t.Fatalf("mklink: %v %s", err, out)
-		}
-	} else if err := os.Symlink(outside, link); err != nil {
+	linkDir(t, link, outside)
+	// Linking the directory's parent leaves the directory itself to be made, behind the link.
+	parent := o
+	parent.WorktreeRoot = t.TempDir()
+	linkDir(t, filepath.Join(parent.WorktreeRoot, ".arboveil"), outside)
+	_, err := Provision(context.Background(), parent, false)
+	requireCode(t, err, "SQLITE_PATH_REDIRECTED")
+	if _, err := os.Stat(filepath.Join(outside, "db")); !os.IsNotExist(err) {
+		t.Fatalf("a directory was made outside the worktree: %v", err)
+	}
+	// The database file itself may be the link.
+	file := o
+	file.WorktreeRoot = t.TempDir()
+	dest := sqliteDestPath(file.WorktreeRoot, file.Slug)
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	linkDir(t, dest, outside)
+	_, err = Provision(context.Background(), file, false)
+	requireCode(t, err, "SQLITE_PATH_REDIRECTED")
+
 	writeFile(t, outside, "feat.sqlite", "someone else's")
 	for _, reset := range []bool{false, true} {
 		_, err := Provision(context.Background(), o, reset)
@@ -792,5 +809,44 @@ func TestShadowIsNamedOnlyWhenVerified(t *testing.T) {
 	o.WorktreeEnv = map[string]string{"SHADOW_DATABASE_URL": at("db.internal:6000/shop_av__sh_feat")}
 	if got, err := named(); got != "shop_av__sh_feat" || err != nil {
 		t.Fatalf("isolated shadow = %q, %v", got, err)
+	}
+}
+
+// linkDir points link at target. Windows lets any account make a junction, but not a symbolic link.
+func linkDir(t *testing.T, link, target string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+			t.Fatalf("mklink: %v %s", err, out)
+		}
+	} else if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Intent (PostgreSQL ownership): a shadow that could not be recorded is not left behind, since nothing
+// would use or remove it.
+func TestPostgresUnrecordedShadowIsRemoved(t *testing.T) {
+	admin, o := disposablePostgres(t)
+	ctx, wtDB := context.Background(), SanitizeDBName(o.MainEnv["DB_DATABASE"], "feat")
+	shadow := envfile.ShadowName(wtDB)
+	o.Ledger, o.CallerEnv = refusingLedger{memoryLedger{}}, []string{}
+	o.WorktreeEnv = map[string]string{"SHADOW_DATABASE_URL": "postgres://postgres@127.0.0.1:" + o.MainEnv["DB_PORT"] + "/" + shadow}
+	t.Cleanup(func() {
+		if _, err := admin.Exec(`DROP DATABASE IF EXISTS "` + shadow + `"`); err != nil {
+			t.Error(err)
+		}
+	})
+	conn, err := admin.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := ensurePostgresShadow(ctx, conn, o, wtDB); !errors.Is(err, errRefused) {
+		t.Fatalf("unrecorded shadow: %v", err)
+	}
+	var n int
+	if err := admin.QueryRow(`SELECT count(*) FROM pg_database WHERE datname = $1`, shadow).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("shadow left = %d, %v", n, err)
 	}
 }

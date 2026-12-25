@@ -431,32 +431,42 @@ func removeSQLite(path string) error {
 
 // insideWorktree creates dir, refusing one that leads outside the worktree.
 func insideWorktree(worktree, dir string) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
 	root, err := filepath.EvalSymlinks(worktree)
 	if err != nil {
 		return err
 	}
-	real, err := filepath.EvalSymlinks(dir)
+	// The part that exists is checked first: creating beneath a link would write outside the worktree.
+	existing := dir
+	for {
+		if _, err := os.Lstat(existing); err == nil {
+			break
+		} else if !os.IsNotExist(err) || existing == filepath.Dir(existing) {
+			return err
+		}
+		existing = filepath.Dir(existing)
+	}
+	real, err := filepath.EvalSymlinks(existing)
 	if err != nil {
 		return err
 	}
-	redirected := aperr.New("SQLITE_PATH_REDIRECTED", fmt.Sprintf("refusing SQLite directory %s that leads outside the worktree", dir), "remove the link and run arboveil hydrate --json")
 	if rel, err := filepath.Rel(root, real); err != nil || !filepath.IsLocal(rel) {
-		return redirected
+		return redirected(dir)
 	}
 	// EvalSymlinks does not follow a Windows junction, which Lstat reports as irregular.
-	for p := dir; p != filepath.Clean(worktree) && p != filepath.Dir(p); p = filepath.Dir(p) {
+	for p := existing; p != filepath.Clean(worktree) && p != filepath.Dir(p); p = filepath.Dir(p) {
 		info, err := os.Lstat(p)
 		if err != nil {
 			return err
 		}
 		if info.Mode()&os.ModeIrregular != 0 {
-			return redirected
+			return redirected(dir)
 		}
 	}
-	return nil
+	return os.MkdirAll(dir, 0o755)
+}
+
+func redirected(path string) error {
+	return aperr.New("SQLITE_PATH_REDIRECTED", fmt.Sprintf("refusing SQLite path %s that leads outside the worktree", path), "remove the link and run arboveil hydrate --json")
 }
 
 // placeMarker creates path anew inside the worktree. A link already at path is removed, never written
@@ -498,6 +508,9 @@ func provisionSQLite(ctx context.Context, opts Options, forceReset bool) (*Resul
 	// A linked directory would have the removals below reach files outside the worktree.
 	if err := insideWorktree(opts.WorktreeRoot, filepath.Dir(dest)); err != nil {
 		return nil, err
+	}
+	if info, err := os.Lstat(dest); err == nil && info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+		return nil, redirected(dest)
 	}
 	_, goldenErr := os.Stat(golden)
 	// Without a golden file, or when asked to, migrate_cmd alone builds the database.
@@ -702,18 +715,19 @@ func provisionMySQL(ctx context.Context, opts Options, forceReset bool) (*Result
 		return nil, aperr.Wrap(err, "MYSQL_CREATE_FAILED", fmt.Sprintf("failed to create MySQL DB %s: %v", wtDB, err), "check MySQL CREATE privilege")
 	}
 	recorded := false
+	token := ""
 	dropOnFail := func() {
 		// A recorded spare is the standby's to drop, with its shadow: a second DROP of the name could
 		// take what was made there since.
 		if opts.standby && recorded {
 			return
 		}
-		if _, err := conn.ExecContext(context.Background(), fmt.Sprintf("DROP DATABASE IF EXISTS `%s`", wtDB)); err == nil && !opts.standby && opts.Ledger != nil {
+		if err := dropMadeMySQL(conn, wtDB, token); err == nil && !opts.standby && opts.Ledger != nil {
 			_ = opts.Ledger.Forget(wtDB)
 		}
 	}
 
-	token, err := markMySQL(ctx, conn, wtDB)
+	token, err = markMySQL(ctx, conn, wtDB)
 	if err != nil {
 		dropOnFail()
 		return nil, err
@@ -780,14 +794,33 @@ func markMySQL(ctx context.Context, conn *sql.DB, name string) (string, error) {
 	return token, nil
 }
 
-// ownsMySQL reports whether name still carries the token recorded when arboveil made it.
-func ownsMySQL(ctx context.Context, conn *sql.DB, opts Options, name string) (bool, error) {
+// mysqlToken reads the mark name carries, or nothing.
+func mysqlToken(ctx context.Context, conn *sql.DB, name string) (string, error) {
 	var token string
 	err := conn.QueryRowContext(ctx, `SELECT ROUTINE_COMMENT FROM INFORMATION_SCHEMA.ROUTINES WHERE ROUTINE_SCHEMA = ? AND ROUTINE_NAME = ? AND ROUTINE_TYPE = 'PROCEDURE'`, name, mysqlMarker).Scan(&token)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && token == "" {
-		return false, nil
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
 	}
-	if err != nil {
+	return token, err
+}
+
+// dropMadeMySQL drops a database this run made, unless one without its mark has taken the name since.
+// An empty token is for a database that could not be marked, just after it was made.
+func dropMadeMySQL(conn *sql.DB, name, token string) error {
+	if token != "" {
+		now, err := mysqlToken(context.Background(), conn, name)
+		if err != nil || now != token {
+			return err
+		}
+	}
+	_, err := conn.ExecContext(context.Background(), fmt.Sprintf("DROP DATABASE IF EXISTS `%s`", name))
+	return err
+}
+
+// ownsMySQL reports whether name still carries the token recorded when arboveil made it.
+func ownsMySQL(ctx context.Context, conn *sql.DB, opts Options, name string) (bool, error) {
+	token, err := mysqlToken(ctx, conn, name)
+	if err != nil || token == "" {
 		return false, err
 	}
 	return opts.owns(name, token)
@@ -810,10 +843,13 @@ func ensureMySQLShadow(ctx context.Context, conn *sql.DB, opts Options, name str
 	}
 	token, err := markMySQL(ctx, conn, name)
 	if err != nil {
-		_, derr := conn.ExecContext(context.Background(), fmt.Sprintf("DROP DATABASE IF EXISTS `%s`", name))
-		return errors.Join(err, derr)
+		return errors.Join(err, dropMadeMySQL(conn, name, ""))
 	}
-	return opts.created(name, token)
+	// Unrecorded, it would be refused from now on and removed by nothing.
+	if err := opts.created(name, token); err != nil {
+		return errors.Join(err, dropMadeMySQL(conn, name, token))
+	}
+	return nil
 }
 
 func dropMySQL(ctx context.Context, opts Options, dbName string) error {
@@ -1090,20 +1126,12 @@ func ResetEnv(o Options, cfg *config.Config, slug, webhookURL string, masker *re
 func unsetGuard(o Options, cfg *config.Config, env map[string]string, slug, webhookURL string) string {
 	main, got := Inherited(o.CallerEnv, o.MainEnv), Inherited(o.CallerEnv, env)
 	prefix := envfile.RedisPrefix(slug)
-	if redis := envfile.ReadRedis(main); cfg.Guard.RedisIsolate && redis.Present && got["REDIS_PREFIX"] != prefix {
-		if got["CACHE_PREFIX"] != prefix {
-			return "Redis"
-		}
-		// CACHE_PREFIX separates only the cache, so a connection URL has to differ as well.
-		for _, key := range envfile.RedisURLKeys {
-			u, err := url.Parse(got[key])
-			if err != nil || !strings.HasPrefix(u.Scheme, "redis") && !strings.HasPrefix(u.Scheme, "valkey") {
-				continue
-			}
-			if envfile.RedisEndpoint(u.Hostname(), u.Port()) == redis.Endpoint && (env[key] == "" || env[key] == main[key]) {
-				return "Redis"
-			}
-		}
+	// A hydrate isolates by a key prefix, which a suffixed REDIS_PREFIX also is, or by a database number.
+	// CACHE_PREFIX separates only the cache, so it counts for neither.
+	own := got["REDIS_PREFIX"]
+	prefixed := own == prefix || own != main["REDIS_PREFIX"] && strings.HasSuffix(own, "_"+strings.ReplaceAll(slug, "-", "_"))
+	if cfg.Guard.RedisIsolate && envfile.ReadRedis(main).Present && !prefixed && !envfile.SeparateDatabase(main, got) {
+		return "Redis"
 	}
 	if cfg.Guard.MailSink && (main["MAIL_HOST"] != "" || main["MAIL_MAILER"] != "") {
 		local := got["MAIL_HOST"] == "127.0.0.1" || got["MAIL_HOST"] == "localhost"
