@@ -691,6 +691,11 @@ func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Conf
 		currentMap[k] = rendered
 		res.RewrittenKeys = append(res.RewrittenKeys, k)
 	}
+	// Set reaches only the last line of a key, so an earlier line would keep its live key in the file.
+	doc.blankShadowed(func(k, v string) bool {
+		_, no := blocked(k, v)
+		return no
+	})
 
 	destPath := filepath.Join(worktreeRoot, filepath.FromSlash(relPath))
 	if src, err := os.Stat(mainEnvPath); err == nil {
