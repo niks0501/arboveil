@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -126,6 +129,54 @@ func validateAgainstSchema(t *testing.T, schemas map[string]*jsonschema.Schema, 
 	}
 }
 
+// checkField proves a schema constrains the field at a dot path of payload: the
+// payload with good there validates and with bad there does not. Trying good
+// first keeps a rejection from coming from an unknown field or a broken payload.
+func checkField(t *testing.T, schemas map[string]*jsonschema.Schema, schemaName, payload, path string, good, bad any) {
+	t.Helper()
+	for i, value := range []any{good, bad} {
+		var doc any
+		if err := json.Unmarshal([]byte(payload), &doc); err != nil {
+			t.Fatalf("%s: %v: %s", schemaName, err, payload)
+		}
+		node, parts := doc, strings.Split(path, ".")
+		for depth, part := range parts {
+			if list, ok := node.([]any); ok {
+				n, err := strconv.Atoi(part)
+				if err != nil || n >= len(list) || depth == len(parts)-1 {
+					t.Fatalf("%s: no %q in %s", schemaName, path, payload)
+				}
+				node = list[n]
+				continue
+			}
+			object, ok := node.(map[string]any)
+			if !ok {
+				t.Fatalf("%s: no %q in %s", schemaName, path, payload)
+			}
+			if depth == len(parts)-1 {
+				object[part] = value
+			} else {
+				node = object[part]
+			}
+		}
+		raw, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inst, err := jsonschema.UnmarshalJSON(strings.NewReader(string(raw)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = schemas[schemaName].Validate(inst)
+		if i == 0 && err != nil {
+			t.Errorf("%s rejected %q = %v: %v", schemaName, path, good, err)
+		}
+		if i == 1 && err == nil {
+			t.Errorf("%s accepted %q = %v", schemaName, path, bad)
+		}
+	}
+}
+
 func TestSchemasRejectMalformedPayloads(t *testing.T) {
 	schemas := loadAllSchemas(t)
 
@@ -156,6 +207,41 @@ func TestSchemasRejectMalformedPayloads(t *testing.T) {
 		if err := schemas[tc.schema].Validate(inst); err == nil {
 			t.Fatalf("expected %s to reject malformed payload %s, but validation succeeded", tc.schema, tc.payload)
 		}
+	}
+
+	// v0.3 fields, including those a real run cannot produce without a Redis or
+	// database server.
+	clean := `{"ok":true,"worktree":"wt","slug":"wt","db_dropped":"","unlinked_paths":[]}`
+	merged := `{"ok":true,"dry_run":true,"merged":[{"worktree":"wt","branch":"b","slug":"wt","action":"would_clean"}]}`
+	gc := `{"ok":true,"removed":["app_tpl"],"dry_run":true,"skipped":[{"name":"app_old","reason":"in use"}]}`
+	execOut := `{"ok":true,"exit_code":0,"worktree":"wt","origin":"http://wt.app.localhost:1355","stdout":"","stderr":"","stdout_truncated":false,"stderr_truncated":false,"stdout_total_bytes":0,"stderr_total_bytes":0}`
+	logs := `{"ok":true,"worktree":"wt","service":"","summary":true,"services":[{"service":"api","lines":2,"stderr_lines":1,"error_lines":1,"last_line":"boom"}],"timed_out":false}`
+	trace := `{"ok":true,"worktree":"wt","errors_only":false,"count":1,"traces":[{"id":"1","timestamp":"2026-01-02T15:04:05Z","worktree":"wt","service":"api","method":"OPTIONS","host":"wt.app.localhost","path":"/","status":403,"latency_ms":1,"is_error":true}]}`
+	inbox := `{"ok":true,"worktree":"wt","smtp_port":40000,"count":0,"messages":[]}`
+	summary := `{"ok":true,"count":1,"summary":true,"worktrees":[{"slug":"wt","branch":"b","origin":"http://wt.app.localhost:1355","preview_state":"stopped","ahead":0,"behind":0,"overlaps":0,"services":{}}]}`
+	for _, tc := range []struct {
+		schema, payload, path string
+		good, bad             any
+	}{
+		{"clean.schema.json", clean, "redis_flush", "skipped: server down", "done"},
+		{"clean.schema.json", merged, "merged.0.action", "skipped", "deleted"},
+		{"clean.schema.json", merged, "merged.0.redis_flush", "flushed", "done"},
+		{"db-reset.schema.json", `{"ok":true,"worktree":"wt","database":{"mode":"sqlite-backup","db_name":"wt","env_value":"x","duration_ms":1}}`, "redis_flush", "failed: refused", "failed"},
+		{"wt-rm.schema.json", `{"ok":true,"removed":true,"branch":"b","worktree_path":"w","slug":"wt","db_dropped":"","unlinked_paths":[]}`, "redis_flush", "flushed", "done"},
+		{"gc.schema.json", gc, "dry_run", false, "yes"},
+		{"gc.schema.json", gc, "skipped.0.reason", "open sessions", 1},
+		{"exec.schema.json", execOut, "stdout_truncated", true, "yes"},
+		{"exec.schema.json", execOut, "stderr_total_bytes", 7, -1},
+		{"logs.schema.json", logs, "timed_out", true, "no"},
+		{"logs.schema.json", logs, "services.0.exited_session", true, false},
+		{"trace.schema.json", trace, "timed_out", true, "no"},
+		{"trace.schema.json", trace, "traces.0.origin", "http://other.localhost", 1},
+		{"trace.schema.json", trace, "traces.0.cors_error_hint", "origin not allowed", 1},
+		{"inbox.schema.json", inbox, "timed_out", true, "no"},
+		{"ls.schema.json", summary, "worktrees.0.overlaps", 2, -1},
+		{"ls.schema.json", summary, "worktrees.0.preview_state", "sleeping", "asleep"},
+	} {
+		checkField(t, schemas, tc.schema, tc.payload, tc.path, tc.good, tc.bad)
 	}
 }
 
@@ -265,6 +351,21 @@ func TestSchemasCompileAndValidateAllOutputs(t *testing.T) {
 		t.Fatalf("init --defaults --json failed: %s / %s", out, errOut)
 	}
 	validateAgainstSchema(t, schemas, seen, "init.schema.json", out)
+	checkField(t, schemas, "init.schema.json", out, "config.env.copy_files", []any{".env.local"}, ".env.local")
+	checkField(t, schemas, "init.schema.json", out, "config.deps.mutable_entries", []any{".prisma"}, ".prisma")
+	checkField(t, schemas, "init.schema.json", out, "config.database.template_source", "base", "latest")
+	checkField(t, schemas, "init.schema.json", out, "config.database.schema_paths", []any{"db"}, "db")
+	checkField(t, schemas, "init.schema.json", out, "config.guard.redis_mode", "prefix", "cluster")
+
+	// Stands in for a shared backing service that already answers its probe.
+	backing, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = backing.Close() })
+
+	// Ignored and listed in copy_files, so new worktrees receive it with the live key blanked.
+	mustWriteFile(t, filepath.Join(repoDir, ".env.local"), "STRIPE_KEY=sk_live_schema_copy_888888\n")
 
 	tomlCfg := fmt.Sprintf(`version = 2
 project = "schapp"
@@ -275,6 +376,7 @@ port = %d
 [env]
 files = [".env"]
 default_policy = "copy-safe"
+copy_files = [".env.local"]
 rewrite = { APP_URL = "${ORIGIN}" }
 suffix = ["CACHE_PREFIX"]
 
@@ -299,9 +401,12 @@ webhook_sink = true
 redis_isolate = true
 storage_isolate = true
 block_live_keys = true
-`, proxyPort)
+
+[shared_services.backing]
+ready = "tcp://%s"
+`, proxyPort, backing.Addr())
 	mustWriteFile(t, filepath.Join(repoDir, "arboveil.toml"), tomlCfg)
-	mustWriteFile(t, filepath.Join(repoDir, ".gitignore"), ".env\nnode_modules/\n.arboveil/\n")
+	mustWriteFile(t, filepath.Join(repoDir, ".gitignore"), ".env\n.env.local\nnode_modules/\n.arboveil/\n")
 	runGitClean(t, repoDir, "add", "arboveil.toml", ".gitignore")
 	runGitClean(t, repoDir, "commit", "-m", "add arboveil config")
 
@@ -353,6 +458,19 @@ block_live_keys = true
 		t.Fatalf("wt new (hydrated) failed: %s / %s", out, errOut)
 	}
 	validateAgainstSchema(t, schemas, seen, "wt-new.schema.json", out)
+	if !strings.Contains(out, `"blocked_live_keys"`) {
+		t.Fatalf("expected wt new to report a copied file with a blocked live key, got: %s", out)
+	}
+	var wtHydrated struct {
+		WorktreePath string `json:"worktree_path"`
+	}
+	if err := json.Unmarshal([]byte(out), &wtHydrated); err != nil || wtHydrated.WorktreePath == "" {
+		t.Fatalf("parse wt new output: %v: %s", err, out)
+	}
+	hydratedDir := wtHydrated.WorktreePath
+	checkField(t, schemas, "wt-new.schema.json", out, "copied_files.0.blocked_live_keys.0.masked_value", "sk_live_...", 1)
+	checkField(t, schemas, "wt-new.schema.json", out, "redis_mode", "prefix", 1)
+	checkField(t, schemas, "wt-new.schema.json", out, "worktree_slot", 2, "2")
 
 	code, out, errOut = runCLI(t, bin, repoDir, homeDir, "wt", "new", "feat/with-up", "--up", "--json")
 	if code != 0 {
@@ -375,6 +493,10 @@ block_live_keys = true
 		t.Fatalf("hydrate --json failed: %s / %s", out, errOut)
 	}
 	validateAgainstSchema(t, schemas, seen, "hydrate.schema.json", out)
+	if !strings.Contains(out, `"shared_services"`) {
+		t.Fatalf("expected hydrate to report the shared service, got: %s", out)
+	}
+	checkField(t, schemas, "hydrate.schema.json", out, "shared_services.0.started", true, "yes")
 
 	code, out, errOut = runCLI(t, bin, repoDir, homeDir, "hydrate", "--json")
 	if code != 0 {
@@ -394,6 +516,9 @@ block_live_keys = true
 		t.Fatalf("up --restart --json failed: %s / %s", out, errOut)
 	}
 	validateAgainstSchema(t, schemas, seen, "up.schema.json", out)
+
+	checkField(t, schemas, "up.schema.json", out, "redis_mode", "db", 1)
+	checkField(t, schemas, "up.schema.json", out, "worktree_slot", 2, "2")
 
 	// 9. Trigger HTTP requests to populate logs, 5xx traces, and SMTP/webhook inbox messages.
 	httpClient := localhostHTTPClient()
@@ -420,6 +545,9 @@ block_live_keys = true
 	if err := json.Unmarshal([]byte(out), &statusSnap); err != nil || len(statusSnap.Services) == 0 || len(statusSnap.Recent5xx) == 0 || statusSnap.Unread != 2 {
 		t.Fatalf("expected status to include running services, 5xx trace, and 2 unread inbox items, got: %s", out)
 	}
+
+	checkField(t, schemas, "status.schema.json", out, "redis_mode", "db", 1)
+	checkField(t, schemas, "status.schema.json", out, "worktree_slot", 2, "2")
 
 	// 11. logs --json (all services & stderr-only)
 	code, out, errOut = runCLI(t, bin, wtDir, homeDir, "logs", "--json")
@@ -503,6 +631,49 @@ block_live_keys = true
 		t.Fatalf("ls --all --refresh --json failed: %s / %s", out, errOut)
 	}
 	validateAgainstSchema(t, schemas, seen, "ls.schema.json", out)
+
+	// v0.3 flags: each run must produce the shape its flag adds, and that shape must validate.
+	check := func(dir string, wantCode int, schema, want string, args ...string) string {
+		t.Helper()
+		code, out, errOut := runCLI(t, bin, dir, homeDir, args...)
+		if code != wantCode || !strings.Contains(out, want) {
+			t.Fatalf("%v: exit %d, want %d and %q in stdout: %s / %s", args, code, wantCode, want, out, errOut)
+		}
+		validateAgainstSchema(t, schemas, seen, schema, out)
+		compact := slices.Contains(args, "-c") || slices.Contains(args, "--compact")
+		if compact && strings.Contains(strings.TrimSuffix(out, "\n"), "\n") {
+			t.Fatalf("%v: --compact printed more than one line: %s", args, out)
+		}
+		return out
+	}
+	check(wtDir, 0, "logs.schema.json", `"summary":true`, "logs", "--summary", "--compact")
+	check(wtDir, 0, "logs.schema.json", `"timed_out":true`, "logs", "--service", "api", "--since", "1h", "--grep", "no-such-line", "--wait", "1s", "-c")
+	check(wtDir, 0, "trace.schema.json", `"timed_out":true`, "trace", "--path", "/no-such-path", "--status", "404,5xx", "--wait", "1s", "-c")
+	check(wtDir, 0, "inbox.schema.json", `"timed_out":true`, "inbox", "--path", "/no-such-path", "--wait", "1s", "-c")
+
+	check(wtDir, 0, "exec.schema.json", `"stdout_truncated":true`, "exec", "--max-output-bytes", "64", "-c", "--", "node", "-e", "console.log('x'.repeat(500))")
+	check(wtDir, 0, "exec.schema.json", `"stdout_truncated":false`, "exec", "--full-output", "--port", "-c", "--", "node", "-e", "console.log(process.env.PORT)")
+	check(wtDir, 0, "exec.schema.json", `"ok":true`, "exec", "--service", "api", "--no-hydrate", "-c", "--", "node", "-e", "0")
+	check(wtDir, 124, "exec.schema.json", `"code":"EXEC_TIMEOUT"`, "exec", "--timeout", "2s", "-c", "--", "node", "-e", "setTimeout(()=>{},60000)")
+
+	check(repoDir, 1, "error.schema.json", `"code":"NOT_LINKED_WORKTREE"`, "--linked-only", "status", "-c")
+	check(wtDir, 1, "error.schema.json", `"code":"EXPECT_ENV_MISMATCH"`, "--expect-env", "ARBOVEIL_SCHEMA_UNSET", "status", "-c")
+
+	// Two checkouts editing one file, undone afterwards so later removals see clean trees.
+	for _, dir := range []string{wtDir, hydratedDir} {
+		mustWriteFile(t, filepath.Join(dir, "package.json"), `{"name":"schema-app","version":"1.0.1"}`)
+	}
+	check(repoDir, 0, "ls.schema.json", `"paths":["package.json"]`, "ls", "--refresh", "--overlaps", "-c")
+	check(repoDir, 0, "ls.schema.json", `"summary":true`, "ls", "--summary", "-c")
+	for _, dir := range []string{wtDir, hydratedDir} {
+		runGitClean(t, dir, "checkout", "--", "package.json")
+	}
+
+	composeDir := t.TempDir()
+	runGitClean(t, composeDir, "init", "-b", "main")
+	mustWriteFile(t, filepath.Join(composeDir, "compose.yaml"), "services:\n  db:\n    image: postgres:16\n    container_name: shared-db\n    ports:\n      - \"5432:5432\"\n")
+	compose := check(composeDir, 0, "inspect.schema.json", `"rule":"container_name"`, "inspect", "-c")
+	checkField(t, schemas, "inspect.schema.json", compose, "compose.warnings.0.rule", "host_port", "memory")
 
 	// 16. down --json (daemon running)
 	code, out, errOut = runCLI(t, bin, wtDir, homeDir, "down", "--json")
@@ -637,7 +808,7 @@ ready = "http://127.0.0.1:${PORT}/health"
 	}
 
 	// The guide upgrade retains the lifecycle schema across both shipped versions.
-	for _, version := range []string{"1", "2"} {
+	for _, version := range []string{"1", "2", "3"} {
 		old, err := os.ReadFile(filepath.Join("..", "onboarding", "testdata", "skill_v"+version+".md"))
 		old = []byte(strings.ReplaceAll(string(old), "\r\n", "\n"))
 		if err != nil {
@@ -659,7 +830,7 @@ ready = "http://127.0.0.1:${PORT}/health"
 			validateAgainstSchema(t, schemas, seen, "skill.schema.json", out)
 			want := `"version":"` + version + `"`
 			if op == "update" {
-				want = `"bundled_version":"3"`
+				want = `"bundled_version":"4"`
 			}
 			if !strings.Contains(strings.ReplaceAll(out, " ", ""), want) {
 				t.Fatalf("skill %s lacks %s: %s", op, want, out)

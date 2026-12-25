@@ -121,7 +121,7 @@ func TestSkillProject(t *testing.T) {
 
 // The opt-in guide upgrade must recognize shipped bytes, not just ownership markers.
 func TestSkillUpgrade(t *testing.T) {
-	for _, version := range []string{"1", "2"} {
+	for _, version := range []string{"1", "2", "3"} {
 		t.Run(version, func(t *testing.T) {
 			old, err := os.ReadFile("testdata/skill_v" + version + ".md")
 			if err != nil {
@@ -207,7 +207,7 @@ func TestFallbackContract(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"Preflight", "Safety gate", "Claude Code", "Codex", "Gemini CLI", "Antigravity", "ask the user first", "<!-- managed by arboveil skill v3 -->", "parallel_config", "branch-only", "unknown", "cleanup"} {
+	for _, want := range []string{"Preflight", "Safety gate", "Claude Code", "Codex", "Gemini CLI", "Antigravity", "ask the user first", "<!-- managed by arboveil skill v4 -->", "parallel_config", "--compact", "--linked-only", "--expect-env", "gc --db", "--timeout", "--service", "--no-hydrate", "--since", "--grep", "--status", "--wait", "max_active_previews", "[shared_services", "branch-only", "unknown", "cleanup"} {
 		if !strings.Contains(string(installed), want) {
 			t.Errorf("skill lacks %q", want)
 		}

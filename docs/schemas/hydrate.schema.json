@@ -74,17 +74,7 @@
         "path": { "type": "string" },
         "blocked_live_keys": {
           "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["file", "key", "pattern", "masked"],
-            "properties": {
-              "file": { "type": "string" },
-              "key": { "type": "string" },
-              "pattern": { "type": "string" },
-              "masked": { "type": "string" }
-            }
-          }
+          "items": { "$ref": "#/$defs/liveKeyFinding" }
         }
       }
     },
