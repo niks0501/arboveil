@@ -593,6 +593,7 @@ func (m *Manager) ServiceStatuses(worktreeKey string) []ServiceStatus {
 			HMR:       rs.cfg.HMR,
 			Origin:    rs.origin,
 			ReadyURL:  rs.readyURL,
+			Identity:  rs.proc.Identity(),
 			Status:    st,
 			ExitCode:  exitCode,
 			StartedAt: rs.startedAt.Format(time.RFC3339Nano),

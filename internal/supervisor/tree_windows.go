@@ -36,11 +36,7 @@ func StartTree(cmd *exec.Cmd, ownGroup bool) (*Tree, error) {
 	if err != nil {
 		return nil, err
 	}
-	// No breakaway: a process cannot ask its way out of being stopped.
-	if err := setJobLimits(job.handle, windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE); err != nil {
-		_ = job.Terminate()
-		return nil, err
-	}
+	// The job allows no breakaway, so nothing can ask its way out of being stopped.
 	// Suspended until assigned, so no grandchild can start outside the job.
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_SUSPENDED}
 	if err := cmd.Start(); err != nil {
@@ -105,16 +101,14 @@ func (t *Tree) Signal(os.Signal) {}
 
 func (t *Tree) Kill() error {
 	spared, err := stopAllButDaemons(t.job)
-	if err != nil || !spared {
-		return errors.Join(err, t.job.Terminate())
+	if !spared {
+		// The atomic stop covers whatever could not be listed.
+		return t.job.Terminate()
 	}
 	// Terminating or closing the job as it stands would take the daemon too.
 	t.Release()
-	return nil
+	return err
 }
-
-// MarkPrefix is unused here: a Job Object already holds every descendant.
-const MarkPrefix = "ARBOVEIL_EXEC_"
 
 func independentName(pid uint32) (*uint16, error) {
 	return windows.UTF16PtrFromString(fmt.Sprintf(`Local\arboveil-daemon-%d`, pid))
@@ -187,22 +181,30 @@ func stopAllButDaemons(j *WorktreeJob) (spared bool, err error) {
 		return false, nil
 	}
 	// Repeat: what is being stopped can still start processes.
+	var failed []error
 	for range 20 {
 		pids, err := jobPIDs(j.handle)
 		if err != nil {
 			return spared, err
 		}
+		failed = nil
 		var others []windows.Handle
 		for _, pid := range pids {
 			proc, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 			if err != nil {
+				// ERROR_INVALID_PARAMETER is a process that has already ended.
+				if !errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+					failed = append(failed, fmt.Errorf("open process %d: %w", pid, err))
+				}
 				continue
 			}
 			// The number may have been reused since the list was read.
 			var inJob int32
-			ok, _, _ := procIsProcessInJob.Call(uintptr(proc), uintptr(j.handle), uintptr(unsafe.Pointer(&inJob)))
+			ok, _, callErr := procIsProcessInJob.Call(uintptr(proc), uintptr(j.handle), uintptr(unsafe.Pointer(&inJob)))
 			switch {
-			case ok == 0 || inJob == 0:
+			case ok == 0:
+				failed = append(failed, fmt.Errorf("check process %d: %w", pid, callErr))
+			case inJob == 0:
 			case isDaemon(proc, pid):
 				spared = true
 			default:
@@ -219,22 +221,25 @@ func stopAllButDaemons(j *WorktreeJob) (spared bool, err error) {
 		for _, proc := range others {
 			_ = windows.CloseHandle(proc)
 		}
-		if !spared || len(others) == 0 {
+		if !spared || len(others) == 0 && len(failed) == 0 {
 			return spared, nil
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	return spared, errors.New("processes kept starting while the tree was being stopped")
+	return spared, errors.Join(append(failed, errors.New("processes kept running while the tree was being stopped"))...)
 }
 
-// HoldsTerminal is false: a Job Object leaves the console with every process.
-func (t *Tree) HoldsTerminal() bool { return false }
+// HandsOffTerminal is false: the console has no foreground to pass on.
+func HandsOffTerminal(io.Reader) bool { return false }
 
 // Close has no terminal to take back.
 func (t *Tree) Close() {}
 
-// StopLeftovers ends whatever outlived a command that has already exited.
-func (t *Tree) StopLeftovers() { _ = t.Kill() }
+// EndedByInterrupt is false: a Windows exit status names no signal.
+func EndedByInterrupt(*os.ProcessState) bool { return false }
+
+// SharesTerminal is false: a Job Object leaves the console with every process.
+func SharesTerminal() bool { return false }
 
 // Release lets processes the command left behind on purpose keep running after
 // a normal exit.

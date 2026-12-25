@@ -142,9 +142,13 @@ func Start(opts Options) (*Daemon, error) {
 	}
 
 	// An exec that is cancelled keeps a daemon that one of its processes started.
-	if err := supervisor.DeclareIndependent(); err != nil {
-		_ = store.Close()
-		return nil, err
+	// Only one launched to run on its own: a --foreground daemon is a command.
+	if os.Getenv(detachedEnv) != "" {
+		_ = os.Unsetenv(detachedEnv)
+		if err := supervisor.DeclareIndependent(); err != nil {
+			_ = store.Close()
+			return nil, err
+		}
 	}
 
 	// Queued before anything below deletes the rows that name them.
@@ -767,6 +771,9 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 
 // reapOrphans stops the services an earlier daemon left running. One that cannot
 // be stopped stays queued for the next start.
+// detachedEnv tells a daemon that it was launched to run on its own.
+const detachedEnv = "ARBOVEIL_DAEMON_DETACHED"
+
 func reapOrphans(store *state.Store) error {
 	queued, err := store.QueueOrphans()
 	if err != nil {

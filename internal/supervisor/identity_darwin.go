@@ -1,0 +1,90 @@
+package supervisor
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"os"
+	"syscall"
+
+	"golang.org/x/sys/unix"
+)
+
+// adoptOrphans does nothing: macOS hands every orphan to launchd.
+func adoptOrphans() {}
+
+// Process states in <sys/proc.h>.
+const (
+	stopped = 4 // SSTOP
+	zombie  = 5 // SZOMB
+)
+
+func processFrom(kp *unix.KinfoProc) procInfo {
+	started := kp.Proc.P_starttime
+	return procInfo{
+		stopped:  kp.Proc.P_stat == stopped,
+		pid:      int(kp.Proc.P_pid),
+		ppid:     int(kp.Eproc.Ppid),
+		pgid:     int(kp.Eproc.Pgid),
+		identity: fmt.Sprintf("%d.%06d", started.Sec, started.Usec),
+	}
+}
+
+func listProcesses() ([]procInfo, error) {
+	all, err := unix.SysctlKinfoProcSlice("kern.proc.all")
+	if err != nil {
+		return nil, err
+	}
+	found := make([]procInfo, 0, len(all))
+	for i := range all {
+		if all[i].Proc.P_stat != zombie {
+			found = append(found, processFrom(&all[i]))
+		}
+	}
+	return found, nil
+}
+
+// readProcess identifies pid by its start time. A process that is missing, or
+// has ended and awaits its parent, is os.ErrNotExist.
+func readProcess(pid int) (procInfo, error) {
+	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil {
+		// The sysctl answers a missing process with a short read, not ESRCH.
+		if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+			err = os.ErrNotExist
+		}
+		return procInfo{}, err
+	}
+	if kp.Proc.P_stat == zombie || int(kp.Proc.P_pid) != pid {
+		return procInfo{}, os.ErrNotExist
+	}
+	return processFrom(kp), nil
+}
+
+// procArgs splits what the kernel keeps of an exec: the program's path, its
+// arguments and, apart from them, its environment.
+func procArgs(pid int) (path string, env []string) {
+	raw, err := unix.SysctlRaw("kern.procargs2", pid)
+	if err != nil || len(raw) < 4 {
+		return "", nil
+	}
+	argc := int(binary.LittleEndian.Uint32(raw))
+	exe, rest, _ := bytes.Cut(raw[4:], []byte{0})
+	fields := bytes.Split(bytes.TrimLeft(rest, "\x00"), []byte{0})
+	for i := argc; i < len(fields) && len(fields[i]) > 0; i++ {
+		env = append(env, string(fields[i]))
+	}
+	return string(exe), env
+}
+
+// environment is nil for a process we may not inspect.
+func environment(pid int) []string {
+	_, env := procArgs(pid)
+	return env
+}
+
+func executable(pid int) string {
+	path, _ := procArgs(pid)
+	return path
+}

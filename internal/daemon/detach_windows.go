@@ -21,6 +21,7 @@ func startDetachedDaemon(exePath, homeDir string, proxyPort int) error {
 	start := func(flags uint32) error {
 		cmd := exec.Command(exePath, daemonArgs(home, proxyPort)...)
 		cmd.Dir = home
+		cmd.Env = append(cmd.Environ(), detachedEnv+"=1")
 		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags, HideWindow: true}
 		return cmd.Start()
 	}

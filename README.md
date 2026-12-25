@@ -273,7 +273,7 @@ If the first setup fails after Arboveil records the database lease, retry with t
 | `--timeout <duration>` | Stop the command and everything it started after `90s`, `5m` and so on. Exits 124 (`EXEC_TIMEOUT` in JSON). |
 | `--service <name>` | Run in that service's directory with its configured environment. |
 | `--port` | Set `PORT` to a currently unused loopback port. |
-| `--no-hydrate` | Never install, migrate or run hooks. Fails with `NOT_HYDRATED` unless an earlier hydration completed and the checkout, branch, env files and database are still the same. |
+| `--no-hydrate` | Never install, migrate or run hooks. Fails with `NOT_HYDRATED` unless the running daemon completed a hydration and the checkout, branch, settings, env files and database are still the same. A restarted daemon needs one hydration first. |
 | `--max-output-bytes <n>` | With `--json`, keep at most `n` bytes of each stream (default 32768), half from the start and half from the end. |
 | `--full-output` | With `--json`, keep everything. |
 
@@ -281,7 +281,7 @@ JSON output reports `stdout_truncated`, `stderr_truncated`, `stdout_total_bytes`
 
 A timeout or SIGTERM stops the whole process tree, so test runners do not leave browsers or workers behind. Cancelling also stops programs the command detached, such as a browser or server in a session of its own. The one exception is an Arboveil daemon that a nested `arboveil` call started; on Windows it is still stopped if the outer `arboveil` itself is killed. On Windows a command cannot break away from the job, so a program that requires breakaway fails to start. On macOS and Linux, a program that both clears its environment and detaches cannot be found. Processes a command leaves running after it finishes on its own are not touched.
 
-With `--json`, `--timeout` or redirected input, Ctrl+C and SIGINT stop the tree too. At a terminal otherwise, Ctrl+C goes to the program as usual, so a shell or database prompt keeps working; whatever it leaves behind is stopped when it exits. There, a SIGINT sent only to `arboveil` is not passed on. On macOS and Linux, a command that was handed the terminal for `--timeout` or `--json` is cleaned up after Ctrl+C only if Ctrl+C ended it, and cannot be suspended with Ctrl+Z.
+At a terminal, the command is given the terminal: Ctrl+C and Ctrl+Z go to it as usual, so a shell or database prompt keeps working, while SIGINT or SIGTERM sent to `arboveil` itself is passed on and then stops the tree. When Ctrl+C ends the command, whatever it leaves behind is stopped. With `--json` or redirected input, Ctrl+C and SIGINT stop the tree too. With piped output at a terminal, the terminal is shared with the rest of the pipeline and a SIGINT sent only to `arboveil` is not passed on. On Windows the console delivers Ctrl+C to every process in it, and whatever the command leaves behind is then stopped.
 
 ### Troubleshooting parallel previews
 

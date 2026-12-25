@@ -18,15 +18,18 @@ import (
 
 // A tree like a test runner's: the command starts a grandchild that records its
 // PID and never exits, holding the inherited output open. "detached" gives the
-// grandchild a session of its own, as browsers and servers often have;
-// "stubborn" makes both ignore the first signal.
+// grandchild a session of its own, as browsers and servers often have, and
+// "cleared" gives it none of the environment too. "stubborn" makes both ignore
+// the first signal. "catch" records a SIGINT that reaches the command and exits.
 const spawnTreeJS = `
 const { spawn } = require("node:child_process");
 const [pidFile, mode = ""] = process.argv.slice(2);
 const ignore = mode === "stubborn" ? "process.on('SIGTERM', () => {}); process.on('SIGINT', () => {});" : "";
 eval(ignore);
+if (mode === "catch") process.on("SIGINT", () => { require("fs").writeFileSync(pidFile + ".sigint", ""); process.exit(0); });
+const own = mode === "detached" || mode === "cleared";
 spawn(process.execPath, ["-e", ignore + "require('fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000)", pidFile],
-  mode === "detached" ? { stdio: "ignore", detached: true } : { stdio: "inherit" }).unref();
+  { stdio: own ? "ignore" : "inherit", detached: own, env: mode === "cleared" ? {} : process.env }).unref();
 setInterval(() => {}, 1000);
 `
 
@@ -123,11 +126,13 @@ func TestExecStopsGrandchildren(t *testing.T) {
 	}
 	waitGone(t, readPID(t, pidFile))
 
-	pidFile = filepath.Join(t.TempDir(), "detached.pid")
-	if code, out, errOut := runCLI(t, bin, worktree, home, "exec", "--json", "--timeout", "5s", "--", "node", "tree.js", pidFile, "detached"); code != 124 {
-		t.Fatalf("detached: exit %d\n%s\n%s", code, out, errOut)
+	for _, mode := range []string{"detached", "cleared"} {
+		pidFile = filepath.Join(t.TempDir(), mode+".pid")
+		if code, out, errOut := runCLI(t, bin, worktree, home, "exec", "--json", "--timeout", "5s", "--", "node", "tree.js", pidFile, mode); code != 124 {
+			t.Fatalf("%s: exit %d\n%s\n%s", mode, code, out, errOut)
+		}
+		waitGone(t, readPID(t, pidFile))
 	}
-	waitGone(t, readPID(t, pidFile))
 
 	// A harness that gives up kills exec itself, which then runs no cleanup.
 	pidFile = filepath.Join(t.TempDir(), "killed.pid")
@@ -143,8 +148,8 @@ func TestExecStopsGrandchildren(t *testing.T) {
 	waitGone(t, pid)
 }
 
-// Captain's choice on the careful review: cancelling exec keeps only verified
-// independent services, which here is a daemon arboveil itself started.
+// Task intent: cancelling exec stops its workers and keeps a daemon that
+// arboveil itself started, in the same tree.
 func TestExecTimeoutSparesOwnDaemon(t *testing.T) {
 	bin, main, worktree, home := execRepo(t)
 	nested := t.TempDir()
@@ -152,9 +157,10 @@ func TestExecTimeoutSparesOwnDaemon(t *testing.T) {
 	script := `const { spawnSync } = require("node:child_process");
 const r = spawnSync(process.argv[1], ["--home", process.argv[2], "daemon", "start", "--json"], { stdio: "ignore", env: { ...process.env, ARBOVEIL_PROXY_PORT: process.argv[3] } });
 require("fs").writeFileSync(process.argv[4], String(r.status));
+require("child_process").spawn(process.execPath, ["-e", "require('fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000)", process.argv[5]], { stdio: "ignore", detached: true }).unref();
 setInterval(() => {}, 1000);`
-	status := filepath.Join(t.TempDir(), "status")
-	code, out, errOut := runCLI(t, bin, worktree, home, "exec", "--json", "--timeout", "20s", "--", "node", "-e", script, bin, nested, strconv.Itoa(pickFreePort(t)), status)
+	status, worker := filepath.Join(t.TempDir(), "status"), filepath.Join(t.TempDir(), "worker.pid")
+	code, out, errOut := runCLI(t, bin, worktree, home, "exec", "--json", "--timeout", "20s", "--", "node", "-e", script, bin, nested, strconv.Itoa(pickFreePort(t)), status, worker)
 	if got, err := os.ReadFile(status); code != 124 || string(got) != "0" {
 		t.Fatalf("nested daemon start: exit %d, status %q %v\n%s\n%s", code, got, err, out, errOut)
 	}
@@ -165,6 +171,7 @@ setInterval(() => {}, 1000);`
 	if !supervisor.IsPIDAlive(meta.PID) {
 		t.Fatal("the daemon started inside the timed-out command was stopped")
 	}
+	waitGone(t, readPID(t, worker))
 }
 
 // Task intent: a harness can rely on NOT_HYDRATED, on flags never swallowing
@@ -202,10 +209,41 @@ func TestExecRefusesDriftAndKeepsArgumentsPrivate(t *testing.T) {
 	mustWriteFile(t, filepath.Join(worktree, ".env"), "DATABASE_URL=postgres://u:p@db.example/prod\n")
 	refused("changed env file")
 	hydrate()
-	if err := os.Remove(filepath.Join(worktree, ".arboveil", "hydrated")); err != nil {
+	// A worktree created again with the same files has a new .git file.
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(filepath.Join(worktree, ".git"), later, later); err != nil {
 		t.Fatal(err)
 	}
 	refused("replaced checkout")
+	hydrate()
+	toml := filepath.Join(worktree, "arboveil.toml")
+	settings, err := os.ReadFile(toml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{worktree, filepath.Join(filepath.Dir(worktree), "main")} {
+		mustWriteFile(t, filepath.Join(root, "arboveil.toml"), string(settings)+"[guard]\nstorage_isolate = true\n")
+	}
+	refused("changed guard settings")
+
+	// A hook's edit after the env files were isolated is not what was checked.
+	for _, root := range []string{worktree, filepath.Join(filepath.Dir(worktree), "main")} {
+		mustWriteFile(t, filepath.Join(root, "arboveil.toml"), string(settings)+"[hooks]\npost_hydrate = [\"node hook.js\"]\n")
+	}
+	mustWriteFile(t, filepath.Join(worktree, "hook.js"), "require('fs').appendFileSync('.env', 'HOOKED=1\\n')")
+	if code, out := exec("--", "node", "-e", "0"); code != 0 {
+		t.Fatalf("hydrate with hook: exit %d\n%s", code, out)
+	}
+	refused("env file edited by a hook")
+
+	for _, root := range []string{worktree, filepath.Join(filepath.Dir(worktree), "main")} {
+		mustWriteFile(t, filepath.Join(root, "arboveil.toml"), string(settings))
+	}
+	hydrate()
+	if code, out, errOut := runCLI(t, bin, worktree, home, "daemon", "stop", "--json"); code != 0 {
+		t.Fatalf("daemon stop: %s\n%s", out, errOut)
+	}
+	refused("restarted daemon")
 
 	for _, mode := range [][]string{{}, {"--json"}} {
 		code, out := exec(append(mode, "--", "no-such-program", "--password=hunter2")...)

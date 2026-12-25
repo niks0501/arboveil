@@ -81,18 +81,23 @@ func (c *capture) result(masker *redact.Masker) (string, bool, int64) {
 	start := max(0, len(c.tail)-c.tailKeep-c.margin)
 	window := string(c.tail[start:])
 	cut := c.total > int64(len(window))
+	// How much of the start could still hold part of a split secret.
+	lead := c.margin
 	if cut {
 		// A token longer than the margin may have lost the prefix that marks it.
 		run := c.dropped
 		run.Feed(c.tail[:start])
 		if k := run.Continue(c.tail[start:]); k > 0 {
 			window = "[REDACTED]" + window[k:]
+			if lead = max(0, c.margin-k); lead > 0 {
+				lead += len("[REDACTED]")
+			}
 		}
 	}
 	tail := masker.Scrub(window)
 	from := max(0, len(tail)-c.tailKeep)
 	if cut {
-		from = min(len(tail), max(c.margin, from))
+		from = min(len(tail), max(lead, from))
 	}
 	for from < len(tail) && !utf8.RuneStart(tail[from]) {
 		from++

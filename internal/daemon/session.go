@@ -27,10 +27,11 @@ type session struct {
 	cached  *Hydration
 	inputs  map[string]stamp
 	content *fileinput.Snapshot
+	done    *completion
 }
 type stamp struct{ Size, Modified int64 }
 
-func (s *session) forgetHydration() { s.cached, s.inputs, s.content = nil, nil, nil }
+func (s *session) forgetHydration() { s.cached, s.inputs, s.content, s.done = nil, nil, nil, nil }
 
 func (d *Daemon) session(key string) *session {
 	v, _ := d.sessions.LoadOrStore(key, &session{})
@@ -149,6 +150,10 @@ func (d *Daemon) handleHydrate(w http.ResponseWriter, r *http.Request) {
 	s.Lock()
 	defer s.Unlock()
 	start := time.Now()
+	// A recreated checkout is set up again, however alike its files are.
+	if s.done != nil && checkoutStamp(req.Worktree) != s.done.checkout {
+		s.forgetHydration()
+	}
 	h := s.cached
 	if !s.valid(req) {
 		s.forgetHydration()
@@ -164,6 +169,10 @@ func (d *Daemon) handleHydrate(w http.ResponseWriter, r *http.Request) {
 		h, e = d.provisionTracked(provCtx, req.Worktree, req.Config, req.Path, req.Fresh, req.CallerEnv, inputs)
 
 		if e != nil {
+			d.failure(w, e)
+			return
+		}
+		if s.done, e = d.complete(h, inputs); e != nil {
 			d.failure(w, e)
 			return
 		}

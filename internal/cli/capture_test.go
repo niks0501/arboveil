@@ -59,3 +59,22 @@ func TestCaptureRedactsLongLiveKeysAtTheCuts(t *testing.T) {
 		}
 	}
 }
+
+// Task intent: a truncated result keeps the real end of the output; only a token
+// that starts like a live key is redacted at the cut.
+func TestCaptureKeepsTailOfOrdinaryLongTokens(t *testing.T) {
+	c := newCapture(64, 0)
+	if _, err := c.Write([]byte("task-" + strings.Repeat("a", 1000) + " TAIL")); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := c.result(redact.NewMasker()); !strings.HasSuffix(got, " TAIL") {
+		t.Fatalf("lost the end of the output: %q", got)
+	}
+	c = newCapture(64, 0)
+	if _, err := c.Write([]byte("sk_live_" + strings.Repeat("a", 1000) + " TAIL")); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := c.result(redact.NewMasker()); !strings.HasSuffix(got, " TAIL") || strings.Contains(got[len(got)-30:], "aaa") {
+		t.Fatalf("redacted key: %q", got)
+	}
+}

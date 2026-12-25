@@ -12,13 +12,15 @@ var keyPrefixes = [][]byte{
 // KeyRun follows the token at the end of a stream and remembers whether it holds
 // a live-key prefix, so that a cut inside a long key cannot expose the rest.
 type KeyRun struct {
-	recent [8]byte
+	recent [9]byte // a prefix and the byte before it
 	key    bool
 }
 
-func isKeyByte(b byte) bool {
-	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b == '-' || b == '.'
+func isWordByte(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_'
 }
+
+func isKeyByte(b byte) bool { return isWordByte(b) || b == '-' || b == '.' }
 
 // Feed advances over the next bytes of the stream.
 func (r *KeyRun) Feed(p []byte) {
@@ -32,8 +34,13 @@ func (r *KeyRun) Feed(p []byte) {
 		}
 		copy(r.recent[:], r.recent[1:])
 		r.recent[len(r.recent)-1] = b
+		// Every prefix ends in one of these, which spares most bytes the search.
+		if b != '_' && b != '-' && b != '.' && b != 'A' && b != 'x' {
+			continue
+		}
 		for _, prefix := range keyPrefixes {
-			r.key = r.key || bytes.HasSuffix(r.recent[:], prefix)
+			// As the patterns' \b: "task-" does not start an "sk-" key.
+			r.key = r.key || bytes.HasSuffix(r.recent[:], prefix) && !isWordByte(r.recent[len(r.recent)-1-len(prefix)])
 		}
 	}
 }

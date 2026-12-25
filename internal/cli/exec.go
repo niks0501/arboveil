@@ -228,7 +228,11 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 	switch {
 	case res.timedOut:
 		errCode, fix = "EXEC_TIMEOUT", "raise --timeout or make the command finish sooner"
-		reason = fmt.Sprintf("command exceeded --timeout %s; its process tree was stopped", o.timeout)
+		outcome := "its process tree was stopped"
+		if res.incomplete {
+			outcome = "some of its processes could not be stopped"
+		}
+		reason = fmt.Sprintf("command exceeded --timeout %s; %s", o.timeout, outcome)
 	case res.interrupted && code != 0:
 		errCode, fix = "EXEC_INTERRUPTED", "run the command again"
 		reason = fmt.Sprintf("command was interrupted and exited with code %d", code)
@@ -276,6 +280,8 @@ func deletePort(env map[string]string) {
 type execResult struct {
 	code                  int
 	timedOut, interrupted bool
+	// incomplete means some process could not be stopped.
+	incomplete bool
 }
 
 // runTree runs cmd to completion, stopping its whole process tree on a timeout
@@ -286,11 +292,13 @@ func runTree(cmd *exec.Cmd, timeout time.Duration) (execResult, error) {
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(signals)
 
-	// A terminal user keeps job control and prompts, and Ctrl+C belongs to the
-	// program they are using. A timeout needs a tree that can be stopped as one,
-	// and --json, which has no stdin, is for callers that expect to be obeyed.
-	interactive := cmd.Stdin != nil && supervisor.Interactive(cmd.Stdin) && timeout == 0
-	tree, err := supervisor.StartTree(cmd, !interactive)
+	// At a terminal Ctrl+C belongs to the program being typed at. Given the
+	// terminal, it alone gets it, and any signal that reaches us is obeyed.
+	// Sharing it, we cannot tell the two apart and leave SIGINT to the program.
+	// --json has no stdin and is for callers that expect to be obeyed.
+	handoff := cmd.Stdin != nil && supervisor.HandsOffTerminal(cmd.Stdin)
+	interactive := cmd.Stdin != nil && !handoff && supervisor.Interactive(cmd.Stdin)
+	tree, err := supervisor.StartTree(cmd, cmd.Stdin == nil || handoff || !supervisor.SharesTerminal())
 	if err != nil {
 		return res, err
 	}
@@ -304,11 +312,15 @@ func runTree(cmd *exec.Cmd, timeout time.Duration) (execResult, error) {
 	}
 	var stopSignal os.Signal
 	forced, ctrlC := false, false
-	kill := func() {
-		forced = true
+	stop := func() {
 		if err := tree.Kill(); err != nil {
+			res.incomplete = true
 			fmt.Fprintf(os.Stderr, "arboveil: could not stop every process: %v\n", err)
 		}
+	}
+	kill := func() {
+		forced = true
+		stop()
 		expired, grace, abandon = nil, nil, time.After(drainGrace)
 	}
 wait:
@@ -321,6 +333,8 @@ wait:
 				return res, err
 			}
 			res.code = supervisor.ExitCode(cmd.ProcessState)
+			// Ctrl+C that ended the command reached none of its other groups.
+			ctrlC = ctrlC || handoff && supervisor.EndedByInterrupt(cmd.ProcessState)
 			break wait
 		case <-abandon:
 			break wait
@@ -351,8 +365,6 @@ wait:
 		ctrlC = ctrlC || interactive && sig == os.Interrupt
 	default:
 	}
-	// A child that took the terminal got Ctrl+C alone; its status is all we see.
-	ctrlC = ctrlC || tree.HoldsTerminal() && res.code == 128+int(syscall.SIGINT)
 
 	switch {
 	case res.timedOut:
@@ -365,12 +377,12 @@ wait:
 	switch {
 	case ctrlC:
 		// The command may have handled Ctrl+C while a grandchild ignored it.
-		tree.StopLeftovers()
+		stop()
 	case !res.timedOut && !res.interrupted:
 		tree.Release()
 	case !forced:
 		// The command left on its own; its grandchildren may not have.
-		_ = tree.Kill()
+		stop()
 	}
 	return res, nil
 }

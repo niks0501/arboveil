@@ -26,10 +26,15 @@ func TestExecSignalsReachGrandchildren(t *testing.T) {
 	}{
 		{"sigterm", "", syscall.SIGTERM, 143},
 		{"sigint", "", syscall.SIGINT, 130},
+		// Only a forwarded SIGINT leaves the command's record; the later stop
+		// sends SIGTERM.
+		{"sigint forwarded", "catch", syscall.SIGINT, 0},
 		{"first signal ignored", "stubborn", syscall.SIGINT, 130},
 		{"detached", "detached", syscall.SIGTERM, 143},
 		{"group killed", "", syscall.SIGKILL, -1},
 		{"group killed, detached", "detached", syscall.SIGKILL, -1},
+		{"group killed, cleared", "cleared", syscall.SIGKILL, -1},
+		{"cleared", "cleared", syscall.SIGTERM, 143},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pidFile := filepath.Join(t.TempDir(), "grand.pid")
@@ -50,8 +55,17 @@ func TestExecSignalsReachGrandchildren(t *testing.T) {
 				t.Fatal(err)
 			}
 			var exit *exec.ExitError
-			if err := cmd.Wait(); !errors.As(err, &exit) || exit.ExitCode() != tc.exit {
+			code, err := 0, cmd.Wait()
+			if errors.As(err, &exit) {
+				code = exit.ExitCode()
+			}
+			if code != tc.exit {
 				t.Fatalf("exec ended with %v, want exit %d", err, tc.exit)
+			}
+			if tc.mode == "catch" {
+				if _, err := os.Stat(pidFile + ".sigint"); err != nil {
+					t.Fatalf("the command never got the SIGINT: %v", err)
+				}
 			}
 			waitGone(t, grand)
 		})

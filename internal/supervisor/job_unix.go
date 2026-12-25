@@ -46,8 +46,10 @@ func (j *WorktreeJob) Terminate() error {
 			termErrs = append(termErrs, fmt.Errorf("refusing to terminate invalid process group %d", pgid))
 			continue
 		}
-		if err := syscall.Kill(-pgid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
-			termErrs = append(termErrs, fmt.Errorf("SIGTERM process group %d: %w", pgid, err))
+		if err := syscall.Kill(-pgid, syscall.SIGTERM); err != nil {
+			if !errors.Is(err, syscall.ESRCH) {
+				termErrs = append(termErrs, fmt.Errorf("SIGTERM process group %d: %w", pgid, err))
+			}
 			continue
 		}
 		live = append(live, pgid)
@@ -112,12 +114,12 @@ func startManagedProcess(job *WorktreeJob, command, dir string, env []string) (*
 	pid := cmd.Process.Pid
 	job.addPGID(pid)
 	// Empty when unreadable: such a process is never reaped by a later daemon.
-	_, identity, _ := processIdentity(pid)
+	started, _ := readProcess(pid)
 
 	mp := &managedProcess{
 		cmd:      cmd,
 		pid:      pid,
-		identity: identity,
+		identity: started.identity,
 		stdoutR:  stdoutR,
 		stderrR:  stderrR,
 		done:     make(chan struct{}),

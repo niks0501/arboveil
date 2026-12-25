@@ -4,56 +4,78 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
-// pidsWithEnv lists the processes we may inspect whose environment holds entry.
-func pidsWithEnv(entry string) ([]int, error) {
+// adoptOrphans makes a descendant whose parent exits our child instead of
+// init's, so it stays findable however it detached.
+func adoptOrphans() { _ = unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) }
+
+func listProcesses() ([]procInfo, error) {
 	dirs, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil, err
 	}
-	var found []int
+	var found []procInfo
 	for _, d := range dirs {
 		pid, err := strconv.Atoi(d.Name())
-		if err != nil || pid == os.Getpid() {
+		if err != nil {
 			continue
 		}
-		// Another user's process cannot be read, and is not one of ours.
-		env, err := os.ReadFile("/proc/" + d.Name() + "/environ")
-		if err == nil && slices.Contains(strings.Split(string(env), "\x00"), entry) {
-			found = append(found, pid)
+		// One that cannot be read has just ended.
+		if p, err := readProcess(pid); err == nil {
+			found = append(found, p)
 		}
 	}
 	return found, nil
 }
 
-// processIdentity reads what tells pid apart from a later process given the same
-// number: the boot and the start time in clock ticks since it. Wall-clock time
-// would move when the clock is stepped. A missing process is os.ErrNotExist.
-func processIdentity(pid int) (pgid int, identity string, err error) {
+// readProcess identifies pid by the boot and its start time in clock ticks
+// since it: wall-clock time would move when the clock is stepped. A process that
+// is missing, or has ended and awaits its parent, is os.ErrNotExist.
+func readProcess(pid int) (procInfo, error) {
 	raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
 	if errors.Is(err, syscall.ESRCH) {
 		err = os.ErrNotExist
 	}
 	if err != nil {
-		return 0, "", err
+		return procInfo{}, err
 	}
 	// The command name may contain spaces and parentheses; fields follow the last one.
 	fields := strings.Fields(string(raw)[strings.LastIndexByte(string(raw), ')')+1:])
 	if len(fields) < 20 {
-		return 0, "", fmt.Errorf("short stat for process %d", pid)
+		return procInfo{}, fmt.Errorf("short stat for process %d", pid)
 	}
-	if pgid, err = strconv.Atoi(fields[2]); err != nil {
-		return 0, "", err
+	if fields[0] == "Z" {
+		return procInfo{}, os.ErrNotExist
+	}
+	p := procInfo{pid: pid, stopped: fields[0] == "T"}
+	if p.ppid, err = strconv.Atoi(fields[1]); err != nil {
+		return procInfo{}, err
+	}
+	if p.pgid, err = strconv.Atoi(fields[2]); err != nil {
+		return procInfo{}, err
 	}
 	boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	if err != nil {
 		// Not ErrNotExist: the process is there.
-		return 0, "", fmt.Errorf("read boot id: %v", err)
+		return procInfo{}, fmt.Errorf("read boot id: %v", err)
 	}
-	return pgid, strings.TrimSpace(string(boot)) + "/" + fields[19], nil
+	p.identity = strings.TrimSpace(string(boot)) + "/" + fields[19]
+	return p, nil
 }
+
+// environment is nil for a process we may not inspect.
+func environment(pid int) []string {
+	raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid))
+	if err != nil {
+		return nil
+	}
+	return strings.Split(string(raw), "\x00")
+}
+
+func executable(pid int) string { return fmt.Sprintf("/proc/%d/exe", pid) }

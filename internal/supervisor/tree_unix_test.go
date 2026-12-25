@@ -3,8 +3,8 @@
 package supervisor
 
 import (
+	"fmt"
 	"os/exec"
-	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -12,24 +12,16 @@ import (
 	"time"
 )
 
-// nearMiss is the identity of a process started one tick (Linux) or one second
-// after the given one.
+// nearMiss is the identity of a process started one tick (Linux) or one
+// microsecond (macOS) after the given one.
 func nearMiss(t *testing.T, identity string) string {
 	t.Helper()
-	if runtime.GOOS == "linux" {
-		boot, ticks, _ := strings.Cut(identity, "/")
-		n, err := strconv.ParseInt(ticks, 10, 64)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return boot + "/" + strconv.FormatInt(n+1, 10)
+	at := strings.LastIndexAny(identity, "/.")
+	n, err := strconv.ParseInt(identity[at+1:], 10, 64)
+	if at < 0 || err != nil {
+		t.Fatalf("identity %q: %v", identity, err)
 	}
-	const layout = "Mon Jan 2 15:04:05 2006"
-	started, err := time.Parse(layout, identity)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return started.Add(time.Second).Format(layout)
+	return identity[:at+1] + fmt.Sprintf("%0*d", len(identity)-at-1, n+1)
 }
 
 // Task intent: an orphaned process group is stopped only when its leader is the
@@ -41,10 +33,11 @@ func TestReapOrphansVerifiesStartTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	pid := cmd.Process.Pid
-	_, identity, err := processIdentity(pid)
+	started, err := readProcess(pid)
 	if err != nil {
 		t.Fatal(err)
 	}
+	identity := started.identity
 	exited := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(exited) }()
 	stopped := false

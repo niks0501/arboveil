@@ -2,15 +2,14 @@ package daemon
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -69,11 +68,6 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		return nil, fmt.Errorf("read main environment: %w", err)
 	}
 	proxyPort := d.meta.ProxyPort
-	// Forgotten before anything changes: a hydration that fails part way, or is
-	// refused, must not count as hydrated.
-	if err := d.store.SetHydrated(wt.WorktreePath, ""); err != nil {
-		return nil, err
-	}
 	rec, err := d.register(ctx, wt, cfg, mainEnv)
 	if err != nil {
 		return nil, err
@@ -219,9 +213,6 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 	if err = os.MkdirAll(profile, 0700); err != nil {
 		return nil, err
 	}
-	if err := d.recordHydration(wt, cfg); err != nil {
-		return nil, err
-	}
 	return &Hydration{
 		Worktree:      wt,
 		Config:        cfg,
@@ -285,7 +276,7 @@ func (d *Daemon) handleHydratedEnv(w http.ResponseWriter, r *http.Request) {
 	s := d.session(req.Worktree.WorktreePath)
 	s.Lock()
 	defer s.Unlock()
-	h, err := d.hydratedEnv(req.Worktree, req.Config)
+	h, err := d.hydratedEnv(s, req)
 	if err != nil {
 		d.failure(w, err)
 		return
@@ -293,84 +284,66 @@ func (d *Daemon) handleHydratedEnv(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, h)
 }
 
-// hydrationMarker lives in the checkout, so a new one at the same path lacks it.
-func hydrationMarker(wt *gitwt.Info) string {
-	return filepath.Join(wt.WorktreePath, ".arboveil", "hydrated")
+// completion is a finished hydration as --no-hydrate may reuse it. It holds
+// fingerprints of private files, so it lives only in the daemon's memory.
+type completion struct {
+	h        Hydration
+	lease    [5]string
+	env      *fileinput.Snapshot
+	checkout stamp
 }
 
-func (d *Daemon) recordHydration(wt *gitwt.Info, cfg *config.Config) error {
-	var token [16]byte
-	if _, err := rand.Read(token[:]); err != nil {
-		return err
+// checkoutStamp changes when a linked worktree is created again at the same
+// path. The main checkout is never isolated, and its .git changes with use.
+func checkoutStamp(wt *gitwt.Info) stamp {
+	if wt.IsMain {
+		return stamp{}
 	}
-	if err := os.WriteFile(hydrationMarker(wt), []byte(hex.EncodeToString(token[:])), 0600); err != nil {
-		return err
-	}
-	_, stamp, err := d.hydrationInputs(wt, cfg)
+	v, err := stat(filepath.Join(wt.WorktreePath, ".git"))
 	if err != nil {
-		return err
+		return stamp{-1, 0}
 	}
-	return d.store.SetHydrated(wt.WorktreePath, stamp)
+	return v
 }
 
-// hydrationInputs rebuilds a worktree's environment from what is on disk and
-// stamps the checkout, repository, env files and database lease it came from. It
-// writes nothing.
-func (d *Daemon) hydrationInputs(wt *gitwt.Info, cfg *config.Config) (*Hydration, string, error) {
-	notHydrated := aperr.New("NOT_HYDRATED", "this worktree has not been hydrated for its current checkout, env files and database", "arboveil hydrate --json")
-	rec, err := d.store.GetWorktree(wt.WorktreePath)
+func (d *Daemon) lease(path string) ([5]string, error) {
+	rec, err := d.store.GetWorktree(path)
+	if err != nil || rec == nil {
+		return [5]string{}, err
+	}
+	return [5]string{rec.Project, rec.Slug, rec.DBMode, rec.DBName, rec.DBPath}, nil
+}
+
+// complete keeps the environment exactly as provisioned, with the digests its
+// env files had when they were read, so a later change by anyone shows.
+func (d *Daemon) complete(h *Hydration, inputs *fileinput.Snapshot) (*completion, error) {
+	lease, err := d.lease(h.Worktree.WorktreePath)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	if rec == nil || rec.Slug != wt.Slug || rec.Project != cfg.Project || rec.Branch != wt.Branch || config.DatabaseMode(rec.DBMode) != cfg.Database.Mode {
-		return nil, "", notHydrated
-	}
-	token, err := os.ReadFile(hydrationMarker(wt))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, "", notHydrated
-	} else if err != nil {
-		return nil, "", err
-	}
-	mainEnv, err := envfile.LoadTracked(wt.MainRepoPath, cfg.Env.Files, d.masker, &fileinput.Snapshot{})
-	if err != nil {
-		return nil, "", fmt.Errorf("read main environment: %w", err)
-	}
-	env, err := envfile.LoadTracked(wt.WorktreePath, cfg.Env.Files, d.masker, &fileinput.Snapshot{})
-	if err != nil {
-		return nil, "", fmt.Errorf("read worktree environment: %w", err)
-	}
-	opts := db.Options{MainRepoRoot: wt.MainRepoPath, WorktreeRoot: wt.WorktreePath, Project: cfg.Project, Slug: wt.Slug, Config: cfg.Database, MainEnv: mainEnv, WorktreeEnv: env}
-	if !wt.IsMain && cfg.Database.Mode == "mysql" && rec.DBName != "" {
-		if err := d.restoreLease(&opts, *rec); err != nil {
-			return nil, "", err
+	var files []string
+	for _, root := range []string{h.Worktree.MainRepoPath, h.Worktree.WorktreePath} {
+		for _, f := range h.Config.Env.Files {
+			p := filepath.Join(root, f)
+			files = append(files, p, p+".example", p+".template")
 		}
 	}
-	_, _, dbValue := db.ResolveTarget(opts)
-	raw, err := json.Marshal([]any{string(token), gitwt.NormalizePath(wt.MainRepoPath), cfg.Database, cfg.Env, mainEnv, env, rec.DBName, rec.DBPath, dbValue})
-	if err != nil {
-		return nil, "", err
-	}
-	port := d.meta.ProxyPort
-	origin := fmt.Sprintf("http://%s.%s.localhost:%d", wt.Slug, cfg.Project, port)
-	inboxURL := fmt.Sprintf("http://inbox.%s.%s.localhost:%d", wt.Slug, cfg.Project, port)
-	overlayEnv(env, cfg, wt, rec, origin, inboxURL, proxy.LoopbackWebhookURL(port, cfg.Project, wt.Slug), dbValue)
-	sum := sha256.Sum256(raw)
-	return &Hydration{Worktree: wt, ProxyPort: port, Origin: origin, SMTPPort: rec.SMTPPort, RedisDB: rec.RedisDB, RedisMode: rec.RedisMode, RedisEndpoint: rec.RedisEndpoint, WorktreeSlot: rec.WorktreeSlot, Database: &db.Result{}, MergedEnv: env, BrowserProfileDir: browserProfile(wt)}, hex.EncodeToString(sum[:]), nil
+	kept := Hydration{Worktree: h.Worktree, Config: h.Config, ConfigPath: h.ConfigPath, ProxyPort: h.ProxyPort, Origin: h.Origin, SMTPPort: h.SMTPPort, RedisDB: h.RedisDB, RedisMode: h.RedisMode, RedisEndpoint: h.RedisEndpoint, WorktreeSlot: h.WorktreeSlot, Database: &db.Result{}, MergedEnv: maps.Clone(h.MergedEnv), BrowserProfileDir: h.BrowserProfileDir}
+	return &completion{h: kept, lease: lease, env: inputs.Only(files), checkout: checkoutStamp(h.Worktree)}, nil
 }
 
-func (d *Daemon) hydratedEnv(wt *gitwt.Info, cfg *config.Config) (*Hydration, error) {
-	done, err := d.store.Hydrated(wt.WorktreePath)
-	if err != nil {
-		return nil, err
+func (d *Daemon) hydratedEnv(s *session, req hydrateRequest) (*Hydration, error) {
+	done := s.done
+	if done != nil && *done.h.Worktree == *req.Worktree && done.h.ConfigPath == req.Path && reflect.DeepEqual(done.h.Config, req.Config) {
+		lease, err := d.lease(req.Worktree.WorktreePath)
+		if err != nil {
+			return nil, err
+		}
+		if lease == done.lease && checkoutStamp(req.Worktree) == done.checkout && done.env.Matches() {
+			return &done.h, nil
+		}
 	}
-	h, stamp, err := d.hydrationInputs(wt, cfg)
-	if err != nil {
-		return nil, err
-	}
-	if stamp != done {
-		return nil, aperr.New("NOT_HYDRATED", "this worktree has not been hydrated for its current checkout, env files and database", "arboveil hydrate --json")
-	}
-	return h, nil
+	return nil, aperr.New("NOT_HYDRATED", "this worktree has not been hydrated by the running daemon for its current checkout, settings, env files and database", "arboveil hydrate --json")
 }
 
 // retireConsumers stops what still runs against a worktree's current lease.
