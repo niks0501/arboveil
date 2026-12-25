@@ -199,8 +199,9 @@ func TestExecTimeoutSparesOwnDaemon(t *testing.T) {
 	}
 	t.Setenv(declared, "1")
 	// A --foreground daemon is not one launched on its own, whatever its
-	// environment says: not as the command, nor run by a wrapper.
-	wrapper := []string{"node", "-e", "require('child_process').spawnSync(process.argv[1], process.argv.slice(2), {stdio: 'ignore'})"}
+	// environment says: not as the command, nor run by a wrapper. Node ends its
+	// children with itself unless they are detached.
+	wrapper := []string{"node", "-e", "require('child_process').spawnSync(process.argv[1], process.argv.slice(2), {stdio: 'ignore', detached: true})"}
 	for _, launch := range [][]string{nil, wrapper} {
 		other := t.TempDir()
 		t.Cleanup(func() { _, _, _ = runCLI(t, bin, main, other, "daemon", "stop", "--json") })
