@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -613,5 +614,65 @@ func TestExecServiceCannotRedirectShadow(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(worktree, "services", "api", "ran")); !os.IsNotExist(err) {
 		t.Fatalf("the command ran: %v", err)
+	}
+}
+
+// Task intent: exec gets the internal URL of each running service of its own
+// worktree's stack, also for --service's environment, and no other.
+func TestExecGetsRunningServicesInternalURLs(t *testing.T) {
+	bin, main, worktree, home := execRepo(t)
+	for _, root := range []string{main, worktree} {
+		toml := filepath.Join(root, "arboveil.toml")
+		config, err := os.ReadFile(toml)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustWriteFile(t, toml, strings.Replace(string(config), `env = { `, `ready = "regex:ready"
+env = { SIBLING = "${ARBOVEIL_INTERNAL_URL_API}", `, 1))
+	}
+	mustWriteFile(t, filepath.Join(worktree, "services", "api", "server.js"), `require('http').createServer((q, s) => {
+  s.end('from api', () => q.url === '/exit' && process.exit(0));
+}).listen(+process.env.PORT, '127.0.0.1', () => console.log('ready'));`)
+	// What a shell inside another worktree's service would pass on.
+	t.Setenv("ARBOVEIL_INTERNAL_URL_API", "http://127.0.0.1:1")
+	t.Setenv("ARBOVEIL_INTERNAL_URL_ELSEWHERE", "http://127.0.0.1:1")
+
+	// Prints what it was told and what the URL it was given answers.
+	const probe = `const e = process.env, url = e.ARBOVEIL_INTERNAL_URL_API;
+const seen = body => console.log(JSON.stringify([url || '', e.ARBOVEIL_INTERNAL_URL_ELSEWHERE || '', e.SIBLING || '', body]));
+url ? fetch(url + (process.argv[1] || '')).then(r => r.text()).then(seen) : seen('');`
+	run := func(want []string, args ...string) {
+		t.Helper()
+		code, out, errOut := runCLI(t, bin, worktree, home, append([]string{"exec"}, args...)...)
+		var got []string
+		if err := json.Unmarshal([]byte(out), &got); code != 0 || err != nil || !slices.Equal(got, want) {
+			t.Errorf("exec %v: exit %d, got %q, want %q (%v)\n%s", args, code, got, want, err, errOut)
+		}
+	}
+	none := []string{"", "", "", ""}
+	run(none, "--", "node", "-e", probe)
+
+	code, out, errOut := runCLI(t, bin, worktree, home, "up", "--json")
+	var up struct {
+		Services []struct{ Port int }
+	}
+	if err := json.Unmarshal([]byte(out), &up); code != 0 || err != nil || len(up.Services) != 1 {
+		t.Fatalf("up: exit %d, %v\n%s\n%s", code, err, out, errOut)
+	}
+	url := fmt.Sprintf("http://127.0.0.1:%d", up.Services[0].Port)
+	run([]string{url, "", "", "from api"}, "--", "node", "-e", probe)
+	run([]string{url, "", url, "from api"}, "--service", "api", "--", "node", "-e", probe)
+	run([]string{url, "", "", "from api"}, "--no-hydrate", "--", "node", "-e", probe)
+
+	// A service that has exited listens nowhere, though its stack is still up.
+	run([]string{url, "", "", "from api"}, "--", "node", "-e", probe, "/exit")
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		_, told, _ := runCLI(t, bin, worktree, home, "exec", "--", "node", "-e", "console.log(process.env.ARBOVEIL_INTERNAL_URL_API || 'none')")
+		if strings.TrimSpace(told) == "none" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("an exited service's URL is still given: %s", told)
+		}
 	}
 }
