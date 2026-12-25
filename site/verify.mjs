@@ -72,6 +72,15 @@ export function checkSite(coverage) {
           name, command: `arboveil --linked-only --expect-env T3CODE_WORKTREE_PATH ${verb} --json`,
         })),
       });
+      const guard = String.raw`$env:T3CODE_WORKTREE_PATH -and $PWD.Path -ceq $env:T3CODE_WORKTREE_PATH -and (git rev-parse --show-toplevel) -ceq $PWD.Path.Replace('\','/') -and (Test-Path -LiteralPath (git rev-parse --git-path commondir) -PathType Leaf)`;
+      assert.deepEqual(
+        t3.filter('pre[data-copy]').toArray().map((el) => [$(el).attr('data-copy'), $(el).text()]),
+        actions.map(([name, verb]) => [
+          `T3 PowerShell ${name}`,
+          `if (${guard}) { arboveil --cwd "$env:T3CODE_WORKTREE_PATH" ${verb} --json } else { throw 'Expected linked worktree root' }`,
+        ]),
+        `${page}: T3 Code actions`,
+      );
     }
     if (page.endsWith('/docs/guides/index.html')) {
       const root = '/arboveil/' + page.slice(5, -'docs/guides/index.html'.length);

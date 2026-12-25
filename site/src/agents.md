@@ -32,13 +32,27 @@ Skip `orca.yaml` setup and archive hooks. Archive can run from the primary check
 
 ## T3 Code actions
 
-In T3 Code v0.1.17, share **Preview**, **Status** and **Stop** with your team. The [template](https://github.com/niks0501/arboveil/blob/main/docs/integrations/t3.json) runs in Bash and PowerShell alike. It needs an Arboveil release newer than v0.2.2; on v0.2.2 use [that release’s template](https://github.com/niks0501/arboveil/blob/v0.2.2/docs/integrations/t3.json).
+In T3 Code v0.1.17, share **Preview**, **Status** and **Stop** with your team. The [template](https://github.com/niks0501/arboveil/blob/main/docs/integrations/t3.json) runs in Bash and PowerShell alike. It needs an Arboveil release newer than v0.2.2; on v0.2.2 or earlier use [the v0.2.2 template](https://github.com/niks0501/arboveil/blob/v0.2.2/docs/integrations/t3.json) or the PowerShell commands below.
 
 1. Review the commands. If your project has no root `t3.json`, copy the template there. Otherwise append just the three objects to `scripts` (50 maximum). Keep existing actions, settings and thread defaults.
 2. In **Settings → Projects → Actions**, select the project and use **Import from t3.json** for each action. T3 hides matches by name (ignoring case) or exact command. Reuse identical actions or rename conflicts in the template first. Check project overrides and inherited actions before running; don’t reset them.
 3. Follow [Parallel previews](#parallel-previews), then run from the linked **Worktree** thread’s details panel, never **Local**. T3 can fall back to the project root. `--linked-only` refuses the main checkout, and `--expect-env` requires `T3CODE_WORKTREE_PATH` to name the current linked Git root. Never set it yourself. Only `"ok": true` confirms an action.
 
 Keep creation and settle triggers off. Don’t set a preview URL: use the returned origin and profile. To undo, remove only these entries from Actions and the project file. This doesn’t stop or clean a preview.
+
+**v0.2.2 or earlier in PowerShell 7 on Windows:** instead of importing that release’s Bash commands, add each action manually at project scope. Copy one line per command.
+
+**Preview**
+
+<pre data-copy="T3 PowerShell Preview">if ($env:T3CODE_WORKTREE_PATH -and $PWD.Path -ceq $env:T3CODE_WORKTREE_PATH -and (git rev-parse --show-toplevel) -ceq $PWD.Path.Replace('\','/') -and (Test-Path -LiteralPath (git rev-parse --git-path commondir) -PathType Leaf)) { arboveil --cwd "$env:T3CODE_WORKTREE_PATH" up --json } else { throw 'Expected linked worktree root' }</pre>
+
+**Status**
+
+<pre data-copy="T3 PowerShell Status">if ($env:T3CODE_WORKTREE_PATH -and $PWD.Path -ceq $env:T3CODE_WORKTREE_PATH -and (git rev-parse --show-toplevel) -ceq $PWD.Path.Replace('\','/') -and (Test-Path -LiteralPath (git rev-parse --git-path commondir) -PathType Leaf)) { arboveil --cwd "$env:T3CODE_WORKTREE_PATH" status --json } else { throw 'Expected linked worktree root' }</pre>
+
+**Stop**
+
+<pre data-copy="T3 PowerShell Stop">if ($env:T3CODE_WORKTREE_PATH -and $PWD.Path -ceq $env:T3CODE_WORKTREE_PATH -and (git rev-parse --show-toplevel) -ceq $PWD.Path.Replace('\','/') -and (Test-Path -LiteralPath (git rev-parse --git-path commondir) -PathType Leaf)) { arboveil --cwd "$env:T3CODE_WORKTREE_PATH" down --json } else { throw 'Expected linked worktree root' }</pre>
 
 ## Parallel previews
 

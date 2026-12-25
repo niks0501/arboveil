@@ -14,6 +14,7 @@
     "docs/schemas/clean.schema.json",
     "site/src/agents.md",
     "site/verify.mjs",
+    "site/automation/review.json",
     "internal/aperr/",
     "internal/gitwt/",
     "internal/cli/clean.go",
