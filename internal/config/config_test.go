@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,6 +78,28 @@ func TestHMRPaths(t *testing.T) {
 	for _, bad := range []string{`["/"]`, `["live"]`, `[""]`, `["/ws?token=1"]`} {
 		if _, err := load(bad); err == nil || aperr.From(err).Code != "CONFIG_INVALID_HMR_PATH" {
 			t.Errorf("hmr_paths = %s: %v", bad, err)
+		}
+	}
+}
+
+// Intent (database settings): template_source is auto, migrate or base, env_key is never the shadow
+// address, and schema_paths stay in the worktree.
+func TestDatabaseTemplateSettingsValidation(t *testing.T) {
+	for _, c := range []struct {
+		database DatabaseConfig
+		code     string
+	}{
+		{DatabaseConfig{Mode: "none", TemplateSource: "copy"}, "CONFIG_INVALID_TEMPLATE_SOURCE"},
+		{DatabaseConfig{Mode: "pg-template", EnvKey: "shadow_database_url"}, "CONFIG_INVALID_ENV_KEY"},
+		{DatabaseConfig{Mode: "none", SchemaPaths: []string{"../shared"}}, "CONFIG_INVALID_SCHEMA_PATH"},
+		{DatabaseConfig{Mode: "none", TemplateSource: "base", SchemaPaths: []string{"sql/schema"}}, ""},
+	} {
+		cfg := &Config{Database: c.database}
+		cfg.ApplyDefaults("shop")
+		err := cfg.Validate()
+		var coded *aperr.Error
+		if c.code == "" && err != nil || c.code != "" && (!errors.As(err, &coded) || coded.Code != c.code) {
+			t.Errorf("%+v: %v, want %q", c.database, err, c.code)
 		}
 	}
 }

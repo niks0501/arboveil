@@ -2,7 +2,6 @@ package envfile
 
 import (
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -305,52 +304,20 @@ func (d *Document) Render() string {
 	return b.String()
 }
 
-// RewriteDatabaseURL replaces only the database name segment in a URL-shaped DSN
-// (postgres://, postgresql://, mysql://, mysql2://, mariadb://) while preserving credentials, host, port, and query params.
-func RewriteDatabaseURL(raw, newDBName string) (string, bool) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || newDBName == "" || !strings.Contains(trimmed, "://") {
-		return raw, false
-	}
-	u, err := url.Parse(trimmed)
-	if err != nil {
-		return raw, false
-	}
-	switch strings.ToLower(u.Scheme) {
-	case "postgres", "postgresql", "mysql", "mysql2", "mariadb":
-		u.Path = "/" + strings.TrimPrefix(newDBName, "/")
-		return u.String(), true
-	default:
-		return raw, false
-	}
-}
-
-func urlMatchesDBMode(raw, mode string) bool {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil {
-		return false
-	}
-	scheme := strings.ToLower(u.Scheme)
-	switch mode {
-	case "pg-template":
-		return scheme == "postgres" || scheme == "postgresql"
-	case "mysql", "mysql-pool", "mysql-schema":
-		return scheme == "mysql" || scheme == "mysql2" || scheme == "mariadb"
-	default:
-		return false
-	}
-}
-
 // RewriteContext provides all dynamic values interpolated during lossless .env isolation.
 type RewriteContext struct {
 	WorktreeSlug   string
 	Origin         string
 	ServiceOrigins map[string]string
 	DBDatabase     string
-	MailHost       string
-	MailPort       int
-	InboxURL       string
-	WebhookURL     string
+	// MainEnv is the main checkout's merged settings, which one env file alone may not show.
+	// DBServer is the host:port the worktree's database is on.
+	DBServer   string
+	MainEnv    map[string]string
+	MailHost   string
+	MailPort   int
+	InboxURL   string
+	WebhookURL string
 	// RedisDB is the leased database; zero in prefix mode and without isolation.
 	RedisDB int
 	// RedisEndpoint is the server RedisDB was leased on; no other is numbered.
@@ -358,6 +325,9 @@ type RewriteContext struct {
 	RedisMode     string // "db", "prefix", or empty without isolation
 	WorktreeSlot  int
 	StoragePath   string
+	// Approve sees what a file will hold before it is written and may refuse it.
+	Approve func(values map[string]string) error
+	preview bool
 }
 
 // RewriteResult summarizes what happened while isolating a single .env file.
@@ -389,6 +359,27 @@ func Interpolate(tmpl string, vars map[string]string, fallback map[string]string
 		}
 		return match
 	})
+}
+
+// Isolated is what IsolateTracked would write across cfg's env files, merged as Load merges them,
+// without writing any.
+func Isolated(mainRepoRoot, worktreeRoot string, cfg *config.Config, rctx RewriteContext, masker *redact.Masker) (map[string]string, error) {
+	out := map[string]string{}
+	rctx.preview = true
+	rctx.Approve = func(values map[string]string) error {
+		for k, v := range values {
+			if _, ok := out[k]; !ok {
+				out[k] = v
+			}
+		}
+		return nil
+	}
+	for _, rel := range cfg.Env.Files {
+		if _, err := IsolateFile(mainRepoRoot, worktreeRoot, rel, cfg, rctx, masker); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // IsolateFile generates an isolated .env file in worktreeRoot from mainRepoRoot according to cfg.
@@ -510,15 +501,35 @@ func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Conf
 		Source: sourceUsed,
 	}
 
+	blocked := func(k, v string) (string, bool) {
+		pattern, isLive := redact.DetectLiveKey(v)
+		_, explicitlyShared := shareSet[k]
+		return pattern, cfg.Guard.BlockLiveKeys && isLive && (cfg.Env.DefaultPolicy == "strict" || !explicitlyShared)
+	}
+	// passed is the main value of k when the policy would write it into a worktree file.
+	passed := func(k string) string {
+		_, shared := shareSet[k]
+		_, suffixed := suffixSet[k]
+		switch cfg.Env.DefaultPolicy {
+		case "template-only":
+			if !shared {
+				return ""
+			}
+		case "strict":
+			if !shared && !suffixed {
+				return ""
+			}
+		}
+		if _, no := blocked(k, rctx.MainEnv[k]); no {
+			return ""
+		}
+		return rctx.MainEnv[k]
+	}
+
 	if cfg.Guard.BlockLiveKeys {
 		for _, k := range doc.Keys() {
 			v, _ := doc.Get(k)
-			pattern, isLive := redact.DetectLiveKey(v)
-			if !isLive {
-				continue
-			}
-			_, explicitlyShared := shareSet[k]
-			if cfg.Env.DefaultPolicy == "strict" || !explicitlyShared {
+			if pattern, no := blocked(k, v); no {
 				res.BlockedLiveKeys = append(res.BlockedLiveKeys, redact.LiveKeyFinding{
 					File:    relPath,
 					Key:     k,
@@ -573,6 +584,7 @@ func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Conf
 
 	// Apply DB isolation env key, rewriting URL-shaped DSNs (e.g. DATABASE_URL) instead of replacing them with a bare DB name.
 	if cfg.Database.Mode != "none" && cfg.Database.EnvKey != "" && rctx.DBDatabase != "" {
+		before := doc.Map()
 		existingVal, hasExisting := doc.Get(cfg.Database.EnvKey)
 		if hasExisting {
 			if rewritten, ok := RewriteDatabaseURL(existingVal, rctx.DBDatabase); ok {
@@ -580,18 +592,19 @@ func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Conf
 			} else {
 				doc.Set(cfg.Database.EnvKey, rctx.DBDatabase)
 			}
+		} else if rewritten, ok := RewriteDatabaseURL(passed(cfg.Database.EnvKey), rctx.DBDatabase); ok {
+			// The first file wins the merge, so a bare name here would hide the URL a later file holds.
+			doc.Set(cfg.Database.EnvKey, rewritten)
 		} else {
 			doc.Set(cfg.Database.EnvKey, rctx.DBDatabase)
 		}
 		res.RewrittenKeys = append(res.RewrittenKeys, cfg.Database.EnvKey)
 
-		// Also isolate DATABASE_URL when it co-exists alongside DB_DATABASE and matches the configured DB mode.
-		if cfg.Database.EnvKey != "DATABASE_URL" {
-			if dbURL, ok := doc.Get("DATABASE_URL"); ok && urlMatchesDBMode(dbURL, cfg.Database.Mode) {
-				if rewritten, rok := RewriteDatabaseURL(dbURL, rctx.DBDatabase); rok {
-					doc.Set("DATABASE_URL", rewritten)
-					res.RewrittenKeys = append(res.RewrittenKeys, "DATABASE_URL")
-				}
+		isolated := IsolatedDatabaseVars(before, rctx.DBServer, cfg.Database.EnvKey, cfg.Database.Mode, rctx.DBDatabase)
+		for _, k := range DatabaseKeys {
+			if v, ok := isolated[k]; ok {
+				doc.Set(k, v)
+				res.RewrittenKeys = append(res.RewrittenKeys, k)
 			}
 		}
 	}
@@ -620,7 +633,7 @@ func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Conf
 		if _, suffixed := suffixSet["CACHE_PREFIX"]; !suffixed {
 			doc.Set("CACHE_PREFIX", prefix)
 		}
-		for _, k := range redisURLKeys {
+		for _, k := range RedisURLKeys {
 			v, ok := doc.Get(k)
 			if !ok {
 				continue
@@ -676,6 +689,14 @@ func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Conf
 		if dest, e := os.Stat(destPath); e == nil && os.SameFile(src, dest) {
 			return nil, fmt.Errorf("refusing to rewrite main environment through %s", destPath)
 		}
+	}
+	if rctx.Approve != nil {
+		if err := rctx.Approve(doc.Map()); err != nil {
+			return nil, err
+		}
+	}
+	if rctx.preview {
+		return res, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
 		return nil, err

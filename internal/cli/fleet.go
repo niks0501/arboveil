@@ -105,6 +105,9 @@ func (r *Runner) cmdStatus(ctx context.Context) error {
 }
 
 func (r *Runner) cmdGC(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "--db" {
+		return r.cmdGCDatabases(ctx, args[1:])
+	}
 	keep := 0
 	var err error
 	if len(args) == 3 && args[1] == "--keep" {
@@ -113,7 +116,7 @@ func (r *Runner) cmdGC(ctx context.Context, args []string) error {
 		keep = -1
 	}
 	if keep < 0 || err != nil || args[0] != "--deps" {
-		return aperr.New("GC_USAGE", "expected --deps and optional nonnegative --keep count", "arboveil gc --deps")
+		return gcUsage()
 	}
 	port, e := config.MachinePort(r.HomeDir, config.DefaultProxyPort)
 	if e != nil {
@@ -127,6 +130,53 @@ func (r *Runner) cmdGC(ctx context.Context, args []string) error {
 		r.emitJSON(map[string]any{"ok": true, "removed": removed})
 	} else {
 		fmt.Fprintf(r.Stdout, "Removed %d unused dependency pools.\n", len(removed))
+	}
+	return nil
+}
+
+func gcUsage() error {
+	return aperr.New("GC_USAGE", "expected --deps [--keep N] or --db [--keep-templates N] [--dry-run]", "arboveil gc --db --dry-run")
+}
+
+func (r *Runner) cmdGCDatabases(ctx context.Context, args []string) error {
+	var q daemon.DBGCRequest
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--dry-run":
+			q.DryRun = true
+		case args[i] == "--keep-templates" && i+1 < len(args):
+			i++
+			n, err := strconv.Atoi(args[i])
+			if err != nil || n < 0 {
+				return gcUsage()
+			}
+			q.KeepTemplates = n
+		default:
+			return gcUsage()
+		}
+	}
+	port, err := config.MachinePort(r.HomeDir, config.DefaultProxyPort)
+	if err != nil {
+		return err
+	}
+	out, err := daemon.CollectDB(ctx, r.HomeDir, port, q)
+	if err != nil {
+		return err
+	}
+	if r.JSONOut {
+		r.emitJSON(map[string]any{"ok": true, "removed": out.Removed, "dry_run": q.DryRun, "skipped": out.Skipped})
+		return nil
+	}
+	verb := "Removed"
+	if q.DryRun {
+		verb = "Would remove"
+	}
+	fmt.Fprintf(r.Stdout, "%s %d unused databases.\n", verb, len(out.Removed))
+	for _, name := range out.Removed {
+		fmt.Fprintln(r.Stdout, " ", name)
+	}
+	for _, skip := range out.Skipped {
+		fmt.Fprintf(r.Stdout, "Skipped %s: %s\n", skip.Name, skip.Reason)
 	}
 	return nil
 }

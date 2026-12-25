@@ -3,6 +3,7 @@ package supervisor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/config"
 	"github.com/niks0501/arboveil/internal/redact"
 )
@@ -175,5 +177,67 @@ func TestSupervisorFailFastCrashReturnsStderrTail(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "42") {
 		t.Fatalf("expected exit code 42 in error, got: %v", err)
+	}
+}
+
+// Intent (caller credentials only): a service of a project with a database gets the database variables
+// its worktree was given, never those of the shell that started the daemon.
+func TestServicesDoNotInheritDaemonDatabaseVars(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not available in PATH")
+	}
+	t.Setenv("DIRECT_URL", "postgres://daemon-only")
+	for _, key := range []string{"PGPASSWORD", "DB_PASSWORD", "MYSQL_PASSWORD", "MYSQL_PWD"} {
+		t.Setenv(key, "daemon-only")
+	}
+	t.Setenv("ARBOVEIL_UNRELATED", "kept")
+	dir := t.TempDir()
+	script := `require('fs').writeFileSync('seen.tmp', [process.env.DIRECT_URL, process.env.ARBOVEIL_UNRELATED, process.env.DATABASE_URL, process.env.PGPASSWORD, process.env.DB_PASSWORD, process.env.MYSQL_PASSWORD, process.env.MYSQL_PWD].join(' '));
+require('fs').renameSync('seen.tmp', 'seen.txt'); setInterval(()=>{}, 1000);`
+	if err := os.WriteFile(filepath.Join(dir, "env.js"), []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(redact.NewMasker())
+	defer mgr.StopAll()
+	cfg := &config.Config{Version: 2, Project: "envs", Database: config.DatabaseConfig{Mode: "pg-template", EnvKey: "DATABASE_URL"},
+		Services: map[string]config.ServiceConfig{"env": {Cmd: "node env.js"}}}
+	if _, err := mgr.StartWorktree(context.Background(), StartOptions{
+		WorktreeKey: dir, WorktreePath: dir, Project: "envs", Slug: "wt", ProxyPort: 1355, Config: cfg,
+		BaseEnv: map[string]string{"DATABASE_URL": "postgres://worktree"}, Timeout: 20 * time.Second,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		seen, err := os.ReadFile(filepath.Join(dir, "seen.txt"))
+		if err == nil {
+			if string(seen) != " kept postgres://worktree    " {
+				t.Fatalf("service saw %q", seen)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the service did not report its environment")
+		}
+	}
+}
+
+// Intent (verified shadows): a service's env cannot swap the checked shadow address, which Prisma
+// empties, for another.
+func TestServiceCannotRedirectShadow(t *testing.T) {
+	dir := t.TempDir()
+	mgr := NewManager(redact.NewMasker())
+	defer mgr.StopAll()
+	cfg := &config.Config{Version: 2, Project: "envs", Database: config.DatabaseConfig{Mode: "pg-template", EnvKey: "DATABASE_URL"},
+		Services: map[string]config.ServiceConfig{"env": {Cmd: "echo started>started.txt", Env: map[string]string{"SHADOW_DATABASE_URL": "postgres://127.0.0.1/shared"}}}}
+	_, err := mgr.StartWorktree(context.Background(), StartOptions{
+		WorktreeKey: dir, WorktreePath: dir, Project: "envs", Slug: "wt", ProxyPort: 1355, Config: cfg,
+		BaseEnv: map[string]string{"SHADOW_DATABASE_URL": "postgres://127.0.0.1/shop_av_sh_wt"}, Timeout: 20 * time.Second,
+	})
+	var coded *aperr.Error
+	if !errors.As(err, &coded) || coded.Code != "SHADOW_DB_UNVERIFIED" {
+		t.Fatalf("start = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "started.txt")); !os.IsNotExist(err) {
+		t.Fatalf("the service was launched: %v", err)
 	}
 }

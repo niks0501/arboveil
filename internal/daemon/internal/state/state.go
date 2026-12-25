@@ -19,6 +19,8 @@ import (
 type Store struct {
 	db   *sql.DB
 	path string
+	// Now stamps when a database was last used; nil means the wall clock.
+	Now func() time.Time
 }
 
 // WorktreeRecord stores persistent lease metadata for one hydrated worktree.
@@ -131,6 +133,10 @@ func Open(homeDir string) (*Store, error) {
 		return nil, aperr.Wrap(err, "STATE_DB_PRAGMA_FAILED", fmt.Sprintf("failed to configure WAL mode on %s", dbPath), "arboveil doctor --json")
 	}
 	if _, err := db.Exec(schemaSQL); err != nil {
+		_ = db.Close()
+		return nil, aperr.Wrap(err, "STATE_DB_MIGRATE_FAILED", fmt.Sprintf("failed to initialize state schema: %v", err), "arboveil doctor --json")
+	}
+	if _, err := db.Exec(databaseSchemaSQL); err != nil {
 		_ = db.Close()
 		return nil, aperr.Wrap(err, "STATE_DB_MIGRATE_FAILED", fmt.Sprintf("failed to initialize state schema: %v", err), "arboveil doctor --json")
 	}

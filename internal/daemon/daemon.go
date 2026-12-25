@@ -34,7 +34,7 @@ import (
 )
 
 // protocol rises when an older daemon would carry out a request wrongly.
-const protocol = 1
+const protocol = 2
 
 // Meta is written to <ARBOVEIL_HOME>/daemon.json so CLI invocations locate and authenticate to the running daemon.
 type Meta struct {
@@ -67,6 +67,7 @@ type Daemon struct {
 	redisGrants sync.Mutex
 	previews    atomic.Int64
 	pools       sync.RWMutex
+	dbGC        sync.Mutex
 	opts        Options
 	store       *state.Store
 	masker      *redact.Masker
@@ -239,6 +240,7 @@ func Start(opts Options) (*Daemon, error) {
 	mux.HandleFunc("/worktree/services", d.requireAuth(d.handleServices))
 	mux.HandleFunc("/worktrees", d.requireAuth(d.handleWorktrees))
 	mux.HandleFunc("/deps/gc", d.requireAuth(d.handleDepsGC))
+	mux.HandleFunc("/db/gc", d.requireAuth(d.handleDBGC))
 	mux.HandleFunc("/gc", d.requireAuth(d.handleGC))
 	mux.HandleFunc("/shutdown", d.requireAuth(d.handleShutdown))
 
@@ -412,7 +414,7 @@ const cleanupTimeout = 10 * time.Minute
 
 func cleanupRPC(path string) bool {
 	switch path {
-	case "/db/reset", "/gc", "/worktree/clean", "/worktrees", "/deps/gc":
+	case "/db/reset", "/gc", "/worktree/clean", "/worktrees", "/deps/gc", "/db/gc":
 		return true
 	}
 	return false
@@ -478,6 +480,7 @@ func (d *Daemon) start(ctx context.Context, session *session, h *Hydration, opts
 		ProxyPort:    d.meta.ProxyPort,
 		Config:       h.Config,
 		BaseEnv:      h.MergedEnv,
+		Main:         h.Worktree.IsMain,
 		Timeout:      timeout,
 	})
 	if err != nil {
@@ -728,6 +731,13 @@ func (d *Daemon) gcLoop() {
 			if time.Now().After(nextPrune) {
 				if _, e := d.collectPools(0, true); e != nil {
 					fmt.Fprintln(os.Stderr, "dependency pruning:", d.masker.Scrub(e.Error()))
+				}
+				if out, e := d.collectDatabases(d.gitContext, DBGCRequest{}, true); e != nil {
+					fmt.Fprintln(os.Stderr, "database pruning:", d.masker.Scrub(e.Error()))
+				} else {
+					for _, skip := range out.Skipped {
+						fmt.Fprintf(os.Stderr, "database pruning skipped %s: %s\n", skip.Name, skip.Reason)
+					}
 				}
 				nextPrune = time.Now().Add(time.Hour)
 			}

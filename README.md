@@ -33,7 +33,7 @@ Open `auth.shop.localhost:1355` and `billing.shop.localhost:1355` side by side, 
 | Request history | Keeps 200 requests per worktree. `arboveil trace --errors --json` pairs error responses with backend logs. |
 | Service supervision | Checks HTTP, TCP or regex readiness and reaps orphaned process trees when worktrees disappear. |
 | Runtime state | Tracks leases, routes, database clones, worktree slots and Redis databases in `~/.arboveil/state.db` (or `$ARBOVEIL_HOME/state.db`). |
-| Test data | Uses SQLite backups, PostgreSQL templates or separate MySQL/MariaDB databases. |
+| Test data | Uses SQLite backups, PostgreSQL templates or separate MySQL/MariaDB databases, migrated per branch. |
 | Side effects | Routes `MAIL_PORT` and `ARBOVEIL_WEBHOOK_URL` to the local inbox and redacts secrets. |
 
 ### Contributor invariants
@@ -208,6 +208,8 @@ lockfiles = ["package-lock.json", "composer.lock"]
 mode = "mysql" # none | sqlite-backup | pg-template | mysql
 env_key = "DB_DATABASE"
 migrate_cmd = "php artisan migrate --seed --force"
+template_source = "auto" # auto | migrate | base
+schema_paths = []        # extra files or directories that change the schema
 
 [guard]
 mail_sink = true
@@ -268,11 +270,33 @@ Open [localhost:1355](http://localhost:1355/) to see worktrees, service names, p
 
 After 15 minutes without preview traffic the daemon stops the worktree's service processes, keeping its routes, isolated database, `.env` and inbox. Set the top-level `idle_sleep` duration to `"0"` for background workers or clients using upstream ports directly. Open HTTP streams and WebSockets keep a preview awake; visiting the fleet or inbox does not. The next routed request waits for readiness. Concurrent requests share one startup, including WebSocket upgrades. A failed wake returns 503; retry after fixing the service. If a sleep fails partway, the next routed request checks the services and restarts any that stopped. Run `up --restart` to apply new settings. Explicit `down`, `clean` and daemon shutdown disable automatic wake.
 
+## Database branches
+
+`migrate_cmd` runs in the worktree, with that worktree's environment, so each branch applies its own migrations. `template_source` picks what a new PostgreSQL or MySQL database starts from:
+
+| `template_source` | A new database is |
+| --- | --- |
+| `auto` (default) | Built by `migrate_cmd`. Without one, a copy of the main database, or empty when the main database does not exist. |
+| `migrate` | Built by `migrate_cmd` alone, empty without one. |
+| `base` | A copy of the main database, then `migrate_cmd` if set. A missing main database is an error. |
+
+PostgreSQL copies a database only while nothing else is connected to it. Arboveil never ends sessions on the main database to copy it: it stops with `PG_BASE_BUSY`, so stop the app or set `template_source = "migrate"`. On PostgreSQL 18 with `file_copy_method = clone`, copies use `STRATEGY = FILE_COPY`. A `db reset` before the first hydrate migrates with the settings hydrate would write; when `migrate_cmd` is set and, under enabled Redis, mail or webhook isolation, would still be given the main checkout's service, it stops with `DB_RESET_NEEDS_HYDRATE` until you run `hydrate`.
+
+PostgreSQL templates are keyed by `migrate_cmd`, `env_key`, `template_source`, local script arguments, `database/{migrations,seeders,schema}`, `migrations`, `prisma`, `drizzle`, `alembic`, `db/migrate`, `db/schema.rb`, `db/structure.sql`, `supabase/migrations`, `schema.sql` and `schema_paths`.
+
+SQLite differs in two ways: without `migrate_cmd` it always copies the golden file, even with `template_source = "migrate"`, and `base` with no golden file is an error. The golden file comes from `golden_path`, a SQLite URI or path in the env file (`file:./dev.db`, `sqlite:///dev.db`), or a usual location including `prisma/dev.db`. The worktree's copy is migrated with `migrate_cmd`; with no golden file, `migrate_cmd` creates the database.
+
+In a linked worktree, URL values keep their scheme (including `+driver`), credentials, host and query. `DATABASE_URL`, `DIRECT_URL`, `GOOSE_DBSTRING`, `SQLALCHEMY_DATABASE_URI` and `PGDATABASE`, when present in an env file or in the shell that runs a hook or `exec` command, move to the worktree's database. Services of a project with a database never take database addresses or passwords from the daemon's own environment, and a request that sends no environment is not filled from it. `SHADOW_DATABASE_URL` on the same server (same port and host name, `localhost` and `127.0.0.1` counting as one) moves to a second database of the worktree's own; on SQLite, to a second file beside the worktree's copy.
+
+`gc --db` removes databases nothing uses: templates no worktree came from and staging databases of interrupted builds. `--dry-run` lists them; `--keep-templates N` keeps the N most recently used unused templates. The daemon does the same hourly, keeping templates used in the last 24 hours. Only databases Arboveil recorded creating are dropped, and only while the main checkout's settings still name that server and database. Databases with open sessions stay, and others that merely look like its own, including those made by earlier versions, are reported as skipped. MySQL and MariaDB give a database no identity, so a spare left by a stopped daemon is reported and never dropped; drop it yourself if it is unused. `gc --db` leaves the databases of worktrees to `clean` and the daemon's own cleanup.
+
+Arboveil likewise uses or drops a shadow database or file only if it created it: an existing one under that name stops hydration with `SHADOW_DB_NOT_OWNED` before any env file names it, and ownership is checked again before a saved setup is reused. A shadow address Arboveil cannot verify stops with `SHADOW_DB_UNVERIFIED`, including one a service's `env` sets in a linked worktree, and `env_key` cannot be `SHADOW_DATABASE_URL`. On MySQL and MariaDB, Arboveil marks each database it makes with a procedure named `_arboveil_owner`, which needs the `CREATE ROUTINE` privilege. It reuses, resets or removes a database only while that mark matches its record, so a database that a tool dropped and made again, or whose mark was removed, stops setup and is left in place. A PostgreSQL, MySQL or MariaDB database that already has a worktree database's name, with no record of Arboveil creating it, stops setup with `DB_NOT_OWNED` and is left in place by cleanup. This includes worktree databases made by earlier versions: remove one you no longer need, then hydrate again. A database that only has a template's name is left as it is, and the worktree's database is built by itself. `db reset` on PostgreSQL and MySQL runs through the daemon. Stop an older daemon after upgrading.
+
 ### MySQL and MariaDB
 
-With `migrate_cmd`, the first isolated hydration provisions normally. The daemon then builds one spare per project in the background. A new checkout can claim it once (`database.warm: true`); the daemon replenishes it asynchronously. An empty or mismatched pool falls back to normal provisioning. The key covers the connection, command, local script arguments, `database/{migrations,seeders,schema}`, `migrations`, `prisma`, `drizzle` and `schema.sql`. Put schema inputs there. Migration commands must honor the injected database environment over on-disk defaults and be safe to run in the background without other side effects. Use the returned database name rather than constructing one from the branch. Run `db reset` on a hydrated worktree to recreate that exact database. A normal daemon shutdown retires unclaimed spares.
+With `migrate_cmd`, the first isolated hydration provisions normally. The daemon then builds one spare per project in the background. A new checkout can claim it once (`database.warm: true`); the daemon replenishes it asynchronously. An empty or mismatched pool falls back to normal provisioning. The key covers the connection, command, local script arguments, `database/{migrations,seeders,schema}`, the other schema locations listed above and `schema_paths`. Put schema inputs there. A spare is not prepared with `template_source = "base"`. Migration commands must honor the injected database environment over on-disk defaults and be safe to run in the background without other side effects. Use the returned database name rather than constructing one from the branch. Run `db reset` on a hydrated worktree to recreate that exact database. A normal daemon shutdown retires unclaimed spares.
 
-Without `migrate_cmd`, hydration copies current seed data on demand instead of caching a stale snapshot. It recreates foreign keys, dependent views and triggers under the connecting user. Grant access to read definitions and create these objects. Use migrations for stored routines, external schema dependencies or different security definers.
+Without `migrate_cmd` under `auto`, or with `template_source = "base"`, hydration copies current seed data on demand instead of caching a stale snapshot. It recreates foreign keys, dependent views and triggers under the connecting user. Grant access to read definitions and create these objects. Use migrations for stored routines, external schema dependencies or different security definers.
 
 ## Repeated commands and cleanup
 
@@ -285,6 +309,7 @@ If the first setup fails after Arboveil records the database lease, retry with t
 - `status --json` returns the current lease, services, origins, database, up to five recent 5xx traces with matching stderr, unread inbox count and `browser_profile_dir` without starting application services. Pass this directory to the browser as its user data directory. Close the browser before `clean`: the profile is temporary and lives under `.arboveil`.
 - `ls --json` reconciles orphaned worktrees and fetches service status in one request. It returns the last completed Git dirty and merged checks immediately and, after responding, refreshes snapshots older than one second in the background, one Git process at a time. If a branch has not been checked, `git_checked_at` is absent and the flags are not yet known. Use `ls --refresh` to wait for a new check before acting on branch state.
 - `gc --deps --keep 3` retains the three most recently used **unused** pools and all live pools. Without `--keep`, it removes all unused pools. Background cleanup removes unused pools after 30 days and evicts the oldest unused pools when total size exceeds 5 GB. `clean` removes only the current lease and its managed resources. On macOS and Linux a starting daemon first stops service process groups that a killed daemon left behind, matching each process ID against its recorded start time. A group whose first process has already exited cannot be verified, so it is not signalled and can still hold its port. The daemon alone writes `state.db`, restores SMTP port reservations on startup (or assigns a new port if occupied) and can exit after inactivity when no running or sleeping previews or exec children remain and no unread captures remain. Captures reset the idle timer; listing the inbox marks its messages read, allowing it to exit after inactivity.
+- `gc --db` removes unused database templates and abandoned builds; see [Database branches](#database-branches).
 - Switching branches in a database-backed worktree replaces its old isolated copy after verifying the original target. Local changes in that old copy do not carry over.
 - Keep database credentials in the main checkout's env files. Cleanup records the server identity and env source, not passwords. If an explicit DSN disappears with the configuration or the server no longer matches, restore the original settings so cleanup can retry safely.
 - `doctor --json` exits 1 for failures, including invalid hook JSON, broken junction writes and unreachable configured databases. Wildcard DNS can differ between the browser and OS, so a failed OS lookup is a warning.
@@ -298,7 +323,7 @@ If the first setup fails after Arboveil records the database lease, retry with t
 | `--timeout <duration>` | Stop the command and everything it started after `90s`, `5m` and so on. Exits 124 (`EXEC_TIMEOUT` in JSON). |
 | `--service <name>` | Run in that service's directory with its configured environment. |
 | `--port` | Set `PORT` to a currently unused loopback port. |
-| `--no-hydrate` | Never install, migrate or run hooks. Fails with `NOT_HYDRATED` unless the running daemon completed a hydration and the checkout, branch, settings, env files and database file are still the same. A restarted daemon needs one hydration first. |
+| `--no-hydrate` | Never install, migrate or run hooks. Fails with `NOT_HYDRATED` unless the running daemon completed a hydration and the checkout, branch, settings, env files, database file and your shell's database variables are still the same. A restarted daemon needs one hydration first. |
 | `--max-output-bytes <n>` | With `--json`, keep at most `n` bytes of each stream (default 32768), half from the start and half from the end. |
 | `--full-output` | With `--json`, keep everything. |
 

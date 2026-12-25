@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/gc.schema.json",
-  "title": "arboveil gc --deps --json",
-  "description": "JSON output of `arboveil gc --deps [--keep N] --json`.",
+  "title": "arboveil gc --json",
+  "description": "JSON output of `arboveil gc --deps [--keep N] --json` and `arboveil gc --db [--keep-templates N] [--dry-run] --json`.",
   "type": "object",
   "additionalProperties": false,
   "required": ["ok", "removed"],
@@ -14,6 +14,23 @@
     "removed": {
       "type": ["array", "null"],
       "items": { "type": "string" }
+    },
+    "dry_run": {
+      "type": "boolean",
+      "description": "Database collection only: removed lists what would be dropped."
+    },
+    "skipped": {
+      "type": "array",
+      "description": "Database collection only: databases left in place and why.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "reason"],
+        "properties": {
+          "name": { "type": "string" },
+          "reason": { "type": "string" }
+        }
+      }
     }
   }
 }

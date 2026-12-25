@@ -169,7 +169,9 @@
         "env_key": { "type": "string" },
         "golden_path": { "type": "string" },
         "dsn": { "type": "string" },
-        "migrate_cmd": { "type": "string" }
+        "migrate_cmd": { "type": "string" },
+        "template_source": { "type": "string", "enum": ["auto", "migrate", "base"] },
+        "schema_paths": { "type": "array", "items": { "type": "string" } }
       }
     },
     "guardConfig": {

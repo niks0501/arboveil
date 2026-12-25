@@ -11,7 +11,7 @@ import (
 )
 
 // The order picks the server a worktree's database is scoped to.
-var redisURLKeys = []string{"REDIS_URL", "REDIS_URI", "SIDEKIQ_REDIS_URL", "CELERY_BROKER_URL", "CELERY_RESULT_BACKEND"}
+var RedisURLKeys = []string{"REDIS_URL", "REDIS_URI", "SIDEKIQ_REDIS_URL", "CELERY_BROKER_URL", "CELERY_RESULT_BACKEND"}
 
 var redisPrefixKeys = []string{"REDIS_PREFIX", "HORIZON_PREFIX", "BULLMQ_PREFIX", "CELERY_PREFIX"}
 
@@ -120,7 +120,7 @@ func ReadRedis(env map[string]string) RedisSettings {
 	s.Identified = valid && named != ""
 	// REDIS_URL outranks the host, the host outranks a queue's URL, and a broken
 	// URL leaves the server unknown.
-	for _, key := range redisURLKeys {
+	for _, key := range RedisURLKeys {
 		if host != "" && key != "REDIS_URL" && key != "REDIS_URI" {
 			break
 		}
@@ -208,4 +208,44 @@ func redisURL(s RedisSettings, db int) string {
 // RedisPrefix is the key prefix that separates a worktree sharing a database.
 func RedisPrefix(slug string) string {
 	return "av_" + strings.ReplaceAll(slug, "-", "_") + "_"
+}
+
+// SeparateDatabase reports whether env selects, on main's server, only databases main does not.
+func SeparateDatabase(main, env map[string]string) bool {
+	endpoint := ReadRedis(main).Endpoint
+	used := map[int]bool{}
+	for _, s := range connections(main) {
+		if s.endpoint == endpoint {
+			used[s.db] = true
+		}
+	}
+	for _, s := range connections(env) {
+		if s.endpoint == endpoint && used[s.db] {
+			return false
+		}
+	}
+	return true
+}
+
+// connections lists the database each connection env configures would open, 0 where it names none.
+// Settings like REDIS_QUEUE_DB are left out: a hydrate does not move them.
+func connections(env map[string]string) []redisDatabase {
+	var out []redisDatabase
+	for _, key := range RedisURLKeys {
+		u, ok := parseRedisURL(redisValue(env, key))
+		if !ok {
+			continue
+		}
+		database := strings.Trim(u.Path, "/")
+		if q := u.Query(); q.Has("db") {
+			database = q.Get("db")
+		}
+		n, _ := strconv.Atoi(database)
+		out = append(out, redisDatabase{RedisEndpoint(u.Hostname(), u.Port()), n})
+	}
+	if len(out) == 0 || redisValue(env, "REDIS_HOST") != "" {
+		n, _ := strconv.Atoi(redisValue(env, "REDIS_DB"))
+		out = append(out, redisDatabase{hostEndpoint(env), n})
+	}
+	return out
 }

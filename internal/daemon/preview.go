@@ -183,7 +183,9 @@ func (p *preview) wake(f *wakeFlight) {
 		// branch against the previous branch's isolated environment.
 		wt, e := gitwt.Detect(p.h.Worktree.WorktreePath)
 		if e == nil && *wt == *p.h.Worktree {
-			_, _, f.err = p.d.start(p.d.gitContext, s, p.h, p.opts, true)
+			if f.err = p.d.checkShadow(p.d.gitContext, p.h); f.err == nil {
+				_, _, f.err = p.d.start(p.d.gitContext, s, p.h, p.opts, true)
+			}
 		}
 	}
 	p.mu.Lock()

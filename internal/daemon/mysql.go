@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/niks0501/arboveil/internal/config"
 	"github.com/niks0501/arboveil/internal/daemon/internal/state"
 	"github.com/niks0501/arboveil/internal/db"
 	"github.com/niks0501/arboveil/internal/envfile"
 	"github.com/niks0501/arboveil/internal/gitwt"
+	"github.com/niks0501/arboveil/internal/proxy"
 )
 
 // A warm lease has a random physical name. Derive it from the recorded slug
@@ -31,25 +33,47 @@ func (d *Daemon) restoreLease(o *db.Options, rec state.WorktreeRecord) error {
 	}
 	name, _, _ := db.ResolveTarget(*o)
 	if name != rec.DBName || (src.Endpoint != "" && src.Endpoint != endpoint) {
-		return fmt.Errorf("cannot verify original MySQL lease; restore the original database settings")
+		return fmt.Errorf("cannot verify the original database lease; restore the original database settings")
 	}
 	return nil
 }
 
-func ResetMySQL(ctx context.Context, home string, wt *gitwt.Info, cfg *config.Config) (*db.Result, error) {
+// ResetDatabase rebuilds a server database through the daemon, which holds the record of what arboveil
+// created and which templates leases use.
+func ResetDatabase(ctx context.Context, home string, wt *gitwt.Info, cfg *config.Config, cfgPath string) (*db.Result, error) {
 	port, e := config.MachinePort(home, cfg.Proxy.Port)
 	if e != nil {
 		return nil, e
 	}
+	// Migrations can outlast the default request deadline.
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
 	var res db.Result
-	e = request(ctx, home, port, "/db/reset", hydrateRequest{Worktree: wt, Config: cfg, CallerEnv: os.Environ()}, &res)
+	e = request(ctx, home, port, "/db/reset", hydrateRequest{Worktree: wt, Config: cfg, Path: cfgPath, CallerEnv: os.Environ()}, &res)
 	return &res, e
+}
+
+// leaseReset records the lease of a worktree reset before it was ever hydrated.
+func (d *Daemon) leaseReset(ctx context.Context, o db.Options, wt *gitwt.Info, cfg *config.Config, cfgPath string) error {
+	rec, err := d.register(ctx, wt, cfg, o.MainEnv)
+	if err != nil {
+		return err
+	}
+	endpoint, err := db.Endpoint(o)
+	if err != nil {
+		return err
+	}
+	rec.DBMode = cfg.Database.Mode
+	rec.DBName, rec.DBPath, _ = db.ResolveTarget(o)
+	rec.Source = &state.CleanupSource{Files: cfg.Env.Files, Key: cfg.Database.EnvKey, Endpoint: endpoint, ConfigPath: cfgPath, ExplicitDSN: cfg.Database.DSN != ""}
+	_, err = d.store.UpsertWorktree(ctx, *rec)
+	return err
 }
 
 func (d *Daemon) handleReset(w http.ResponseWriter, r *http.Request) {
 	var req hydrateRequest
-	if json.NewDecoder(r.Body).Decode(&req) != nil || req.Worktree == nil || req.Config == nil || req.Config.Database.Mode != "mysql" || req.Worktree.IsMain || gitwt.PathEqual(req.Worktree.MainRepoPath, req.Worktree.WorktreePath) {
-		http.Error(w, "expected isolated MySQL checkout", 400)
+	if json.NewDecoder(r.Body).Decode(&req) != nil || req.Worktree == nil || req.Config == nil || req.Config.Database.Mode == "sqlite-backup" || req.Config.Database.Mode == "none" || req.Worktree.IsMain || gitwt.PathEqual(req.Worktree.MainRepoPath, req.Worktree.WorktreePath) {
+		http.Error(w, "expected an isolated checkout with a server database", 400)
 		return
 	}
 	wt, cfg := req.Worktree, req.Config
@@ -66,8 +90,11 @@ func (d *Daemon) handleReset(w http.ResponseWriter, r *http.Request) {
 		d.failure(w, e)
 		return
 	}
-	if rec == nil || rec.DBName == "" || rec.Project != cfg.Project || rec.Slug != wt.Slug || config.DatabaseMode(rec.DBMode) != "mysql" || !gitwt.PathEqual(rec.MainRepoPath, wt.MainRepoPath) {
-		d.failure(w, fmt.Errorf("hydrate this worktree before resetting MySQL"))
+	mysql := cfg.Database.Mode == "mysql"
+	// A PostgreSQL reset also serves a worktree that was never hydrated.
+	leased := rec != nil && rec.DBName != ""
+	if mysql && !leased || leased && (rec.Project != cfg.Project || rec.Slug != wt.Slug || config.DatabaseMode(rec.DBMode) != cfg.Database.Mode || !gitwt.PathEqual(rec.MainRepoPath, wt.MainRepoPath) || rec.Branch != "" && rec.Branch != wt.Branch) {
+		d.failure(w, fmt.Errorf("hydrate this worktree before resetting its database"))
 		return
 	}
 	o := db.Options{
@@ -77,10 +104,34 @@ func (d *Daemon) handleReset(w http.ResponseWriter, r *http.Request) {
 		WorktreeEnv: envfile.Load(wt.WorktreePath, cfg.Env.Files, d.masker),
 		CallerEnv:   req.CallerEnv,
 	}
-	if e = d.restoreLease(&o, *rec); e != nil {
+	// A request without an environment must not be filled from the daemon's own.
+	if o.CallerEnv == nil {
+		o.CallerEnv = []string{}
+	}
+	if leased {
+		if e = d.restoreLease(&o, *rec); e != nil {
+			d.failure(w, e)
+			return
+		}
+	}
+	if e = d.own(&o, cfg.Env.Files, req.Path); e != nil {
 		d.failure(w, e)
 		return
 	}
+	// Settings that cannot be isolated refuse the reset before it leaves a lease.
+	env, e := db.ResetEnv(o, cfg, wt.Slug, proxy.LoopbackWebhookURL(d.meta.ProxyPort, cfg.Project, wt.Slug), d.masker)
+	if e != nil {
+		d.failure(w, e)
+		return
+	}
+	// A lease taken before the build is what tracks its leftovers and holds its template.
+	if !leased {
+		if e = d.leaseReset(r.Context(), o, wt, cfg, req.Path); e != nil {
+			d.failure(w, e)
+			return
+		}
+	}
+	o.WorktreeEnv = env
 	res, e := db.Provision(r.Context(), o, true)
 	if e != nil {
 		d.failure(w, e)

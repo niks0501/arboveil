@@ -2,14 +2,18 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/niks0501/arboveil/internal/envfile"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,9 +29,11 @@ type session struct {
 	git     gitSnapshot
 	running [32]byte
 	cached  *Hydration
-	inputs  map[string]stamp
-	content *fileinput.Snapshot
-	done    *completion
+	// callerDB digests the caller variables the cached MergedEnv was isolated from.
+	callerDB [32]byte
+	inputs   map[string]stamp
+	content  *fileinput.Snapshot
+	done     *completion
 }
 type stamp struct{ Size, Modified int64 }
 
@@ -57,6 +63,9 @@ func (s *session) valid(req hydrateRequest) bool {
 	if len(req.Config.Hooks.PostHydrate) > 0 && (req.TimeoutSec == 0 || s.running == [32]byte{}) {
 		return false
 	}
+	if callerDatabaseEnv(req) != s.callerDB {
+		return false
+	}
 	if h.ConfigPath != req.Path || *h.Worktree != *req.Worktree || !reflect.DeepEqual(h.Config, req.Config) {
 		return false
 	}
@@ -66,6 +75,16 @@ func (s *session) valid(req hydrateRequest) bool {
 		}
 	}
 	return s.content.Matches()
+}
+
+func callerDatabaseEnv(req hydrateRequest) [32]byte {
+	env := environment(req.CallerEnv)
+	var b strings.Builder
+	for _, key := range append(slices.Clone(envfile.DatabaseKeys), req.Config.Database.EnvKey, "DB_DATABASE") {
+		v, ok := env[key]
+		fmt.Fprintf(&b, "%q %t %q\n", key, ok, v)
+	}
+	return sha256.Sum256([]byte(b.String()))
 }
 
 func watchInputs(wt *gitwt.Info, cfg *config.Config) *fileinput.Snapshot {
@@ -146,6 +165,10 @@ func (d *Daemon) handleHydrate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A request without an environment must not be filled from the daemon's own.
+	if req.CallerEnv == nil {
+		req.CallerEnv = []string{}
+	}
 	s := d.session(req.Worktree.WorktreePath)
 	s.Lock()
 	defer s.Unlock()
@@ -155,7 +178,8 @@ func (d *Daemon) handleHydrate(w http.ResponseWriter, r *http.Request) {
 		s.forgetHydration()
 	}
 	h := s.cached
-	if !s.valid(req) {
+	// A shadow replaced since setup sends the request through hydration again, which refuses it.
+	if !s.valid(req) || d.checkShadow(r.Context(), h) != nil {
 		s.forgetHydration()
 		var e error
 
@@ -177,6 +201,7 @@ func (d *Daemon) handleHydrate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.remember(h, inputs)
+		s.callerDB = callerDatabaseEnv(req)
 	}
 	out := *h
 	out.DurationMS = time.Since(start).Milliseconds()
@@ -230,7 +255,7 @@ func Hydrate(ctx context.Context, home string, wt *gitwt.Info, cfg *config.Confi
 	defer cancel()
 	var out Hydration
 	req := hydrateRequest{Worktree: wt, Config: cfg, Path: path, HydrateOptions: opts}
-	if !opts.NoHydrate && (len(cfg.Hooks.PostHydrate) > 0 || cfg.Database.MigrateCmd != "" || len(cfg.Deps.Paths) > 0 && cfg.Deps.Strategy != "none") {
+	if cfg.Database.Mode != "none" || !opts.NoHydrate && (len(cfg.Hooks.PostHydrate) > 0 || len(cfg.Deps.Paths) > 0 && cfg.Deps.Strategy != "none") {
 		req.CallerEnv = os.Environ()
 	}
 	if opts.NoHydrate {
@@ -259,7 +284,8 @@ func reuse(ctx context.Context, home string, req hydrateRequest) (*Hydration, er
 	if e == nil {
 		return &out, nil
 	}
-	if a := aperr.From(e); a.Code == "NOT_HYDRATED" {
+	// A refusal that forbids falling back names its own remedy; anything else only leaves the hydration unconfirmed.
+	if a := aperr.From(e); !aperr.Classify(a.Code).FallbackSafe {
 		return nil, a
 	}
 	return nil, aperr.New("NOT_HYDRATED", "no earlier hydration could be confirmed: "+e.Error(), "arboveil hydrate --json")

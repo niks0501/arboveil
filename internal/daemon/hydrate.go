@@ -100,18 +100,22 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		if err != nil {
 			return nil, err
 		}
+		if err := d.own(&opts, cfg.Env.Files, cfgPath); err != nil {
+			return nil, err
+		}
 	}
 	var standby string
 	claimed := false
-	if !wt.IsMain && cfg.Database.Mode == "mysql" {
+	if !wt.IsMain && (cfg.Database.Mode == "mysql" || cfg.Database.Mode == "pg-template") {
 		if rec.DBName != "" {
+			// Cleanup goes by the recorded server, so changed settings are refused rather than recorded over it.
 			if err := d.restoreLease(&opts, *rec); err != nil {
 				return nil, err
 			}
 			if opts.Slug != wt.Slug {
 				standby = opts.Slug
 			}
-		} else if cfg.Database.MigrateCmd != "" {
+		} else if cfg.Database.Mode == "mysql" && cfg.Database.MigrateCmd != "" {
 			standby = d.standbys.Claim(&opts)
 			if standby != "" {
 				opts.Slug = standby
@@ -158,6 +162,8 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		Origin:         origin,
 		ServiceOrigins: serviceOrigins,
 		DBDatabase:     plannedDBEnv,
+		MainEnv:        mainEnv,
+		DBServer:       db.Server(opts),
 		MailHost:       "127.0.0.1",
 		MailPort:       rec.SMTPPort,
 		InboxURL:       inboxURL,
@@ -167,6 +173,19 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		RedisMode:      rec.RedisMode,
 		WorktreeSlot:   rec.WorktreeSlot,
 		StoragePath:    storagePath,
+	}
+	if !wt.IsMain {
+		// A shadow that is not arboveil's is refused before any file names it.
+		rctx.Approve = func(values map[string]string) error {
+			claim := opts
+			claim.WorktreeEnv = values
+			return db.ClaimShadow(ctx, claim)
+		}
+	}
+	if !wt.IsMain {
+		if err := db.CheckTarget(ctx, opts); err != nil {
+			return nil, err
+		}
 	}
 	var envResults []*envfile.RewriteResult
 	for _, rel := range cfg.Env.Files {
@@ -180,6 +199,10 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		}
 		er, err := envfile.IsolateTracked(wt.MainRepoPath, wt.WorktreePath, rel, cfg, rctx, d.masker, inputs)
 		if err != nil {
+			var refused *aperr.Error
+			if errors.As(err, &refused) {
+				return nil, err
+			}
 			return nil, aperr.Wrap(err, "ENV_ISOLATE_FAILED", fmt.Sprintf("failed to isolate %s: %v", rel, err), "check [env] settings in arboveil.toml")
 		}
 		envResults = append(envResults, er)
@@ -209,7 +232,7 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 	// identified is never reused.
 	database, _ := databaseFile(rec.DBPath)
 	checkout := checkoutIdentity(wt)
-	overlayEnv(wtEnv, cfg, wt, rec, origin, inboxURL, webhookURL, dbRes.EnvValue)
+	overlayEnv(wtEnv, cfg, wt, rec, origin, inboxURL, webhookURL, dbRes.EnvValue, db.Server(opts), callerEnv)
 
 	for _, hook := range cfg.Hooks.PostHydrate {
 		if err := shell.RunWithEnv(wt.WorktreePath, hook, wtEnv, callerEnv); err != nil {
@@ -247,7 +270,7 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 }
 
 // overlayEnv adds what Arboveil derives for a worktree over its env files.
-func overlayEnv(env map[string]string, cfg *config.Config, wt *gitwt.Info, rec *state.WorktreeRecord, origin, inboxURL, webhookURL, dbValue string) {
+func overlayEnv(env map[string]string, cfg *config.Config, wt *gitwt.Info, rec *state.WorktreeRecord, origin, inboxURL, webhookURL, dbValue, server string, callerEnv []string) {
 	env["ORIGIN"] = origin
 	env["ARBOVEIL_ORIGIN"] = origin
 	env["ARBOVEIL_INBOX_URL"] = inboxURL
@@ -266,7 +289,12 @@ func overlayEnv(env map[string]string, cfg *config.Config, wt *gitwt.Info, rec *
 		env["REDIS_PREFIX"] = envfile.RedisPrefix(wt.Slug)
 	}
 	if dbValue != "" && cfg.Database.EnvKey != "" {
-		env[cfg.Database.EnvKey] = dbValue
+		if !wt.IsMain {
+			// Hooks, services and exec also inherit variables no env file holds.
+			maps.Copy(env, envfile.ChildDatabaseVars(db.Inherited(callerEnv, env), server, cfg.Database.EnvKey, cfg.Database.Mode, dbValue))
+		} else {
+			env[cfg.Database.EnvKey] = dbValue
+		}
 	}
 }
 
@@ -287,6 +315,9 @@ func (d *Daemon) handleHydratedEnv(w http.ResponseWriter, r *http.Request) {
 	s.Lock()
 	defer s.Unlock()
 	h, err := d.hydratedEnv(s, req)
+	if err == nil {
+		err = d.checkShadow(r.Context(), h)
+	}
 	if err != nil {
 		d.failure(w, err)
 		return
@@ -408,11 +439,14 @@ func (d *Daemon) hydratedEnv(s *session, req hydrateRequest) (*Hydration, error)
 		if err != nil {
 			return nil, err
 		}
-		if lease == done.lease && done.current(req.Worktree) && done.env.Matches() {
+		// The saved environment was isolated from its caller's database variables, not this one's.
+		mode := req.Config.Database.Mode
+		sameCaller := mode == "" || mode == "none" || callerDatabaseEnv(req) == s.callerDB
+		if sameCaller && lease == done.lease && done.current(req.Worktree) && done.env.Matches() {
 			return &done.h, nil
 		}
 	}
-	return nil, aperr.New("NOT_HYDRATED", "this worktree has not been hydrated by the running daemon for its current checkout, settings, env files and database", "arboveil hydrate --json")
+	return nil, aperr.New("NOT_HYDRATED", "this worktree has not been hydrated by the running daemon for its current checkout, settings, env files, database and shell database variables", "arboveil hydrate --json")
 }
 
 // retireConsumers stops what still runs against a worktree's current lease.
@@ -428,6 +462,18 @@ func (d *Daemon) retireConsumers(wtKey string) error {
 		return err
 	}
 	return d.store.DeleteServices(wtKey)
+}
+
+func environment(lists ...[]string) map[string]string {
+	out := map[string]string{}
+	for _, list := range lists {
+		for _, pair := range list {
+			if k, v, ok := strings.Cut(pair, "="); ok && k != "" {
+				out[k] = v
+			}
+		}
+	}
+	return out
 }
 
 func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Config, mainEnv ...map[string]string) (*state.WorktreeRecord, error) {
@@ -446,7 +492,7 @@ func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Confi
 		if err := d.retireConsumers(wtKey); err != nil {
 			return nil, err
 		}
-		if err := d.drop(ctx, *old); err != nil {
+		if _, err := d.drop(ctx, *old); err != nil {
 			return nil, aperr.Wrap(err, "LEASE_REPLACE_FAILED", "could not safely retire the old branch database: "+err.Error(), "restore the original database settings and retry hydrate")
 		}
 	}
@@ -541,4 +587,25 @@ func (d *Daemon) dependencies(wt *gitwt.Info, cfg *config.Config, freshDeps bool
 		return nil, e
 	}
 	return depRes, nil
+}
+
+// checkShadow asks again, before a saved environment is handed out, whether its shadow database is
+// still the one arboveil made: Prisma empties it, and it can be replaced after setup.
+func (d *Daemon) checkShadow(ctx context.Context, h *Hydration) error {
+	wt, cfg := h.Worktree, h.Config
+	if wt.IsMain || h.MergedEnv["SHADOW_DATABASE_URL"] == "" {
+		return nil
+	}
+	// An empty caller keeps the daemon's own environment out: the saved one is complete.
+	o := db.Options{
+		MainRepoRoot: wt.MainRepoPath, WorktreeRoot: wt.WorktreePath, Project: cfg.Project, Slug: wt.Slug, Config: cfg.Database,
+		MainEnv: envfile.Load(wt.MainRepoPath, cfg.Env.Files, d.masker), WorktreeEnv: h.MergedEnv, CallerEnv: []string{},
+	}
+	if src, err := d.store.Source(wt.WorktreePath); err == nil && src.StandbySlug != "" {
+		o.Slug = src.StandbySlug
+	}
+	if err := d.own(&o, cfg.Env.Files, h.ConfigPath); err != nil {
+		return err
+	}
+	return db.ClaimShadow(ctx, o)
 }

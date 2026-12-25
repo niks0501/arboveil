@@ -305,20 +305,35 @@ func TestOlderDaemonIsNotAsked(t *testing.T) {
 		json.NewEncoder(w).Encode(HealthInfo{OK: true})
 	}))
 	defer old.Close()
-	home := t.TempDir()
-	// daemon.json as v0.2 wrote it: no protocol.
-	meta, err := json.Marshal(map[string]any{"pid": os.Getpid(), "control_addr": strings.TrimPrefix(old.URL, "http://"), "token": "t"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeEnv(t, MetaPath(home), string(meta))
-	_, err = Clean(t.Context(), home, 0, "w")
-	if err == nil || !strings.Contains(err.Error(), "DAEMON_OUTDATED") {
-		t.Fatalf("want DAEMON_OUTDATED, got %v", err)
+	// daemon.json as v0.2 wrote it, without a protocol, and as the release before this one did.
+	for _, protocol := range []any{nil, 1} {
+		home := t.TempDir()
+		fields := map[string]any{"pid": os.Getpid(), "control_addr": strings.TrimPrefix(old.URL, "http://"), "token": "t"}
+		if protocol != nil {
+			fields["protocol"] = protocol
+		}
+		meta, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeEnv(t, MetaPath(home), string(meta))
+		_, err = Clean(t.Context(), home, 0, "w")
+		if err == nil || !strings.Contains(err.Error(), "DAEMON_OUTDATED") {
+			t.Fatalf("protocol %v: want DAEMON_OUTDATED, got %v", protocol, err)
+		}
+		// Its saved environment was never isolated from the database settings.
+		_, err = Hydrate(t.Context(), home, &gitwt.Info{WorktreePath: "w"}, &config.Config{}, "", HydrateOptions{NoHydrate: true})
+		if err == nil || aperr.From(err).Code != "DAEMON_OUTDATED" {
+			t.Fatalf("protocol %v: --no-hydrate: want DAEMON_OUTDATED, got %v", protocol, err)
+		}
+		_, err = CollectDB(t.Context(), home, 0, DBGCRequest{})
+		if err == nil || !strings.Contains(err.Error(), "DAEMON_OUTDATED") {
+			t.Fatalf("protocol %v: want DAEMON_OUTDATED, got %v", protocol, err)
+		}
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if slices.Contains(asked, "/worktree/clean") {
+	if slices.Contains(asked, "/worktree/clean") || slices.Contains(asked, "/db/gc") || slices.Contains(asked, "/hydrate/env") {
 		t.Fatalf("the older daemon was asked: %q", asked)
 	}
 }

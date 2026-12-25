@@ -7,11 +7,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -61,50 +59,11 @@ func schemaHash(o Options) ([32]byte, error) {
 	if e != nil {
 		return key, e
 	}
-	h := sha256.New()
-	fmt.Fprintf(h, "%q %q %q %q", dsn, base, o.Config.EnvKey, o.Config.MigrateCmd)
-	// Migration sources belong to the requesting branch, not the main checkout.
-	sources := []string{"database/migrations", "database/seeders", "database/schema", "migrations", "prisma", "drizzle", "schema.sql"}
-	for _, arg := range strings.Fields(o.Config.MigrateCmd) {
-		path := strings.Trim(arg, `"'`)
-		if filepath.IsLocal(path) && filepath.Ext(path) != "" && !strings.HasPrefix(path, "-") {
-			if info, e := os.Lstat(filepath.Join(o.WorktreeRoot, path)); e == nil && !info.IsDir() {
-				sources = append(sources, path)
-			}
-		}
+	inputs, e := inputHash(o)
+	if e != nil {
+		return key, e
 	}
-	for _, dir := range sources {
-		root := filepath.Join(o.WorktreeRoot, dir)
-		e = filepath.WalkDir(root, func(path string, d fs.DirEntry, e error) error {
-			if path == root && os.IsNotExist(e) {
-				return nil
-			}
-			if e != nil {
-				return e
-			}
-			if d.IsDir() {
-				return nil
-			}
-			if !d.Type().IsRegular() {
-				return fmt.Errorf("unsupported migration source")
-			}
-			rel, e := filepath.Rel(o.WorktreeRoot, path)
-			if e != nil {
-				return e
-			}
-			b, e := os.ReadFile(path)
-			if e != nil {
-				return e
-			}
-			fmt.Fprintf(h, "%q:%x", rel, sha256.Sum256(b))
-			return nil
-		})
-		if e != nil {
-			return key, e
-		}
-	}
-	copy(key[:], h.Sum(nil))
-	return key, nil
+	return sha256.Sum256(fmt.Appendf(nil, "%q %q %x", dsn, base, inputs)), nil
 }
 
 // Claim never waits for a migration. An empty or outdated slot uses the normal
@@ -129,7 +88,8 @@ func (p *Standbys) Claim(opts *Options) string {
 }
 
 func (p *Standbys) Refill(ctx context.Context, o Options) {
-	if o.Config.Mode != "mysql" || strings.TrimSpace(o.Config.MigrateCmd) == "" {
+	// A spare copied from the main database would hand out stale data.
+	if o.Config.Mode != "mysql" || strings.TrimSpace(o.Config.MigrateCmd) == "" || o.Config.TemplateSource == "base" {
 		return
 	}
 	key := project{o.MainRepoRoot, o.Project}
@@ -187,20 +147,30 @@ func (p *Standbys) Refill(ctx context.Context, o Options) {
 		rand.Read(id[:])
 		o.Slug = "warm_" + hex.EncodeToString(id[:])
 		o.standby = true
-		name, _, _ := ResolveTarget(o)
-		res, err := provisionMySQL(build, o, false)
+		var created string
+		o.onCreate = func(name, identity string) error {
+			// A name only planned proves nothing: the database under it may be someone else's.
+			if err := o.created(name, identity); err != nil {
+				return err
+			}
+			created = name
+			return nil
+		}
+		_, err := provisionMySQL(build, o, false)
 		// What drops a spare outlives the request, without its environment.
 		kept := o
 		kept.WorktreeEnv = nil
 		kept.CallerEnv = nil
-		var running *supervisor.StillRunning
-		if errors.As(err, &running) {
-			left := &spare{opts: kept, name: name}
-			p.keep(s.root, &stuck{project: key, stop: running.Stop, dispose: left.drop})
-		}
+		// A failed build still drops through the spare, which removes its shadow and record too.
 		var db *spare
-		if err == nil {
-			db = &spare{opts: kept, name: res.DBName}
+		if created != "" {
+			db = &spare{opts: kept, name: created}
+		}
+		// A migration runs only in a database already created.
+		var running *supervisor.StillRunning
+		if errors.As(err, &running) && db != nil {
+			p.keep(s.root, &stuck{project: key, stop: running.Stop, dispose: db.drop})
+			db = nil
 		}
 		final, e := schemaHash(o)
 		p.mu.Lock()
@@ -301,6 +271,7 @@ func (s *stuck) retry() error {
 func (s *spare) drop() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	// A failed drop keeps its record, which is what gc reports it by.
 	_ = Drop(ctx, s.opts, s.name, "")
 }
 
@@ -331,13 +302,13 @@ func (p *Standbys) Close() {
 
 func migrateMySQL(ctx context.Context, o Options, name string) error {
 	if !o.standby {
-		return runMigrateCmd(o.WorktreeRoot, o.Config.MigrateCmd, o.Config.EnvKey, name, o.WorktreeEnv, o.CallerEnv)
+		return runMigrateCmd(o, name)
 	}
 	if o.CallerEnv == nil {
 		o.CallerEnv = os.Environ()
 	}
 	var env []string
-	for k, v := range migrateEnv(o.Config.EnvKey, name, o.WorktreeEnv, o.CallerEnv) {
+	for k, v := range migrateEnv(o.Config.Mode, o.Config.EnvKey, name, Server(o), o.WorktreeEnv, o.CallerEnv) {
 		env = append(env, k+"="+v)
 	}
 	return supervisor.RunBackground(ctx, o.Config.MigrateCmd, o.WorktreeRoot, env)

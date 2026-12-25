@@ -6,10 +6,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/niks0501/arboveil/internal/envfile"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -45,7 +48,7 @@ func disposableMySQL(t *testing.T) (*sql.DB, Options) {
 			t.Error(e)
 		}
 	})
-	return conn, Options{Config: config.DatabaseConfig{Mode: "mysql", EnvKey: "DB_DATABASE"}, MainEnv: map[string]string{"DB_DATABASE": base, "DB_HOST": host, "DB_PORT": port}, MainRepoRoot: t.TempDir(), WorktreeRoot: t.TempDir(), Project: "shop", Slug: "checkout"}
+	return conn, Options{Ledger: memoryLedger{}, Config: config.DatabaseConfig{Mode: "mysql", EnvKey: "DB_DATABASE"}, MainEnv: map[string]string{"DB_DATABASE": base, "DB_HOST": host, "DB_PORT": port}, MainRepoRoot: t.TempDir(), WorktreeRoot: t.TempDir(), Project: "shop", Slug: "checkout"}
 }
 
 // Phase 2 no-command clones must enforce relationships and never redirect
@@ -205,3 +208,205 @@ func TestMySQLStandbyCancellation(t *testing.T) {
 		t.Fatal("cancelled standby published")
 	}
 }
+
+// Intent (spare collection): a spare is recorded only once arboveil has created it, and a failed build
+// removes the spare, its shadow and the record.
+func TestMySQLFailedSpareLeavesNothing(t *testing.T) {
+	admin, o := disposableMySQL(t)
+	base, port := o.MainEnv["DB_DATABASE"], o.MainEnv["DB_PORT"]
+	there := func(name string) bool {
+		var n int
+		if err := admin.QueryRow("SELECT COUNT(*) FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = ?", name).Scan(&n); err != nil {
+			t.Error(err)
+		}
+		return n == 1
+	}
+	ledger := &spareLedger{memoryLedger: memoryLedger{}, there: there, retired: make(chan string, 2)}
+	o.Ledger = ledger
+	o.Config.MigrateCmd = "exit 1"
+	o.CallerEnv = []string{}
+	o.WorktreeEnv = map[string]string{"SHADOW_DATABASE_URL": "mysql://root@127.0.0.1:" + port + "/shadow"}
+	p := &Standbys{}
+	defer p.Close()
+	p.Refill(context.Background(), o)
+	for range 2 {
+		select {
+		case <-ledger.retired:
+		case <-time.After(time.Minute):
+			t.Fatalf("the failed spare of %s was not retired", base)
+		}
+	}
+	spare := ledger.spare
+	if spare == "" || !ledger.existed || !ledger.standing || there(spare) || there(envfile.ShadowName(spare)) {
+		t.Fatalf("recorded %q (existed %v, standing %v), spare left %v, shadow left %v", spare, ledger.existed, ledger.standing, there(spare), there(envfile.ShadowName(spare)))
+	}
+}
+
+// Intent (MySQL ownership): a database keeps its proof when its tables are dropped, as a fresh migration
+// drops them, and loses it when something else makes it again under the same name, the shadow too.
+func TestMySQLRecreatedDatabaseIsLeft(t *testing.T) {
+	admin, o := disposableMySQL(t)
+	ctx := context.Background()
+	o.Ledger, o.CallerEnv = memoryLedger{}, []string{}
+	wtDB := SanitizeDBName(o.MainEnv["DB_DATABASE"], o.Slug)
+	shadow := envfile.ShadowName(wtDB)
+	o.WorktreeEnv = map[string]string{"SHADOW_DATABASE_URL": "mysql://root@127.0.0.1:" + o.MainEnv["DB_PORT"] + "/" + shadow}
+	dropAfter(t, admin, wtDB)
+	dropAfter(t, admin, shadow)
+	exec := func(queries ...string) {
+		t.Helper()
+		for _, q := range queries {
+			if _, err := admin.Exec(q); err != nil {
+				t.Fatalf("%s: %v", q, err)
+			}
+		}
+	}
+	there := func(name string) int {
+		t.Helper()
+		var n int
+		if err := admin.QueryRow("SELECT COUNT(*) FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = ?", name).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if _, err := Provision(ctx, o, false); err != nil {
+		t.Fatal(err)
+	}
+	exec("CREATE TABLE `"+wtDB+"`.mine (id INT)", "DROP TABLE `"+wtDB+"`.mine")
+	if _, err := Provision(ctx, o, false); err != nil {
+		t.Fatalf("the repeat run: %v", err)
+	}
+
+	exec("DROP DATABASE `"+shadow+"`", "CREATE DATABASE `"+shadow+"`")
+	_, err := Provision(ctx, o, false)
+	requireCode(t, err, "SHADOW_DB_NOT_OWNED")
+	exec("DROP DATABASE `"+wtDB+"`", "CREATE DATABASE `"+wtDB+"`")
+	for _, reset := range []bool{false, true} {
+		_, err = Provision(ctx, o, reset)
+		requireCode(t, err, "DB_NOT_OWNED")
+	}
+	if err := Drop(ctx, o, wtDB, ""); err != nil {
+		t.Fatal(err)
+	}
+	if there(wtDB) != 1 || there(shadow) != 1 {
+		t.Fatalf("recreated databases left: %d, shadow %d", there(wtDB), there(shadow))
+	}
+}
+
+// Intent (uncertain ownership): a database that only has the name a branch would be given is someone
+// else's, so it is neither used, reset nor removed.
+func TestMySQLUnrecordedDatabaseIsLeft(t *testing.T) {
+	admin, o := disposableMySQL(t)
+	ctx := context.Background()
+	o.CallerEnv = []string{}
+	wtDB := SanitizeDBName(o.MainEnv["DB_DATABASE"], o.Slug)
+	if _, err := admin.Exec("CREATE DATABASE `" + wtDB + "`"); err != nil {
+		t.Fatal(err)
+	}
+	dropAfter(t, admin, wtDB)
+	if _, err := admin.Exec("CREATE TABLE `" + wtDB + "`.theirs (id INT)"); err != nil {
+		t.Fatal(err)
+	}
+	for _, reset := range []bool{false, true} {
+		_, err := Provision(ctx, o, reset)
+		requireCode(t, err, "DB_NOT_OWNED")
+	}
+	requireCode(t, CheckTarget(ctx, o), "DB_NOT_OWNED")
+	var left []string
+	o.Kept = func(name string) { left = append(left, name) }
+	if err := Drop(ctx, o, wtDB, ""); err != nil || !slices.Contains(left, wtDB) {
+		t.Fatalf("drop left %v, %v", left, err)
+	}
+	var n int
+	if err := admin.QueryRow("SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME='theirs'", wtDB).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("their table = %d, %v", n, err)
+	}
+}
+
+func dropAfter(t *testing.T, admin *sql.DB, name string) {
+	t.Helper()
+	t.Cleanup(func() {
+		if _, err := admin.Exec("DROP DATABASE IF EXISTS `" + name + "`"); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// spareLedger notes whether the spare existed when it was recorded, and each record retired.
+type spareLedger struct {
+	memoryLedger
+	there   func(string) bool
+	spare   string
+	existed bool
+	// standing is whether the spare was still there when its cleanup asked for it.
+	standing bool
+	retired  chan string
+}
+
+func (l *spareLedger) Created(name, identity string) error {
+	if strings.Contains(name, "_av_warm_") {
+		l.spare, l.existed = name, l.there(name)
+	}
+	return l.memoryLedger.Created(name, identity)
+}
+
+// Owns is what a cleanup asks before its DROP, so a spare already gone by then was dropped twice.
+func (l *spareLedger) Owns(name, identity string) (bool, error) {
+	if name == l.spare {
+		l.standing = l.there(name)
+	}
+	return l.memoryLedger.Owns(name, identity)
+}
+
+func (l *spareLedger) Forget(name string) error {
+	err := l.memoryLedger.Forget(name)
+	l.retired <- name
+	return err
+}
+
+// Intent (MySQL ownership): a failed build removes only the database that still carries its mark, and a
+// shadow that could not be recorded is not left behind.
+func TestMySQLFailedBuildDropsOnlyItsOwn(t *testing.T) {
+	admin, o := disposableMySQL(t)
+	ctx := context.Background()
+	o.Ledger, o.CallerEnv, o.Config.MigrateCmd = memoryLedger{}, []string{}, "exit 1"
+	wtDB := SanitizeDBName(o.MainEnv["DB_DATABASE"], o.Slug)
+	dropAfter(t, admin, wtDB)
+	o.onCreate = func(name, identity string) error {
+		for _, q := range []string{"DROP DATABASE `" + name + "`", "CREATE DATABASE `" + name + "`"} {
+			if _, err := admin.Exec(q); err != nil {
+				return err
+			}
+		}
+		return o.created(name, identity)
+	}
+	_, err := Provision(ctx, o, false)
+	requireCode(t, err, "MYSQL_MIGRATE_FAILED")
+	there := func(name string) int {
+		t.Helper()
+		var n int
+		if err := admin.QueryRow("SELECT COUNT(*) FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = ?", name).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if there(wtDB) != 1 {
+		t.Fatal("the failed build dropped a database that took its name")
+	}
+
+	shadow := envfile.ShadowName(wtDB)
+	dropAfter(t, admin, shadow)
+	o.Ledger = refusingLedger{memoryLedger{}}
+	if err := ensureMySQLShadow(ctx, admin, o, shadow); !errors.Is(err, errRefused) {
+		t.Fatalf("unrecorded shadow: %v", err)
+	}
+	if there(shadow) != 0 {
+		t.Fatal("the unrecorded shadow was left")
+	}
+}
+
+var errRefused = errors.New("the record cannot be written")
+
+type refusingLedger struct{ memoryLedger }
+
+func (refusingLedger) Created(string, string) error { return errRefused }

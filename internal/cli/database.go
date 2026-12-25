@@ -11,6 +11,7 @@ import (
 	"github.com/niks0501/arboveil/internal/db"
 	"github.com/niks0501/arboveil/internal/envfile"
 	"github.com/niks0501/arboveil/internal/gitwt"
+	"github.com/niks0501/arboveil/internal/proxy"
 )
 
 func (r *Runner) cmdDB(ctx context.Context, args []string) error {
@@ -21,7 +22,7 @@ func (r *Runner) cmdDB(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	cfg, _, err := config.Load(wt.WorktreePath, wt.MainRepoPath, r.CfgPath)
+	cfg, cfgPath, err := config.Load(wt.WorktreePath, wt.MainRepoPath, r.CfgPath)
 	if err != nil {
 		return err
 	}
@@ -33,12 +34,12 @@ func (r *Runner) cmdDB(ctx context.Context, args []string) error {
 		return err
 	}
 	var res *db.Result
-	if cfg.Database.Mode == "mysql" {
-		res, err = daemon.ResetMySQL(ctx, r.HomeDir, wt, cfg)
+	if cfg.Database.Mode != "sqlite-backup" {
+		res, err = daemon.ResetDatabase(ctx, r.HomeDir, wt, cfg, cfgPath)
 	} else {
 		mainEnv := envfile.Load(wt.MainRepoPath, cfg.Env.Files, r.Masker)
 		wtEnv := envfile.Load(wt.WorktreePath, cfg.Env.Files, r.Masker)
-		res, err = db.Provision(ctx, db.Options{
+		opts := db.Options{
 			MainRepoRoot: wt.MainRepoPath,
 			WorktreeRoot: wt.WorktreePath,
 			Project:      cfg.Project,
@@ -46,7 +47,17 @@ func (r *Runner) cmdDB(ctx context.Context, args []string) error {
 			Config:       cfg.Database,
 			MainEnv:      mainEnv,
 			WorktreeEnv:  wtEnv,
-		}, true)
+		}
+		if !wt.IsMain {
+			port, err := config.MachinePort(r.HomeDir, cfg.Proxy.Port)
+			if err != nil {
+				return err
+			}
+			if opts.WorktreeEnv, err = db.ResetEnv(opts, cfg, wt.Slug, proxy.LoopbackWebhookURL(port, cfg.Project, wt.Slug), r.Masker); err != nil {
+				return err
+			}
+		}
+		res, err = db.Provision(ctx, opts, true)
 	}
 	if err != nil {
 		return err

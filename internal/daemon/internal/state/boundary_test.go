@@ -32,8 +32,10 @@ type boundaryRules struct {
 
 var productionRules = boundaryRules{
 	databaseSQL: map[string]string{
-		"internal/db/db.go":    "provisions user SQLite, Postgres and MySQL databases; never opens state.db",
-		"internal/db/clone.go": "clones MySQL schemas through database/sql; imports no SQLite driver",
+		"internal/db/db.go":       "provisions user SQLite, Postgres and MySQL databases; never opens state.db",
+		"internal/db/clone.go":    "clones MySQL schemas through database/sql; imports no SQLite driver",
+		"internal/db/postgres.go": "provisions user Postgres databases; never opens state.db",
+		"internal/db/gc.go":       "lists and drops derived user databases; never opens state.db",
 	},
 	sqliteDriver: map[string]string{
 		"internal/db/db.go": "user SQLite Online Backup of the configured golden database",
@@ -365,7 +367,7 @@ func containsArg(args []ast.Expr, target ast.Expr) bool {
 }
 
 // Self-tests: synthetic trees prove the scanner rejects each bypass the
-// allowlists must not admit, and that the three real exempt files pass.
+// allowlists must not admit, and that the real exempt files pass.
 
 func writeTree(t *testing.T, files map[string]string) string {
 	t.Helper()
@@ -481,7 +483,7 @@ func TestBoundaryRejectsStaleAllowlistEntries(t *testing.T) {
 func TestBoundaryAcceptsRealAllowlistedFiles(t *testing.T) {
 	repo := findRepoRoot(t)
 	files := map[string]string{}
-	for _, rel := range []string{"internal/db/db.go", "internal/db/clone.go", "internal/cli/hook.go"} {
+	for _, rel := range []string{"internal/db/db.go", "internal/db/clone.go", "internal/db/postgres.go", "internal/db/gc.go", "internal/cli/hook.go"} {
 		src, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(rel)))
 		if err != nil {
 			t.Fatalf("read %s: %v", rel, err)

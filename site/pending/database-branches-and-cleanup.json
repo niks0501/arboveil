@@ -1,0 +1,18 @@
+{
+  "id": "database-branches-and-cleanup",
+  "category": "Changed",
+  "title": "Migrate each branch's database and remove unused ones",
+  "impact": "migrate_cmd runs in the linked worktree, so each branch applies its own migrations, on SQLite too. template_source picks what a new database starts from; without migrate_cmd, PostgreSQL now copies the main database instead of starting empty. Companion variables such as DIRECT_URL move to the worktree database. gc --db and an hourly pass remove unused databases Arboveil recorded creating. PostgreSQL, MySQL and MariaDB databases Arboveil cannot prove it created are no longer reused or dropped. Stop an older daemon after upgrading.",
+  "example": "Run arboveil gc --db --dry-run --json to list what would be removed.",
+  "guide": "troubleshooting/",
+  "review": {
+    "limits": "Copying the main PostgreSQL database needs no other session on it. PostgreSQL, MySQL and MariaDB worktree databases made by earlier versions are neither reused nor dropped, so setup in those worktrees stops with DB_NOT_OWNED until the old database is removed. MySQL and MariaDB need CREATE ROUTINE for the mark that proves a database is Arboveil's; a database recreated by another tool loses it and is no longer reused or removed. Left-behind MySQL spares are not removed. A db reset that runs migrate_cmd needs hydrate first when Redis, mail or webhook isolation settings are missing. Only listed migration locations and schema_paths change a template.",
+    "guideExemption": "The README's Database branches section documents the settings; the troubleshooting guide needs no new step."
+  },
+  "paths": [
+    ".github/workflows/ci.yml",
+    "README.md",
+    "docs/schemas/",
+    "internal/"
+  ]
+}

@@ -387,6 +387,11 @@ func TestFallbackClassification(t *testing.T) {
 		"WORKTREE_GIT_CHECK_FAILED",
 		"DEP_UNLINK_FAILED",
 		"DEP_UNSAFE_TARGET",
+		"DB_NOT_OWNED",
+		"SHADOW_DB_NOT_OWNED",
+		"SHADOW_DB_UNVERIFIED",
+		"DB_RESET_NEEDS_HYDRATE",
+		"SQLITE_PATH_REDIRECTED",
 	}
 	for _, code := range mustStop {
 		cls := aperr.Classify(code)
