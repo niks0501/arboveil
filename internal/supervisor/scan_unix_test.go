@@ -76,11 +76,7 @@ func TestJobKeepsAGroupItCouldNotList(t *testing.T) {
 	if err := job.Terminate(); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(5 * time.Second); ProcessIdentity(pid) != ""; time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the worker survived the second stop")
-		}
-	}
+	gone(t, pid)
 }
 
 // Task intent: a stop does not report success for what an ended shell left when
@@ -101,7 +97,9 @@ func TestJobReportsWhatAnUnlistedShellLeft(t *testing.T) {
 func TestJobKeepsAGroupWhoseShellIsNotReaped(t *testing.T) {
 	job := &WorktreeJob{}
 	mp, _ := startWorker(t, job, "", "wait")
-	// A listing taken as the shell ended, before its group was recorded.
+	// Listings taken as the shell ended, before its group was recorded.
+	listing = func() ([]procInfo, error) { return nil, nil }
+	t.Cleanup(func() { listing = listProcesses })
 	if _, err := job.signalGroup(nil, mp.pid, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -114,21 +112,102 @@ func TestJobKeepsAGroupWhoseShellIsNotReaped(t *testing.T) {
 	}
 }
 
+// Task intent: a process forked while a listing was read, and so left out of
+// it, is still stopped.
+func TestJobStopsWhatAStaleListingMissed(t *testing.T) {
+	job := &WorktreeJob{}
+	mp, pid := startWorker(t, job, "", "")
+	<-mp.Done()
+	stale := true
+	listing = func() ([]procInfo, error) {
+		if stale {
+			stale = false
+			return nil, nil
+		}
+		return listProcesses()
+	}
+	t.Cleanup(func() { listing = listProcesses })
+	if err := job.Terminate(); err != nil {
+		t.Fatal(err)
+	}
+	gone(t, pid)
+}
+
+// Task intent: a member of a service that cannot be read is not taken to have
+// ended.
+func TestJobReportsAMemberItCannotRead(t *testing.T) {
+	job := &WorktreeJob{}
+	mp, pid := startWorker(t, job, "", "")
+	<-mp.Done()
+	listing = func() ([]procInfo, error) { return nil, nil }
+	reading = func(of int) (procInfo, error) {
+		if of == pid {
+			return procInfo{}, os.ErrPermission
+		}
+		return readProcess(of)
+	}
+	t.Cleanup(func() { listing, reading = listProcesses, readProcess })
+	if err := job.Terminate(); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("got %v", err)
+	}
+	listing, reading = listProcesses, readProcess
+	if err := job.Terminate(); err != nil {
+		t.Fatal(err)
+	}
+	gone(t, pid)
+}
+
 // Task intent: cancelling a standby migration returns even when its tree cannot
-// be stopped, and says so.
+// be listed, ends the shell's own group, and says it may still be running until
+// a later stop shows otherwise.
 func TestRunBackgroundCancelsWithoutAListing(t *testing.T) {
-	failListing(t, 0)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	broken := failListing(t, 0)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	returned := make(chan error, 1)
 	dir := t.TempDir()
-	go func() { returned <- RunBackground(ctx, "exec sleep 40", dir, os.Environ()) }()
+	name := filepath.Join(dir, "child")
+	go func() {
+		returned <- RunBackground(ctx, "sleep 40 & echo $! >child; wait", dir, os.Environ())
+	}()
+	pid := 0
+	for deadline := time.Now().Add(10 * time.Second); pid == 0; time.Sleep(20 * time.Millisecond) {
+		if b, err := os.ReadFile(name); err == nil && strings.HasSuffix(string(b), "\n") {
+			pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+		}
+		if pid == 0 && time.Now().After(deadline) {
+			t.Fatal("the child was not named")
+		}
+	}
+	identity := ProcessIdentity(pid)
+	t.Cleanup(func() {
+		if pid > 1 && identity != "" && ProcessIdentity(pid) == identity {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+	cancel()
 	select {
 	case err := <-returned:
-		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "may still be running") {
+		var running *StillRunning
+		if !errors.Is(err, context.Canceled) || !errors.As(err, &running) {
 			t.Fatalf("got %v", err)
+		}
+		gone(t, pid)
+		broken.Store(false)
+		if err := running.Stop(); err != nil {
+			t.Fatal(err)
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("cancelling waited for the migration to end by itself")
+	}
+}
+
+// gone waits for pid to end.
+func gone(t *testing.T, pid int) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ProcessIdentity(pid) != ""; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("process %d survived", pid)
+		}
 	}
 }

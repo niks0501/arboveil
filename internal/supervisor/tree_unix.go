@@ -212,8 +212,12 @@ func (o Owned) Stop() error {
 	return m.stop()
 }
 
-// listing is listProcesses, replaced by tests of a listing that fails.
-var listing = listProcesses
+// listing and reading are listProcesses and readProcess, replaced by tests of
+// ones that fail or lag behind.
+var (
+	listing = listProcesses
+	reading = readProcess
+)
 
 // ErrStarted marks a failure that came after the command had begun to run.
 var ErrStarted = errors.New("the command had started")
@@ -420,13 +424,31 @@ func (m *members) holds(all []procInfo) bool {
 }
 
 // claim reports that the group is still the tree's, forgetting it once it is
-// not. The caller holds mu.
-func (m *members) claim(all []procInfo) (bool, error) {
+// not. It replaces all when that listing missed what shows the group is ours.
+// The caller holds mu.
+func (m *members) claim(all *[]procInfo) (bool, error) {
 	if m.unreaped {
-		m.record(all)
+		m.record(*all)
 	}
-	if m.holds(all) {
+	if m.holds(*all) {
 		return true, nil
+	}
+	// A process forked while a listing is read can be left out of it.
+	if m.group > 1 && !errors.Is(syscall.Kill(-m.group, 0), syscall.ESRCH) {
+		now, err := listing()
+		if err != nil {
+			return false, err
+		}
+		*all = now
+		if m.unreaped {
+			m.record(now)
+		}
+		if m.holds(now) {
+			return true, nil
+		}
+	}
+	if err := m.unreadable(); err != nil {
+		return false, err
 	}
 	if !m.unreaped {
 		if m.unlisted && m.group > 1 && syscall.Kill(-m.group, 0) == nil {
@@ -435,6 +457,27 @@ func (m *members) claim(all []procInfo) (bool, error) {
 		m.group = 0
 	}
 	return false, nil
+}
+
+// unreadable reports a known member that cannot be read, which is not thereby
+// gone. Only known ones: others we may not read are not ours to report.
+func (m *members) unreadable() error {
+	check := func(pid int, identity string) error {
+		if identity == "" {
+			return nil
+		}
+		if _, err := reading(pid); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("process %d: %w", pid, err)
+		}
+		return nil
+	}
+	errs := []error{check(m.root.pid, m.root.identity)}
+	for pid, identity := range m.known {
+		if pid != m.root.pid {
+			errs = append(errs, check(pid, identity))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // leaderEnded records who is left in the group. It is called once the leader has
@@ -469,8 +512,8 @@ func (m *members) send(s syscall.Signal) (sent bool, err error) {
 	// A member that cannot be read is not thereby gone.
 	var unread error
 	in := func(pid int, identity string) bool {
-		p, err := readProcess(pid)
-		if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, os.ErrPermission) {
+		p, err := reading(pid)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			unread = err
 		}
 		return err == nil && identity != "" && p.identity == identity && p.pgid == m.group
@@ -510,7 +553,7 @@ func (m *members) find(all []procInfo) ([]process, error) {
 	var lost error
 	if m.group > 1 {
 		var ours bool
-		if ours, lost = m.claim(all); ours {
+		if ours, lost = m.claim(&all); ours {
 			group = m.group
 		}
 	}
@@ -562,6 +605,8 @@ func (m *members) find(all []procInfo) ([]process, error) {
 	// What was found is stopped first; a later pass reports the rest.
 	if len(found) > 0 {
 		lost = nil
+	} else if lost == nil {
+		lost = m.unreadable()
 	}
 	return found, lost
 }

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -30,7 +31,11 @@ const DetachedEnv = "ARBOVEIL_DAEMON_DETACHED"
 
 // withoutDetached keeps a command from passing as a daemon launched on its own.
 func withoutDetached(env []string) []string {
-	return slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, DetachedEnv+"=") })
+	return slices.DeleteFunc(env, func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		// Windows reads a variable by any casing of its name.
+		return name == DetachedEnv || runtime.GOOS == "windows" && strings.EqualFold(name, DetachedEnv)
+	})
 }
 
 // Owned names one foreground command's tree to whoever is to stop it should the
@@ -711,6 +716,7 @@ func RunBackground(ctx context.Context, command, dir string, env []string) error
 	}
 	proc, err := startManagedProcess(job, command, dir, env)
 	if err != nil {
+		_ = job.Terminate()
 		return err
 	}
 	for _, pipe := range []io.ReadCloser{proc.Stdout(), proc.Stderr()} {
@@ -731,6 +737,22 @@ func RunBackground(ctx context.Context, command, dir string, env []string) error
 	}
 }
 
+// StillRunning is a migration whose tree could not be stopped. What it uses
+// must not be removed until Stop succeeds.
+type StillRunning struct {
+	job *WorktreeJob
+	err error
+}
+
+func (e *StillRunning) Error() string {
+	return "standby migration may still be running: " + e.err.Error()
+}
+
+func (e *StillRunning) Unwrap() error { return e.err }
+
+// Stop tries again to end the tree.
+func (e *StillRunning) Stop() error { return e.job.Terminate() }
+
 // stopBackground ends a migration's tree, saying if some of it may still run.
 // It does not wait without limit: a stop that failed may have signalled nothing.
 func stopBackground(job *WorktreeJob, proc *managedProcess) error {
@@ -747,7 +769,7 @@ func stopBackground(job *WorktreeJob, proc *managedProcess) error {
 		err = errors.Join(err, errors.New("its shell did not exit"))
 	}
 	if err != nil {
-		return fmt.Errorf("standby migration may still be running: %w", err)
+		return &StillRunning{job, err}
 	}
 	return nil
 }

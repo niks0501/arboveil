@@ -195,7 +195,12 @@ func TestExecTimeoutSparesOwnDaemon(t *testing.T) {
 	// A --foreground daemon is the command itself, whatever its environment says.
 	other := t.TempDir()
 	t.Cleanup(func() { _, _, _ = runCLI(t, bin, main, other, "daemon", "stop", "--json") })
-	t.Setenv("ARBOVEIL_DAEMON_DETACHED", "1")
+	// Windows reads a variable by any casing, so a wrapper may have set it so.
+	declared := "ARBOVEIL_DAEMON_DETACHED"
+	if runtime.GOOS == "windows" {
+		declared = strings.ToLower(declared)
+	}
+	t.Setenv(declared, "1")
 	timed := exec.Command(bin, "--cwd", worktree, "--home", home, "exec", "--json", "--timeout", "8s", "--", bin, "--home", other, "daemon", "--foreground", "--proxy-port", strconv.Itoa(pickFreePort(t)))
 	if err := timed.Start(); err != nil {
 		t.Fatal(err)

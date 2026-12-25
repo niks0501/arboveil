@@ -5,11 +5,14 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +28,8 @@ type Standbys struct {
 	workers  sync.WaitGroup
 	active   map[*slot]struct{}
 	closed   bool
+	// unstopped keeps, by worktree, the migrations that could not be stopped.
+	unstopped map[string][]*supervisor.StillRunning
 }
 type project struct{ root, name string }
 type slot struct {
@@ -158,6 +163,15 @@ func (p *Standbys) Refill(ctx context.Context, o Options) {
 		o.Slug = "warm_" + hex.EncodeToString(id[:])
 		o.standby = true
 		res, err := provisionMySQL(build, o, false)
+		var running *supervisor.StillRunning
+		if errors.As(err, &running) {
+			p.mu.Lock()
+			if p.unstopped == nil {
+				p.unstopped = make(map[string][]*supervisor.StillRunning)
+			}
+			p.unstopped[s.root] = append(p.unstopped[s.root], running)
+			p.mu.Unlock()
+		}
 		var db *spare
 		if err == nil {
 			o.WorktreeEnv = nil
@@ -182,8 +196,9 @@ func (p *Standbys) Refill(ctx context.Context, o Options) {
 }
 
 // A replacement may already own the project slot while an older migration
-// still holds files. Drain both before the daemon unlinks the checkout.
-func (p *Standbys) CancelWorktree(root string) {
+// still holds files. Drain both before the daemon unlinks the checkout, and
+// leave the checkout alone on error: a migration may still run in it.
+func (p *Standbys) CancelWorktree(root string) error {
 	p.mu.Lock()
 	var wait []chan struct{}
 	for s := range p.active {
@@ -196,6 +211,26 @@ func (p *Standbys) CancelWorktree(root string) {
 	for _, done := range wait {
 		<-done
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.stopLeft(root)
+}
+
+// stopLeft tries again on the migrations of root that could not be stopped. The
+// caller holds mu.
+func (p *Standbys) stopLeft(root string) error {
+	var errs []error
+	p.unstopped[root] = slices.DeleteFunc(p.unstopped[root], func(r *supervisor.StillRunning) bool {
+		err := r.Stop()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%v: %w", r, err))
+		}
+		return err == nil
+	})
+	if len(p.unstopped[root]) == 0 {
+		delete(p.unstopped, root)
+	}
+	return errors.Join(errs...)
 }
 
 func (s *spare) drop() {
@@ -214,6 +249,13 @@ func (p *Standbys) Close() {
 	p.projects = nil
 	p.mu.Unlock()
 	p.workers.Wait()
+	p.mu.Lock()
+	for root := range p.unstopped {
+		if err := p.stopLeft(root); err != nil {
+			log.Printf("arboveil: %v", err)
+		}
+	}
+	p.mu.Unlock()
 	for _, s := range slots {
 		if s.ready != nil {
 			s.ready.drop()

@@ -4,6 +4,7 @@ package supervisor
 
 import (
 	"bufio"
+	"errors"
 	"os"
 	"os/exec"
 	"strings"
@@ -102,5 +103,22 @@ func TestStopReportsAMemberItCannotInspect(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Task intent: a job that cannot be listed may hold a daemon, so it is not
+// ended atomically, and the stop is reported incomplete.
+func TestStopSparesAJobItCannotList(t *testing.T) {
+	job, err := newWorktreeJob()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = job.Terminate() })
+	unlisted := errors.New("the job cannot be listed")
+	listJob = func(windows.Handle) ([]uint32, error) { return nil, unlisted }
+	t.Cleanup(func() { listJob = jobPIDs })
+	spared, err := stopAllButDaemons(job, 0)
+	if !spared || !errors.Is(err, unlisted) {
+		t.Fatalf("spared %v, %v", spared, err)
 	}
 }

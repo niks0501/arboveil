@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -14,9 +16,29 @@ import (
 	"github.com/niks0501/arboveil/internal/supervisor"
 )
 
+// inOwnProcess runs the calling test again alone in a process of its own, and
+// reports whether this is that process. Starting a tree makes its process adopt
+// every orphan from then on, which would leave zombies to the tests after it.
+func inOwnProcess(t *testing.T) bool {
+	t.Helper()
+	const own = "ARBOVEIL_TEST_OWN_PROCESS"
+	if os.Getenv(own) == t.Name() {
+		return true
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
+	cmd.Env = append(os.Environ(), own+"="+t.Name())
+	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "--- PASS: "+t.Name()) {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return false
+}
+
 // Task intent: a signal that arrives while exec waits for the daemon stops the
 // command from starting.
 func TestRunTreeStartsNothingAfterASignal(t *testing.T) {
+	if !inOwnProcess(t) {
+		return
+	}
 	ran := filepath.Join(t.TempDir(), "ran")
 	abandoned := make(chan struct{})
 	// A daemon that answers only once it is given up, or too late.
@@ -37,5 +59,37 @@ func TestRunTreeStartsNothingAfterASignal(t *testing.T) {
 	}
 	if _, err := os.Stat(ran); !os.IsNotExist(err) {
 		t.Fatalf("the command ran: %v", err)
+	}
+}
+
+// Task intent: cancelling exec as the command ends still stops what the command
+// left running.
+func TestRunTreeStopsAWorkerWhenASignalRacesTheExit(t *testing.T) {
+	if !inOwnProcess(t) {
+		return
+	}
+	name := filepath.Join(t.TempDir(), "worker")
+	cmd := exec.Command("sh", "-c", `sleep 60 >/dev/null 2>&1 & echo $! >"$WORKER"; kill -TERM $PPID`)
+	cmd.Env = append(os.Environ(), "WORKER="+name)
+	res, err := runTree(cmd, 0, func(supervisor.Owned) error { return nil }, func() {})
+	b, readErr := os.ReadFile(name)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	identity := supervisor.ProcessIdentity(pid)
+	t.Cleanup(func() {
+		if pid > 1 && identity != "" && supervisor.ProcessIdentity(pid) == identity {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+	if err != nil || !res.interrupted {
+		t.Fatalf("got %+v, %v", res, err)
+	}
+	// An ended worker nobody has waited for yet has no identity either.
+	for deadline := time.Now().Add(5 * time.Second); supervisor.ProcessIdentity(pid) != ""; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("process %d survived", pid)
+		}
 	}
 }

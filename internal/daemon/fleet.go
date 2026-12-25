@@ -325,7 +325,9 @@ func (d *Daemon) removeLease(ctx context.Context, wt state.WorktreeRecord, orpha
 			}
 		}
 	}
-	d.standbys.CancelWorktree(wt.WorktreePath)
+	if e = d.standbys.CancelWorktree(wt.WorktreePath); e != nil {
+		return out, e
+	}
 	d.disarm(s)
 	s.forgetHydration()
 	s.running = [32]byte{}

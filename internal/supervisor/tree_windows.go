@@ -201,6 +201,9 @@ func jobPIDs(job windows.Handle) ([]uint32, error) {
 	}
 }
 
+// listJob is jobPIDs, replaced by tests of a job that cannot be listed.
+var listJob = jobPIDs
+
 // stopAllButDaemons reports whether the job must be spared its atomic
 // termination: it holds a daemon, or a process that could not be told from one.
 // Otherwise it stops nothing.
@@ -216,7 +219,7 @@ func stopAllButDaemons(j *WorktreeJob, root uint32) (spared bool, err error) {
 	var listed error
 	for range 20 {
 		var pids []uint32
-		if pids, listed = jobPIDs(j.handle); listed != nil {
+		if pids, listed = listJob(j.handle); listed != nil {
 			time.Sleep(50 * time.Millisecond)
 			continue
 		}
@@ -269,8 +272,9 @@ func stopAllButDaemons(j *WorktreeJob, root uint32) (spared bool, err error) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	// A job that cannot be listed may hold a daemon as well.
 	if listed != nil {
-		return spared, listed
+		return true, listed
 	}
 	return spared, errors.Join(append(failed, errors.New("processes kept running while the tree was being stopped"))...)
 }

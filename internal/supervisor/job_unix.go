@@ -46,7 +46,7 @@ func (j *WorktreeJob) signalGroup(all []procInfo, pgid int, sig syscall.Signal) 
 	if m == nil || m.group != pgid {
 		return false, nil
 	}
-	if ours, err := m.claim(all); !ours {
+	if ours, err := m.claim(&all); !ours {
 		return false, err
 	}
 	m.record(all)
@@ -199,10 +199,21 @@ func (p *managedProcess) Done() <-chan struct{} { return p.done }
 func (p *managedProcess) ExitCode() int         { return p.exitCode }
 
 func (p *managedProcess) Kill() error {
+	p.job.mu.Lock()
+	// Until its shell is reaped the number can be no other group's, so the whole
+	// group can be signalled without listing it.
+	if p.job.groups[p.pid].unreaped {
+		err := syscall.Kill(-p.pid, syscall.SIGKILL)
+		p.job.mu.Unlock()
+		if errors.Is(err, syscall.ESRCH) {
+			return nil
+		}
+		return err
+	}
+	p.job.mu.Unlock()
 	all, err := listing()
 	if err != nil {
-		// The shell is still ours by its handle.
-		return errors.Join(err, p.cmd.Process.Kill())
+		return err
 	}
 	_, err = p.job.signalGroup(all, p.pid, syscall.SIGKILL)
 	return err

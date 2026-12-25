@@ -430,7 +430,12 @@ wait:
 		}
 	}
 
-	// The command can exit before its Ctrl+C is read.
+	// The command can exit before its signal is read. Stop delivers what is on its
+	// way; the other channel keeps a later one from ending us while we clean up.
+	late := make(chan os.Signal, 1)
+	signal.Notify(late, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(late)
+	signal.Stop(signals)
 	select {
 	case sig := <-signals:
 		if sig == os.Interrupt && tree.Typed() {

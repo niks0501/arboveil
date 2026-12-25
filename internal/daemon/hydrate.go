@@ -396,7 +396,9 @@ func (d *Daemon) hydratedEnv(s *session, req hydrateRequest) (*Hydration, error)
 
 // retireConsumers stops what still runs against a worktree's current lease.
 func (d *Daemon) retireConsumers(wtKey string) error {
-	d.standbys.CancelWorktree(wtKey)
+	if err := d.standbys.CancelWorktree(wtKey); err != nil {
+		return err
+	}
 	s := d.session(wtKey)
 	d.disarm(s)
 	s.running = [32]byte{}

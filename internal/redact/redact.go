@@ -183,13 +183,21 @@ func (m *Masker) spans(text string) [][]int {
 	if m != nil {
 		m.mu.RLock()
 		for _, s := range m.sorted {
+			first := len(found)
 			for at := 0; ; {
 				i := strings.Index(text[at:], s)
 				if i < 0 {
 					break
 				}
-				found = append(found, []int{at + i, at + i + len(s)})
-				at += i + 1
+				from := at + i
+				// Joined here as well: a repetitive secret overlaps itself at
+				// every byte.
+				if n := len(found); n > first && from < found[n-1][1] {
+					found[n-1][1] = from + len(s)
+				} else {
+					found = append(found, []int{from, from + len(s)})
+				}
+				at = from + 1
 			}
 		}
 		m.mu.RUnlock()
