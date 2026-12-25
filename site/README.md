@@ -28,6 +28,21 @@ Review both templates and the bootstrap commands together. Users need a trusted,
 
 Run `node installers/native.mjs` on a matching host. The isolated probe caches actual release archives, substitutes staged Pages responses, and exercises clean install, upgrade, repeat, rollback, mismatches, downgrade refusal, removal and an unmanaged collision. The history-only older release is generated for the probe only. Update the release pair alongside stable release review. Verify actual downloads and copied commands separately after deployment.
 
+## Dependency advisories
+
+Reviewed on 2026-12-25: `npm audit` reports 11 packages (8 high, 3 moderate), none reachable by a site visitor or by outside input. These packages run only while the site is built and checked, on files from this repository and pages built from them. The published site is static files.
+
+| Advisory | Severity | Why it is not reachable |
+| --- | --- | --- |
+| parse5 [GHSA-wp8c-jm64-5g84](https://github.com/advisories/GHSA-wp8c-jm64-5g84) | High | It needs unpaired low surrogates in the input. Every page Cheerio parses is read as UTF-8, which turns those into U+FFFD. |
+| domutils [GHSA-67qx-9g9r-35qr](https://github.com/advisories/GHSA-67qx-9g9r-35qr) | High | It needs `getFeed()`, which neither the site scripts nor Cheerio call. |
+| domutils [GHSA-42h4-gpjh-8xhf](https://github.com/advisories/GHSA-42h4-gpjh-8xhf) | High | It slows selection on very large or deeply nested documents. Only this project's own pages and reviewed diagrams are selected from, so the worst case is a slow build. |
+| domutils and css-what, the rest | Moderate | They need hostile deeply nested documents or selectors. Selectors are written in the site scripts or in the build tools. |
+
+The other packages listed by `npm audit` are flagged only for depending on these three. No release in the declared version ranges fixes them: the fixes are new major versions of parse5, domutils and css-what, which Cheerio 1.2.0 and SVGO 4.1.0 do not accept. Do not run `npm audit fix --force`, which downgrades Astro and Cheerio.
+
+Review this again when Cheerio or Astro is updated, when `npm audit` reports something not listed here, or before the build parses anything from outside this repository, such as a fetched page or feed.
+
 ## Every change needs a note
 
 Add one `pending/<id>.json` per independent change, using the examples in [pending](pending/). State user impact (or that runtime behavior is unchanged), use separate IDs for distinct effects in one file, and do not include secrets or embargoed details.
