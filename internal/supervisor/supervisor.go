@@ -335,10 +335,22 @@ type Orphan struct {
 	Identity string
 }
 
+// InternalURLPrefix begins the variable that says where a service listens.
+const InternalURLPrefix = "ARBOVEIL_INTERNAL_URL_"
+
+// InternalURL is the variable naming where a service listens on this machine.
+// It gives an address: server-side clients may not resolve *.localhost.
+func InternalURL(name string, port int) (key, value string) {
+	return InternalURLPrefix + envName(name), fmt.Sprintf("http://127.0.0.1:%d", port)
+}
+
+func envName(service string) string {
+	return strings.ToUpper(strings.ReplaceAll(service, "-", "_"))
+}
+
 // ServiceEnv is the environment one service runs with, over base. A port of
 // zero assigns none, so PORT is what base or the service's own env gives.
-// siblingPorts holds the port of every service of a stack being launched, and
-// is nil otherwise.
+// siblingPorts holds the port of each service to give an internal URL for.
 func ServiceEnv(base map[string]string, svcCfg config.ServiceConfig, name, slug string, port int, origin string, serviceOrigins map[string]string, siblingPorts map[string]int) map[string]string {
 	vars := make(map[string]string, len(base)+16)
 	for k, v := range base {
@@ -357,13 +369,13 @@ func ServiceEnv(base map[string]string, svcCfg config.ServiceConfig, name, slug 
 	allowed := []string{strings.ToLower(origin)}
 	for _, sName := range slices.Sorted(maps.Keys(serviceOrigins)) {
 		sOrig := serviceOrigins[sName]
-		key := strings.ToUpper(strings.ReplaceAll(sName, "-", "_"))
+		key := envName(sName)
 		vars["SERVICE_ORIGIN_"+key] = sOrig
 		vars["SERVICE_ORIGIN."+sName] = sOrig
 		allowed = append(allowed, strings.ToLower(sOrig))
 		if p := siblingPorts[sName]; p > 0 {
-			// An address, not a name: server-side clients may not resolve *.localhost.
-			vars["ARBOVEIL_INTERNAL_URL_"+key] = fmt.Sprintf("http://127.0.0.1:%d", p)
+			k, v := InternalURL(sName, p)
+			vars[k] = v
 		}
 	}
 	vars["ARBOVEIL_ALLOWED_ORIGINS"] = strings.Join(allowed, ",")

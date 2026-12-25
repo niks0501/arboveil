@@ -255,7 +255,9 @@ Each service started by `up` also gets:
 | `ARBOVEIL_INTERNAL_URL_<SERVICE>` | `http://127.0.0.1:<port>` for each service in the worktree, for server-side calls that need no DNS. The name is upper case, with `-` as `_`. |
 | `ARBOVEIL_ALLOWED_ORIGINS` | The worktree's origin and each service's origin, comma-separated, for the app's CORS or trusted-origin setting. |
 
-Internal URLs exist only for the services of a running stack, not in `[env.rewrite]`, `.env` or `exec`. They reach a service directly, so such calls are not traced and do not keep a preview awake.
+An `exec` command gets the internal URL of each of the worktree's services that is running when it starts.
+
+Internal URLs exist only for the services of a running stack, not in `[env.rewrite]` or `.env`. They reach a service directly, so such calls are not traced and do not keep a preview awake. A stopped, sleeping or exited service gives `exec` no URL, and `exec` does not start or wake it: run `arboveil up` first. A command that runs longer than `idle_sleep` while nothing visits the proxy can have its stack put to sleep under it.
 
 Arboveil never changes CORS headers. When a cross-origin request gets a 403 or 405, or a preflight gets an `Access-Control-Allow-Origin` that is missing or is neither `*` nor exactly that origin, its `trace` entry adds `origin` and `cors_error_hint`. A preflight answered with a success status is not an error, so look for it without `--errors`.
 
@@ -331,7 +333,7 @@ If the first setup fails after Arboveil records the database lease, retry with t
 
 ### Running commands in a worktree
 
-`arboveil exec [flags] -- <command>` hydrates the worktree if needed, then runs the command with its isolated environment, including `ARBOVEIL_BROWSER_PROFILE_DIR`. The command starts in your current directory when that is inside the worktree, and at the worktree root otherwise. Its exit code is returned unchanged; on macOS and Linux a command ended by a signal returns 128 plus the signal number.
+`arboveil exec [flags] -- <command>` hydrates the worktree if needed, then runs the command with its isolated environment, including `ARBOVEIL_BROWSER_PROFILE_DIR` and the internal URLs of running services. The command starts in your current directory when that is inside the worktree, and at the worktree root otherwise. Its exit code is returned unchanged; on macOS and Linux a command ended by a signal returns 128 plus the signal number.
 
 | Flag | Effect |
 | --- | --- |

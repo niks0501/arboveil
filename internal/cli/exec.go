@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -162,13 +163,29 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 		return err
 	}
 
+	ports, err := r.servicePorts(ctx, out)
+	if err != nil {
+		return err
+	}
 	envMap := map[string]string{}
 	for _, kv := range os.Environ() {
 		if idx := strings.IndexByte(kv, '='); idx > 0 {
 			envMap[kv[:idx]] = kv[idx+1:]
 		}
 	}
+	// Ones inherited from a service or an outer exec may be another worktree's.
+	maps.DeleteFunc(envMap, func(k, _ string) bool {
+		if runtime.GOOS == "windows" {
+			k = strings.ToUpper(k)
+		}
+		return strings.HasPrefix(k, supervisor.InternalURLPrefix)
+	})
 	for k, v := range out.MergedEnv {
+		envMap[k] = v
+	}
+	// Sorted as supervisor.ServiceEnv does, so colliding names resolve alike.
+	for _, name := range slices.Sorted(maps.Keys(ports)) {
+		k, v := supervisor.InternalURL(name, ports[name])
 		envMap[k] = v
 	}
 	// An older daemon reports the profile without the variable.
@@ -204,7 +221,7 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 		for name := range out.Config.Services {
 			origins[name] = fmt.Sprintf("http://%s.%s.%s.localhost:%d", name, out.Worktree.Slug, out.Config.Project, out.ProxyPort)
 		}
-		envMap = supervisor.ServiceEnv(envMap, svc, o.service, out.Worktree.Slug, port, out.Origin, origins, nil)
+		envMap = supervisor.ServiceEnv(envMap, svc, o.service, out.Worktree.Slug, port, out.Origin, origins, ports)
 		if mode := out.Config.Database.Mode; mode != "" && mode != "none" && !out.Worktree.IsMain {
 			if err := supervisor.CheckServiceShadow(svc, o.service, envMap, out.MergedEnv); err != nil {
 				return err
@@ -314,6 +331,28 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 		return silentExitError{code: code}
 	}
 	return nil
+}
+
+// servicePorts is where each running service of the worktree listens.
+func (r *Runner) servicePorts(ctx context.Context, h *daemon.Hydration) (map[string]int, error) {
+	if len(h.Config.Services) == 0 {
+		return nil, nil
+	}
+	client, _, err := daemon.Connect(r.HomeDir)
+	if err != nil {
+		return nil, aperr.Wrap(err, "DAEMON_NOT_RUNNING", "arboveil daemon is not running", "run the command again")
+	}
+	services, err := client.Services(ctx, h.Worktree.WorktreePath)
+	if err != nil {
+		return nil, err
+	}
+	ports := map[string]int{}
+	for _, s := range services {
+		if s.Status == "running" {
+			ports[s.Name] = s.Port
+		}
+	}
+	return ports, nil
 }
 
 // deleteVar removes name, in any spelling on Windows, which reads them all as
