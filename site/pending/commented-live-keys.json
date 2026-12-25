@@ -1,0 +1,18 @@
+{
+  "id": "commented-live-keys",
+  "category": "Fixed",
+  "title": "Remove live keys from env file comments",
+  "impact": "With block_live_keys on, isolated and copied env files no longer keep a recognized live key in comment lines, trailing comments or other lines that set no value.",
+  "example": "A commented-out # STRIPE_SECRET= line in the main .env keeps its name in the worktree copy and loses the live key.",
+  "guide": "reference/",
+  "review": {
+    "limits": "Only recognized key patterns are removed. A shared key is removed from comments too, while its value is still passed. blocked_live_keys does not list removals from comments. A worktree gets the fix the next time its env files are isolated; a file already copied by copy_files is left as it is.",
+    "guideExemption": "block_live_keys already promises that live keys stay out of worktrees."
+  },
+  "paths": [
+    "internal/envfile/",
+    "internal/redact/",
+    "README.md",
+    "site/pending/repeated-live-keys.json"
+  ]
+}

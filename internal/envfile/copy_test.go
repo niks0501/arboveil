@@ -78,7 +78,7 @@ func TestCopyFilesGuards(t *testing.T) {
 
 	const live = "sk_live_copy_files_secret_4242"
 	copyWrite(t, filepath.Join(main, "certs", "dev.pem"), "certificate\n")
-	copyWrite(t, filepath.Join(main, ".env.test"), "STRIPE_KEY="+live+"\nAPP_NAME=shop\nSTRIPE_KEY="+live+"\n")
+	copyWrite(t, filepath.Join(main, ".env.test"), "STRIPE_KEY="+live+"\nAPP_NAME=shop # "+live+"\nSTRIPE_KEY="+live+"\n# STRIPE_KEY="+live+"\n")
 	copyWrite(t, filepath.Join(main, ".env"), "APP_NAME=shop\n")
 	copyWrite(t, filepath.Join(main, "settings.local"), "main value\n")
 	copyWrite(t, filepath.Join(main, "notes.txt"), "untracked but not ignored\n")
@@ -120,7 +120,7 @@ func TestCopyFilesGuards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(env) != "STRIPE_KEY=\nAPP_NAME=shop\nSTRIPE_KEY=\n" {
+	if string(env) != "STRIPE_KEY=\nAPP_NAME=shop # \nSTRIPE_KEY=\n# STRIPE_KEY=\n" {
 		t.Fatalf("live key survived or the file changed otherwise:\n%s", strings.ReplaceAll(string(env), live, "<live>"))
 	}
 	blocked := copied[0].BlockedLiveKeys

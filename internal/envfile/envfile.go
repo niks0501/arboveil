@@ -696,6 +696,9 @@ func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Conf
 		_, no := blocked(k, v)
 		return no
 	})
+	if cfg.Guard.BlockLiveKeys {
+		doc.scrubNonValues()
+	}
 
 	destPath := filepath.Join(worktreeRoot, filepath.FromSlash(relPath))
 	if src, err := os.Stat(mainEnvPath); err == nil {
@@ -726,6 +729,15 @@ func blockedLiveKey(cfg *config.Config, key, value string) (string, bool) {
 	pattern, isLive := redact.DetectLiveKey(value)
 	shared := cfg.Env.DefaultPolicy != "strict" && slices.Contains(cfg.Env.Share, key)
 	return pattern, cfg.Guard.BlockLiveKeys && isLive && !shared
+}
+
+// scrubNonValues removes live keys from comments, trailing text and unparsed
+// lines. env.share passes values only, so a shared key is removed here too.
+func (d *Document) scrubNonValues() {
+	for i := range d.lines {
+		d.lines[i].raw = redact.RemoveLiveKeys(d.lines[i].raw)
+		d.lines[i].inlineComment = redact.RemoveLiveKeys(d.lines[i].inlineComment)
+	}
 }
 
 // blankShadowed empties the earlier lines of repeated keys that match.
