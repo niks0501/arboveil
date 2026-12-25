@@ -110,7 +110,15 @@ func atTerminal(t *testing.T, how session, args ...string) (*exec.Cmd, *os.File,
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		t.Fatalf("never saw %q in %q", want, out.String())
+		// Which process is stopped or holds the terminal is what a failure turns on.
+		table, err := exec.Command("ps", "-A", "-o", "pid=,ppid=,pgid=,tpgid=,stat=,command=").Output()
+		var ours []string
+		for _, line := range strings.Split(string(table), "\n") {
+			if strings.Contains(line, worktree) || strings.Contains(line, "echo ready") {
+				ours = append(ours, line)
+			}
+		}
+		t.Fatalf("never saw %q in %q; pid ppid pgid tpgid stat command (%v):\n%s", want, out.String(), err, strings.Join(ours, "\n"))
 	}
 	t.Cleanup(func() { ended = cmd.ProcessState != nil })
 	return cmd, master, see
