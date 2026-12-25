@@ -3,6 +3,7 @@ package supervisor
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -10,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -22,6 +25,27 @@ import (
 )
 
 const maxLogLinesPerService = 1000
+
+// DetachedEnv tells a daemon that it was launched to run on its own.
+const DetachedEnv = "ARBOVEIL_DAEMON_DETACHED"
+
+// withoutDetached keeps a command from passing as a daemon launched on its own.
+func withoutDetached(env []string) []string {
+	return slices.DeleteFunc(env, func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		// Windows reads a variable by any casing of its name.
+		return name == DetachedEnv || runtime.GOOS == "windows" && strings.EqualFold(name, DetachedEnv)
+	})
+}
+
+// Owned names one foreground command's tree to whoever is to stop it should the
+// process that started it die first.
+type Owned struct {
+	PID      int
+	Identity string
+	Mark     string
+	Group    int
+}
 
 // LogLine is one timestamped stdout or stderr line captured from a supervised service.
 type LogLine struct {
@@ -100,6 +124,8 @@ type ServiceStatus struct {
 	Status    string `json:"status"` // "running" | "exited"
 	ExitCode  int    `json:"exit_code,omitempty"`
 	StartedAt string `json:"started_at"`
+	// Identity tells the process apart from a later one with the same PID.
+	Identity string `json:"-"`
 }
 
 type runningService struct {
@@ -249,7 +275,12 @@ func (m *Manager) StartWorktree(ctx context.Context, opts StartOptions) ([]Servi
 		}
 		wg.Wait()
 		if first != nil {
-			_ = m.StopWorktree(opts.WorktreeKey)
+			// A stop that failed outranks the launch failure: only it says that
+			// something may still run.
+			if err := m.StopWorktree(opts.WorktreeKey); err != nil {
+				stop := aperr.From(err)
+				return nil, aperr.Wrap(errors.Join(err, first), stop.Code, stop.Reason+"; after "+aperr.From(first).Reason, stop.FixCommand)
+			}
 			return nil, first
 		}
 	}
@@ -284,23 +315,24 @@ func (m *Manager) startServiceWithRetry(
 	return ServiceStatus{}, lastErr
 }
 
-func (m *Manager) launchAndProbe(
-	ctx context.Context,
-	grp *worktreeGroup,
-	opts StartOptions,
-	name string,
-	svcCfg config.ServiceConfig,
-	port int,
-	origin string,
-	serviceOrigins map[string]string,
-) (ServiceStatus, bool, error) {
-	vars := make(map[string]string, len(opts.BaseEnv)+16)
-	for k, v := range opts.BaseEnv {
+// Orphan identifies a service process recorded by an earlier daemon.
+type Orphan struct {
+	PID      int
+	Identity string
+}
+
+// ServiceEnv is the environment one service runs with, over base. A port of
+// zero assigns none, so PORT is what base or the service's own env gives.
+func ServiceEnv(base map[string]string, svcCfg config.ServiceConfig, name, slug string, port int, origin string, serviceOrigins map[string]string) map[string]string {
+	vars := make(map[string]string, len(base)+16)
+	for k, v := range base {
 		vars[k] = v
 	}
-	vars["PORT"] = fmt.Sprintf("%d", port)
+	if port > 0 {
+		vars["PORT"] = fmt.Sprintf("%d", port)
+	}
 	vars["ORIGIN"] = origin
-	vars["WORKTREE_SLUG"] = opts.Slug
+	vars["WORKTREE_SLUG"] = slug
 	vars["ARBOVEIL_SERVICE"] = name
 	vars["ARBOVEIL_ORIGIN"] = origin
 	vars["ARBOVEIL_SERVICE_ORIGIN"] = serviceOrigins[name]
@@ -311,18 +343,33 @@ func (m *Manager) launchAndProbe(
 	for k, v := range svcCfg.Env {
 		vars[k] = envfile.Interpolate(v, vars, nil)
 	}
+	return vars
+}
 
+func ServiceDir(root string, svcCfg config.ServiceConfig) string {
+	switch {
+	case svcCfg.Cwd == "":
+		return root
+	case filepath.IsAbs(svcCfg.Cwd):
+		return svcCfg.Cwd
+	}
+	return filepath.Join(root, filepath.FromSlash(svcCfg.Cwd))
+}
+
+func (m *Manager) launchAndProbe(
+	ctx context.Context,
+	grp *worktreeGroup,
+	opts StartOptions,
+	name string,
+	svcCfg config.ServiceConfig,
+	port int,
+	origin string,
+	serviceOrigins map[string]string,
+) (ServiceStatus, bool, error) {
+	vars := ServiceEnv(opts.BaseEnv, svcCfg, name, opts.Slug, port, origin, serviceOrigins)
 	expandedCmd := envfile.Interpolate(svcCfg.Cmd, vars, nil)
 	expandedReady := envfile.Interpolate(svcCfg.Ready, vars, nil)
-
-	workDir := opts.WorktreePath
-	if svcCfg.Cwd != "" {
-		if filepath.IsAbs(svcCfg.Cwd) {
-			workDir = svcCfg.Cwd
-		} else {
-			workDir = filepath.Join(opts.WorktreePath, filepath.FromSlash(svcCfg.Cwd))
-		}
-	}
+	workDir := ServiceDir(opts.WorktreePath, svcCfg)
 
 	// Build child environment: inherit current OS env, then overlay worktree .env + service vars.
 	envMap := make(map[string]string)
@@ -406,6 +453,7 @@ func (m *Manager) launchAndProbe(
 		Origin:    serviceOrigins[name],
 		ReadyURL:  expandedReady,
 		Status:    "running",
+		Identity:  proc.Identity(),
 		StartedAt: rs.startedAt.Format(time.RFC3339Nano),
 	}, false, nil
 }
@@ -511,7 +559,11 @@ func (m *Manager) StopWorktree(worktreeKey string) error {
 		return nil
 	}
 	if err := grp.job.Terminate(); err != nil {
-		return err
+		// A safety stop whoever asked: what still runs may hold the worktree's
+		// database and ports.
+		return aperr.Wrap(err, "SERVICE_STOP_FAILED",
+			fmt.Sprintf("failed to stop services for worktree %s: %v", worktreeKey, err),
+			"arboveil doctor --json && arboveil down --json")
 	}
 
 	m.mu.Lock()
@@ -574,6 +626,7 @@ func (m *Manager) ServiceStatuses(worktreeKey string) []ServiceStatus {
 			HMR:       rs.cfg.HMR,
 			Origin:    rs.origin,
 			ReadyURL:  rs.readyURL,
+			Identity:  rs.proc.Identity(),
 			Status:    st,
 			ExitCode:  exitCode,
 			StartedAt: rs.startedAt.Format(time.RFC3339Nano),
@@ -670,9 +723,9 @@ func RunBackground(ctx context.Context, command, dir string, env []string) error
 	if err != nil {
 		return err
 	}
-	defer job.Terminate()
 	proc, err := startManagedProcess(job, command, dir, env)
 	if err != nil {
+		_ = job.Terminate()
 		return err
 	}
 	for _, pipe := range []io.ReadCloser{proc.Stdout(), proc.Stderr()} {
@@ -680,15 +733,65 @@ func RunBackground(ctx context.Context, command, dir string, env []string) error
 	}
 	select {
 	case <-ctx.Done():
-		_ = job.Terminate()
-		<-proc.Done()
+		if err := stopBackground(job, proc); err != nil {
+			return errors.Join(ctx.Err(), err)
+		}
 		return ctx.Err()
 	case <-proc.Done():
+		var failed error
 		if code := proc.ExitCode(); code != 0 {
-			return fmt.Errorf("standby migration exited with status %d", code)
+			failed = fmt.Errorf("standby migration exited with status %d", code)
 		}
-		return nil
+		return errors.Join(failed, stopBackground(job, proc))
 	}
+}
+
+// StillRunning is a migration whose tree could not be stopped. What it uses
+// must not be removed until Stop succeeds.
+type StillRunning struct {
+	job    *WorktreeJob
+	exited <-chan struct{}
+	err    error
+}
+
+func (e *StillRunning) Error() string {
+	return "standby migration may still be running: " + e.err.Error()
+}
+
+func (e *StillRunning) Unwrap() error { return e.err }
+
+func (e *StillRunning) Stop() error {
+	if err := e.job.Terminate(); err != nil {
+		return err
+	}
+	// A job closed by an earlier try succeeds without showing anything exited.
+	select {
+	case <-e.exited:
+		return nil
+	case <-time.After(time.Second):
+		return errors.New("its shell did not exit")
+	}
+}
+
+// stopBackground ends a migration's tree, saying if some of it may still run.
+// It does not wait without limit: a stop that failed may have signalled nothing.
+func stopBackground(job *WorktreeJob, proc *managedProcess) error {
+	err := job.Terminate()
+	if err != nil {
+		err = job.Terminate()
+	}
+	if err != nil {
+		_ = proc.Kill()
+	}
+	select {
+	case <-proc.Done():
+	case <-time.After(5 * time.Second):
+		err = errors.Join(err, errors.New("its shell did not exit"))
+	}
+	if err != nil {
+		return &StillRunning{job, proc.Done(), err}
+	}
+	return nil
 }
 
 // primaryHMRService returns the alphabetically first HMR-enabled service, or "" when none.

@@ -2,18 +2,22 @@ package cli_test
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/niks0501/arboveil/internal/gitwt"
 )
@@ -163,6 +167,81 @@ redis_isolate=true
 	}
 	if _, err := os.Stat(filepath.Join(a, ".env")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Task intent (sibling isolation): the database arboveil exec was given goes to
+// no other worktree while the command runs, even once its own lease is released.
+func TestExecKeepsItsDatabaseWhileItRuns(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not available in PATH")
+	}
+	redis := startFakeRedis(t)
+	bin := buildTestBinary(t)
+	home, repo := t.TempDir(), t.TempDir()
+	t.Setenv("ARBOVEIL_PROXY_PORT", strconv.Itoa(pickFreePort(t)))
+	runGitClean(t, repo, "init", "-b", "main")
+	mustWriteFile(t, filepath.Join(repo, "arboveil.toml"), `version=2
+project="shop"
+[env]
+files=[".env"]
+[database]
+mode="none"
+[deps]
+strategy="none"
+[guard]
+redis_isolate=true
+`)
+	mustWriteFile(t, filepath.Join(repo, ".env"), "REDIS_URL=redis://"+redis.Addr().String()+"\n")
+	runGitClean(t, repo, "add", "arboveil.toml")
+	runGitClean(t, repo, "commit", "-m", "shop")
+	worktree := func(branch string) string {
+		dir := filepath.Join(t.TempDir(), branch)
+		runGitClean(t, repo, "worktree", "add", "-b", branch, dir)
+		return dir
+	}
+	database := func(dir string) any {
+		t.Helper()
+		code, out, errOut := runCLI(t, bin, dir, home, "hydrate", "--json")
+		var m map[string]any
+		if err := json.Unmarshal([]byte(out), &m); code != 0 || err != nil {
+			t.Fatalf("hydrate: %s / %s", out, errOut)
+		}
+		return m["redis_db"]
+	}
+	t.Cleanup(func() { _, _, _ = runCLI(t, bin, t.TempDir(), home, "daemon", "stop", "--json") })
+
+	a, started, stop := worktree("a"), filepath.Join(t.TempDir(), "started"), filepath.Join(t.TempDir(), "stop")
+	script := "const fs = require('fs'); const [started, stop] = process.argv.slice(1); fs.writeFileSync(started, process.env.REDIS_DB || ''); setInterval(() => { if (fs.existsSync(stop)) process.exit(0) }, 20)"
+	running := exec.Command(bin, "--cwd", a, "--home", home, "exec", "--", "node", "-e", script, started, stop)
+	var output bytes.Buffer
+	running.Stdout, running.Stderr = &output, &output
+	if err := running.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- running.Wait() }()
+	t.Cleanup(func() {
+		_ = os.WriteFile(stop, nil, 0o600)
+		select {
+		case <-ended:
+		case <-time.After(30 * time.Second):
+			_ = running.Process.Kill()
+			<-ended
+		}
+	})
+	var held string
+	for deadline := time.Now().Add(60 * time.Second); held == ""; time.Sleep(20 * time.Millisecond) {
+		b, _ := os.ReadFile(started)
+		if held = string(b); held == "" && time.Now().After(deadline) {
+			t.Fatalf("the command did not start:\n%s", output.String())
+		}
+	}
+	if code, out, errOut := runCLI(t, bin, a, home, "clean", "--json"); code != 0 {
+		t.Fatalf("clean: %s / %s", out, errOut)
+	}
+	if got := database(worktree("b")); fmt.Sprint(got) == held {
+		t.Fatalf("a second worktree was given database %v, which a command still uses", got)
 	}
 }
 

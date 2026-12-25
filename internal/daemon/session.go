@@ -27,10 +27,11 @@ type session struct {
 	cached  *Hydration
 	inputs  map[string]stamp
 	content *fileinput.Snapshot
+	done    *completion
 }
 type stamp struct{ Size, Modified int64 }
 
-func (s *session) forgetHydration() { s.cached, s.inputs, s.content = nil, nil, nil }
+func (s *session) forgetHydration() { s.cached, s.inputs, s.content, s.done = nil, nil, nil, nil }
 
 func (d *Daemon) session(key string) *session {
 	v, _ := d.sessions.LoadOrStore(key, &session{})
@@ -127,6 +128,8 @@ func (s *session) remember(h *Hydration, content *fileinput.Snapshot) {
 type HydrateOptions struct {
 	Fresh, Restart, Exec, Detach bool
 	TimeoutSec                   int
+	// NoHydrate reuses an earlier hydration and fails with NOT_HYDRATED without one.
+	NoHydrate bool
 }
 type hydrateRequest struct {
 	Worktree  *gitwt.Info
@@ -147,6 +150,10 @@ func (d *Daemon) handleHydrate(w http.ResponseWriter, r *http.Request) {
 	s.Lock()
 	defer s.Unlock()
 	start := time.Now()
+	// A recreated checkout or database is set up again, however alike the rest is.
+	if s.done != nil && !s.done.current(req.Worktree) {
+		s.forgetHydration()
+	}
 	h := s.cached
 	if !s.valid(req) {
 		s.forgetHydration()
@@ -162,6 +169,10 @@ func (d *Daemon) handleHydrate(w http.ResponseWriter, r *http.Request) {
 		h, e = d.provisionTracked(provCtx, req.Worktree, req.Config, req.Path, req.Fresh, req.CallerEnv, inputs)
 
 		if e != nil {
+			d.failure(w, e)
+			return
+		}
+		if s.done, e = d.complete(h, inputs); e != nil {
 			d.failure(w, e)
 			return
 		}
@@ -219,12 +230,37 @@ func Hydrate(ctx context.Context, home string, wt *gitwt.Info, cfg *config.Confi
 	defer cancel()
 	var out Hydration
 	req := hydrateRequest{Worktree: wt, Config: cfg, Path: path, HydrateOptions: opts}
-	if len(cfg.Hooks.PostHydrate) > 0 || cfg.Database.MigrateCmd != "" || len(cfg.Deps.Paths) > 0 && cfg.Deps.Strategy != "none" {
+	if !opts.NoHydrate && (len(cfg.Hooks.PostHydrate) > 0 || cfg.Database.MigrateCmd != "" || len(cfg.Deps.Paths) > 0 && cfg.Deps.Strategy != "none") {
 		req.CallerEnv = os.Environ()
+	}
+	if opts.NoHydrate {
+		return reuse(ctx, home, req)
 	}
 	e := request(ctx, home, cfg.Proxy.Port, "/hydrate", req, &out)
 	if e == nil && out.Worktree == nil {
 		return nil, fmt.Errorf("invalid hydrate response")
 	}
 	return &out, e
+}
+
+// reuse asks the running daemon for an earlier hydration. It starts none, which
+// would have nothing to reuse, and whatever keeps that hydration from being
+// confirmed is NOT_HYDRATED, never a failure a harness may fall back from.
+func reuse(ctx context.Context, home string, req hydrateRequest) (*Hydration, error) {
+	var out Hydration
+	meta, e := ReadMeta(home)
+	if e == nil {
+		c := &Client{meta: *meta, homeDir: home, http: &http.Client{}}
+		e = c.doJSON(ctx, http.MethodPost, "/hydrate/env", req, &out)
+	}
+	if e == nil && out.Worktree == nil {
+		e = errors.New("invalid hydrate response")
+	}
+	if e == nil {
+		return &out, nil
+	}
+	if a := aperr.From(e); a.Code == "NOT_HYDRATED" {
+		return nil, a
+	}
+	return nil, aperr.New("NOT_HYDRATED", "no earlier hydration could be confirmed: "+e.Error(), "arboveil hydrate --json")
 }

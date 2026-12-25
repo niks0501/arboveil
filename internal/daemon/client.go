@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -345,8 +346,28 @@ func (c *Client) Shutdown(ctx context.Context) error {
 	return waitShutdown(ctx, c.meta, c.homeDir, func() error { return c.doJSON(ctx, http.MethodPost, "/shutdown", nil, nil) })
 }
 
-// HoldExec keeps an authenticated request active until the child exits or its caller disconnects.
-func HoldExec(ctx context.Context, home string, leases ...ExecLease) (io.ReadCloser, error) {
+// A daemon that stops a held command's tree takes the hold on guardPath. An
+// older one only has holdPath, which keeps it awake and reads nothing.
+const (
+	holdPath  = "/exec/hold"
+	guardPath = "/exec/guard"
+)
+
+const holdDone = "done"
+
+// ExecHold is an authenticated request open for as long as a command runs. It
+// keeps the daemon awake, and the daemon stops the command's tree if the
+// connection drops without Release.
+type ExecHold struct {
+	cancel context.CancelFunc
+	out    *io.PipeWriter
+	in     *bufio.Reader
+	body   io.ReadCloser
+	guards bool
+}
+
+// HoldExec opens the hold, which also keeps leases to their worktree until it ends.
+func HoldExec(ctx context.Context, home string, leases ...ExecLease) (*ExecHold, error) {
 	meta, e := ReadMeta(home)
 	if e != nil {
 		return nil, e
@@ -357,23 +378,79 @@ func HoldExec(ctx context.Context, home string, leases ...ExecLease) (io.ReadClo
 		// The answer waits for a hydrate of the same worktree, which may migrate.
 		wait = 10 * time.Minute
 	}
-	req, e := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+meta.ControlAddr+"/exec/hold?"+query.Encode(), nil)
-	if e != nil {
-		return nil, e
+	ctx, cancel := context.WithCancel(ctx)
+	h := &ExecHold{cancel: cancel, guards: true}
+	// The transport's header timeout starts only after the body, which stays open.
+	late := time.AfterFunc(wait, cancel)
+	defer late.Stop()
+	client := http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	open := func(method, path string, body io.Reader) (*http.Response, error) {
+		req, e := http.NewRequestWithContext(ctx, method, "http://"+meta.ControlAddr+path+"?"+query.Encode(), body)
+		if e != nil {
+			return nil, e
+		}
+		req.Header.Set("Authorization", "Bearer "+meta.Token)
+		return client.Do(req)
 	}
-	req.Header.Set("Authorization", "Bearer "+meta.Token)
-	client := http.Client{Transport: &http.Transport{ResponseHeaderTimeout: wait, DisableKeepAlives: true}}
-	resp, e := client.Do(req)
+	read, write := io.Pipe()
+	h.out = write
+	resp, e := open(http.MethodPost, guardPath, read)
+	if e == nil && resp.StatusCode == http.StatusNotFound {
+		resp.Body.Close()
+		h.guards = false
+		resp, e = open(http.MethodGet, holdPath, nil)
+	}
 	if e != nil {
+		cancel()
 		return nil, e
 	}
 	if resp.StatusCode == http.StatusConflict {
 		resp.Body.Close()
+		cancel()
 		return nil, aperr.New("LEASE_CHANGED", "the worktree's Redis lease changed before the command could start", "run the command again")
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
+		cancel()
 		return nil, fmt.Errorf("daemon exec lease: %s", resp.Status)
 	}
-	return resp.Body, nil
+	h.body, h.in = resp.Body, bufio.NewReader(resp.Body)
+	return h, nil
+}
+
+// Guard returns once the daemon has taken on stopping a command not yet
+// started. The update naming its process is not waited for: the command runs by
+// then, and its timeout and signals are taken up only when Guard returns.
+func (h *ExecHold) Guard(o supervisor.Owned) error {
+	if !h.guards {
+		return aperr.New("DAEMON_OUTDATED", "the running daemon cannot stop this command's processes if arboveil is killed", "arboveil daemon stop")
+	}
+	late := time.AfterFunc(defaultRPCTimeout, h.cancel)
+	defer late.Stop()
+	if e := json.NewEncoder(h.out).Encode(o); e != nil || o.PID != 0 {
+		return e
+	}
+	_, e := h.in.ReadString('\n')
+	return e
+}
+
+// Release tells the daemon the command is over, leaving alone what still runs.
+func (h *ExecHold) Release() {
+	late := time.AfterFunc(defaultRPCTimeout, h.cancel)
+	defer late.Stop()
+	if h.guards {
+		if _, e := io.WriteString(h.out, holdDone+"\n"); e == nil {
+			_ = h.out.Close()
+			// The daemon ends its answer once it has read the release.
+			_, _ = io.Copy(io.Discard, h.in)
+		}
+	}
+	h.Close()
+}
+
+// Close drops the connection, as dying would.
+func (h *ExecHold) Close() {
+	h.cancel()
+	_ = h.out.Close()
+	_ = h.body.Close()
 }

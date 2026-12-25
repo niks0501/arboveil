@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -144,6 +145,15 @@ func (m *Masker) AddEnv(key, val string) {
 	}
 }
 
+func (m *Masker) LongestSecret() int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if len(m.sorted) == 0 {
+		return 0
+	}
+	return len(m.sorted[0])
+}
+
 // Scrub replaces all registered secrets and recognized live-key patterns in text with [REDACTED].
 func (m *Masker) Scrub(text string) string {
 	if text == "" {
@@ -163,6 +173,103 @@ func (m *Masker) Scrub(text string) string {
 		}
 	}
 	return out
+}
+
+// spans lists where text holds a registered secret or a live key, in order and
+// with overlapping finds joined, so that replacing one find cannot hide the rest
+// of another.
+func (m *Masker) spans(text string) [][]int {
+	var found [][]int
+	if m != nil {
+		m.mu.RLock()
+		for _, s := range m.sorted {
+			first := len(found)
+			for at := 0; ; {
+				i := strings.Index(text[at:], s)
+				if i < 0 {
+					break
+				}
+				from := at + i
+				// Joined here as well: a repetitive secret overlaps itself at
+				// every byte.
+				if n := len(found); n > first && from < found[n-1][1] {
+					found[n-1][1] = from + len(s)
+				} else {
+					found = append(found, []int{from, from + len(s)})
+				}
+				at = from + 1
+			}
+		}
+		m.mu.RUnlock()
+	}
+	for _, p := range livePatterns {
+		if len(text) >= p.minLen && strings.Contains(text, p.hint) {
+			found = append(found, p.re.FindAllStringIndex(text, -1)...)
+		}
+	}
+	slices.SortFunc(found, func(a, b []int) int { return a[0] - b[0] })
+	joined := found[:0]
+	for _, s := range found {
+		if n := len(joined); n > 0 && s[0] < joined[n-1][1] {
+			joined[n-1][1] = max(joined[n-1][1], s[1])
+			continue
+		}
+		joined = append(joined, s)
+	}
+	return joined
+}
+
+// Cover widens text[from:to] until no secret crosses either end, so that a
+// caller replacing that span leaves no part of one behind.
+func (m *Masker) Cover(text string, from, to int) (int, int) {
+	for _, s := range m.spans(text) {
+		if s[0] < from && s[1] > from {
+			from = s[0]
+		}
+		if s[0] < to && s[1] > to {
+			to = s[1]
+		}
+	}
+	return from, to
+}
+
+// ScrubCut is Scrub for a text that was cut, also saying where position cut of text ends up, so that a
+// caller can trim by the original bytes. A cut inside a redacted span moves to
+// its start.
+func (m *Masker) ScrubCut(text string, cut int) (string, int) {
+	if text == "" {
+		return text, 0
+	}
+	const marker = "[REDACTED]"
+	out := text
+	replace := func(spans [][]int) {
+		if len(spans) == 0 {
+			return
+		}
+		var b strings.Builder
+		last, moved := 0, cut
+		for _, s := range spans {
+			b.WriteString(out[last:s[0]])
+			b.WriteString(marker)
+			last = s[1]
+			switch {
+			case s[1] <= cut:
+				moved += len(marker) - (s[1] - s[0])
+			case s[0] < cut:
+				moved -= cut - s[0]
+			}
+		}
+		b.WriteString(out[last:])
+		out, cut = b.String(), moved
+	}
+	replace(m.spans(text))
+	// A replacement can leave a new word boundary, and so a new match.
+	for _, p := range livePatterns {
+		if len(out) >= p.minLen && strings.Contains(out, p.hint) {
+			replace(p.re.FindAllStringIndex(out, -1))
+		}
+	}
+	return out, cut
 }
 
 // ScrubRequestURI formats u like u.RequestURI() while redacting query values,

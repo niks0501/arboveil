@@ -16,6 +16,8 @@ func TestHookShouldFailOpenGuards(t *testing.T) {
 		"WORKTREE_GIT_CHECK_FAILED",
 		"DEP_UNLINK_FAILED",
 		"DEP_UNSAFE_TARGET",
+		"MIGRATION_STILL_RUNNING",
+		"SERVICE_STOP_FAILED",
 	}
 	for _, code := range guards {
 		if hookShouldFailOpen(code, true) {

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -140,6 +141,22 @@ func Start(opts Options) (*Daemon, error) {
 		return nil, err
 	}
 
+	// An exec that is cancelled keeps a daemon that one of its processes started.
+	// Only one launched to run on its own: a --foreground daemon is a command.
+	if os.Getenv(supervisor.DetachedEnv) != "" {
+		_ = os.Unsetenv(supervisor.DetachedEnv)
+		if err := supervisor.DeclareIndependent(); err != nil {
+			_ = store.Close()
+			return nil, err
+		}
+	}
+
+	// Queued before anything below deletes the rows that name them.
+	if err := reapOrphans(store); err != nil {
+		_ = store.Close()
+		return nil, err
+	}
+
 	masker := redact.NewMasker()
 	sinkMgr := sink.NewManager(masker)
 	supMgr := supervisor.NewManager(masker)
@@ -193,16 +210,12 @@ func Start(opts Options) (*Daemon, error) {
 
 	sinkMgr.BeginCapture = d.beginActivity
 	mux := http.NewServeMux()
-	mux.HandleFunc("/exec/hold", d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
-		if q := r.URL.Query(); q.Has("worktree") {
-			db, _ := strconv.Atoi(q.Get("db"))
-			release, ok := d.pin(ExecLease{q.Get("worktree"), q.Get("branch"), q.Get("endpoint"), db})
-			if !ok {
-				http.Error(w, "the Redis lease changed", http.StatusConflict)
-				return
-			}
-			defer release()
+	mux.HandleFunc(holdPath, d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		release, ok := d.pinRequest(w, r)
+		if !ok {
+			return
 		}
+		defer release()
 		if http.NewResponseController(w).Flush() != nil {
 			return
 		}
@@ -211,10 +224,12 @@ func Start(opts Options) (*Daemon, error) {
 		case <-d.stopping:
 		}
 	}))
+	mux.HandleFunc(guardPath, d.requireAuth(d.handleExecGuard))
 	mux.HandleFunc("/health", d.handleHealth)
 	mux.HandleFunc("/db/reset", d.requireAuth(d.handleReset))
 	mux.HandleFunc("/redis/flush", d.requireAuth(d.handleRedisFlush))
 	mux.HandleFunc("/hydrate", d.requireAuth(d.handleHydrate))
+	mux.HandleFunc("/hydrate/env", d.requireAuth(d.handleHydratedEnv))
 	mux.HandleFunc("/worktree/down", d.requireAuth(d.handleDown))
 	mux.HandleFunc("/worktree/clean", d.requireAuth(d.handleClean))
 	mux.HandleFunc("/worktree/logs", d.requireAuth(d.handleLogs))
@@ -486,6 +501,7 @@ func (d *Daemon) start(ctx context.Context, session *session, h *Hydration, opts
 			ReadyURL:     st.ReadyURL,
 			Status:       st.Status,
 			StartedAt:    st.StartedAt,
+			Identity:     st.Identity,
 		}); e != nil {
 			session.running = [32]byte{}
 			if !wake {
@@ -748,4 +764,29 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)
+}
+
+// reapOrphans stops the services an earlier daemon left running. One that cannot
+// be stopped stays queued for the next start.
+func reapOrphans(store *state.Store) error {
+	queued, err := store.QueueOrphans()
+	if err != nil {
+		return err
+	}
+	orphans := make([]supervisor.Orphan, len(queued))
+	for i, p := range queued {
+		orphans[i] = supervisor.Orphan(p)
+	}
+	failed, err := supervisor.ReapOrphans(orphans)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "arboveil: could not stop every orphaned service: %v\n", err)
+	}
+	for _, o := range orphans {
+		if !slices.Contains(failed, o) {
+			if err := store.ForgetOrphan(state.Process(o)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

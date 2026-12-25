@@ -1,0 +1,26 @@
+{
+  "id": "exec-process-trees",
+  "category": "Changed",
+  "title": "exec stops what it starts, bounds JSON output and gains run flags",
+  "impact": "Timeouts and cancellation stop the whole command tree, including detached programs. JSON output keeps 32 KiB of each stream unless --full-output is given. Exit codes are exact, the current subdirectory is kept, and --timeout, --service, --port and --no-hydrate are new.",
+  "example": "Run arboveil exec --json --timeout 5m -- npm test.",
+  "guide": "reference/",
+  "review": {
+    "limits": "On macOS a program that cleared its environment, left the command's process group (a new session or setpgid) and lost its parent before cancellation cannot be traced and keeps running. --no-hydrate reuses only what the running daemon hydrated, so a restarted daemon needs one hydration first. On macOS and Linux a program that cleared its environment can survive a forced kill of exec, once nothing else shows it is the command's: one that left the command's process group, or one still holding the output of a command that already exited. While a pager in the same pipeline holds the terminal, an interrupt sent to exec is passed on without stopping the tree; SIGTERM stops it. While the daemon that started it keeps running, a background migration that cannot be shown stopped blocks removing that worktree and replacing its database lease or dependencies. The daemon stops the tree of a killed exec, so an older daemon must be stopped once after upgrading.",
+    "guideExemption": "The repository README documents the flags and cancellation; the shipped guides and catalog cover earlier binaries until the first edition with this change."
+  },
+  "paths": [
+    "README.md",
+    "docs/schemas/exec.schema.json",
+    "internal/aperr/errors.go",
+    "internal/cli/",
+    "internal/redact/",
+    "internal/db/db.go",
+    "internal/db/standby.go",
+    "internal/db/standby_test.go",
+    "internal/deps/deps.go",
+    "internal/daemon/",
+    "internal/supervisor/",
+    "internal/fileinput/snapshot.go"
+  ]
+}

@@ -90,6 +90,21 @@ func (s *Snapshot) Watch(path string) {
 
 func (s *Snapshot) Has(path string) bool { _, ok := s.files[filepath.Clean(path)]; return ok }
 
+// Only is the part of the snapshot covering paths, with the digests as observed.
+// A path never observed makes it match nothing.
+func (s *Snapshot) Only(paths []string) *Snapshot {
+	out := &Snapshot{files: map[string]string{}, invalid: s.invalid}
+	for _, p := range paths {
+		p = filepath.Clean(p)
+		sum, ok := s.files[p]
+		if !ok {
+			out.invalid = true
+		}
+		out.files[p] = sum
+	}
+	return out
+}
+
 func (s *Snapshot) Matches() bool {
 	if s.invalid || s.files == nil {
 		return false

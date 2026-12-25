@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/niks0501/arboveil/internal/supervisor"
 	"golang.org/x/sys/windows"
 )
 
@@ -21,6 +22,7 @@ func startDetachedDaemon(exePath, homeDir string, proxyPort int) error {
 	start := func(flags uint32) error {
 		cmd := exec.Command(exePath, daemonArgs(home, proxyPort)...)
 		cmd.Dir = home
+		cmd.Env = append(cmd.Environ(), supervisor.DetachedEnv+"=1")
 		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags, HideWindow: true}
 		return cmd.Start()
 	}

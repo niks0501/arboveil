@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/config"
 	"github.com/niks0501/arboveil/internal/daemon/internal/state"
 	"github.com/niks0501/arboveil/internal/envfile"
@@ -319,6 +320,46 @@ func TestOlderDaemonIsNotAsked(t *testing.T) {
 	defer mu.Unlock()
 	if slices.Contains(asked, "/worktree/clean") {
 		t.Fatalf("the older daemon was asked: %q", asked)
+	}
+}
+
+// Task intent: --no-hydrate fails closed once the worktree's Redis database is no
+// longer the one it was hydrated with, which another worktree may now hold.
+func TestNoHydrateRefusesAChangedRedisLease(t *testing.T) {
+	d := startRedisTestDaemon(t)
+	ln := listen(t, "127.0.0.1:0")
+	serveRedis(t, ln, emptyRedis(""))
+	repo := t.TempDir()
+	runGit(t, repo, "init", "-b", "main")
+	runGit(t, repo, "commit", "--allow-empty", "-m", "init")
+	linked := filepath.Join(t.TempDir(), "feat")
+	runGit(t, repo, "worktree", "add", "-b", "feat", linked)
+	url := "redis://" + ln.Addr().String()
+	writeEnv(t, filepath.Join(repo, ".env"), "REDIS_URL="+url+"\n")
+	info, err := gitwt.Detect(linked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{Project: "shop", Database: config.DatabaseConfig{Mode: "none"}, Guard: config.GuardConfig{RedisIsolate: true, RedisMode: "auto"}}
+	cfg.Env.Files = []string{".env"}
+	hydrate := func(opts HydrateOptions) (*Hydration, error) {
+		return Hydrate(t.Context(), d.opts.HomeDir, info, cfg, "", opts)
+	}
+	first, err := hydrate(HydrateOptions{Exec: true})
+	if err != nil || first.RedisDB == 0 {
+		t.Fatalf("hydrate: %+v (%v)", first, err)
+	}
+	reused, err := hydrate(HydrateOptions{Exec: true, NoHydrate: true})
+	if err != nil || reused.RedisDB != first.RedisDB {
+		t.Fatalf("reuse: %+v (%v)", reused, err)
+	}
+	released := *cfg
+	released.Guard.RedisMode = "prefix"
+	if _, err := d.register(t.Context(), info, &released, map[string]string{"REDIS_URL": url}); err != nil {
+		t.Fatal(err)
+	}
+	if h, err := hydrate(HydrateOptions{Exec: true, NoHydrate: true}); err == nil || aperr.From(err).Code != "NOT_HYDRATED" {
+		t.Fatalf("reused a released database: %+v (%v)", h, err)
 	}
 }
 

@@ -3,13 +3,10 @@ package cli
 import (
 	"context"
 	"fmt"
-	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/config"
 	"github.com/niks0501/arboveil/internal/daemon"
 	"github.com/niks0501/arboveil/internal/gitwt"
@@ -170,83 +167,4 @@ func (r *Runner) cmdDown(ctx context.Context, args []string) error {
 	}
 	fmt.Fprintf(r.Stdout, "Stopped services for %s\n", wt.Slug)
 	return nil
-}
-
-func (r *Runner) cmdExec(ctx context.Context, args []string) error {
-	cmdArgs := args
-	for i, a := range args {
-		if a == "--" {
-			cmdArgs = args[i+1:]
-			break
-		}
-	}
-	if len(cmdArgs) == 0 {
-		return aperr.New("EXEC_MISSING_COMMAND", "no command provided to exec", "arboveil exec -- <command> [args...]")
-	}
-	out, err := r.performHydrate(ctx, daemon.HydrateOptions{Exec: true})
-	if err != nil {
-		return err
-	}
-
-	var leases []daemon.ExecLease
-	if out.RedisDB > 0 {
-		leases = append(leases, daemon.ExecLease{Worktree: out.Worktree.WorktreePath, Branch: out.Worktree.Branch, Endpoint: out.RedisEndpoint, DB: out.RedisDB})
-	}
-	hold, err := daemon.HoldExec(ctx, r.HomeDir, leases...)
-	if err != nil {
-		return err
-	}
-	defer hold.Close()
-	cmd := exec.CommandContext(ctx, cmdArgs[0], cmdArgs[1:]...)
-	cmd.Dir = out.Worktree.WorktreePath
-	envMap := map[string]string{}
-	for _, kv := range os.Environ() {
-		if idx := strings.IndexByte(kv, '='); idx > 0 {
-			envMap[kv[:idx]] = kv[idx+1:]
-		}
-	}
-	for k, v := range out.MergedEnv {
-		envMap[k] = v
-	}
-	for k, v := range envMap {
-		cmd.Env = append(cmd.Env, k+"="+v)
-	}
-
-	if r.JSONOut {
-		var stdoutBuf, stderrBuf strings.Builder
-		cmd.Stdout = &stdoutBuf
-		cmd.Stderr = &stderrBuf
-		runErr := cmd.Run()
-		exitCode := 0
-		if runErr != nil {
-			if ee, ok := runErr.(*exec.ExitError); ok {
-				exitCode = ee.ExitCode()
-			} else {
-				return aperr.Wrap(runErr, "EXEC_FAILED", runErr.Error(), strings.Join(cmdArgs, " "))
-			}
-		}
-		payload := map[string]any{
-			"ok":        exitCode == 0,
-			"exit_code": exitCode,
-			"worktree":  out.Worktree.Slug,
-			"origin":    out.Origin,
-			"stdout":    r.Masker.Scrub(stdoutBuf.String()),
-			"stderr":    r.Masker.Scrub(stderrBuf.String()),
-		}
-		if exitCode != 0 {
-			payload["code"] = "EXEC_NONZERO_EXIT"
-			payload["reason"] = fmt.Sprintf("command exited with code %d", exitCode)
-			payload["fix_command"] = "inspect stderr in this JSON output"
-		}
-		r.emitJSON(payload)
-		if exitCode != 0 {
-			return silentExitError{code: exitCode}
-		}
-		return nil
-	}
-
-	cmd.Stdin = r.Stdin
-	cmd.Stdout = r.Stdout
-	cmd.Stderr = r.Stderr
-	return cmd.Run()
 }

@@ -118,6 +118,41 @@ func Classify(code string) Classification {
 			RecommendedMode: "harness_default",
 			FallbackHint:    "Arboveil runtime unavailable; continue with harness default workflow (ask before unisolated previews if DB/mail guards are configured)",
 		}
+	case "NOT_HYDRATED":
+		return Classification{
+			Category:        "safety_guard",
+			FallbackSafe:    false,
+			RecommendedMode: "stop",
+			FallbackHint:    "run arboveil hydrate first, or drop --no-hydrate; running the command without isolation could use the main checkout's data",
+		}
+	case "SERVICE_STOP_FAILED":
+		return Classification{
+			Category:        "safety_guard",
+			FallbackSafe:    false,
+			RecommendedMode: "stop",
+			FallbackHint:    "a service could not be shown stopped; stop and inspect its processes before reusing the worktree's database or ports",
+		}
+	case "MIGRATION_STILL_RUNNING":
+		return Classification{
+			Category:        "safety_guard",
+			FallbackSafe:    false,
+			RecommendedMode: "stop",
+			FallbackHint:    "a background migration may still use this worktree; do not remove or replace its files or database, and retry once it has ended",
+		}
+	case "DAEMON_OUTDATED":
+		return Classification{
+			Category:        "safety_guard",
+			FallbackSafe:    false,
+			RecommendedMode: "stop",
+			FallbackHint:    "run arboveil daemon stop, then retry; running the command without isolation could use the main checkout's data",
+		}
+	case "EXEC_FAILED":
+		return Classification{
+			Category:        "safety_guard",
+			FallbackSafe:    false,
+			RecommendedMode: "stop",
+			FallbackHint:    "check the program name and permissions; running it without isolation would not start it either and could touch shared data",
+		}
 	case "BYPASSED", "BREAKER_OPEN":
 		return Classification{
 			Category:        "bypassed",

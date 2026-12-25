@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/url"
@@ -23,6 +24,7 @@ import (
 	"github.com/niks0501/arboveil/internal/envfile"
 	"github.com/niks0501/arboveil/internal/gitwt"
 	"github.com/niks0501/arboveil/internal/shell"
+	"github.com/niks0501/arboveil/internal/supervisor"
 	"modernc.org/sqlite"
 )
 
@@ -714,7 +716,11 @@ func provisionMySQL(ctx context.Context, opts Options, forceReset bool) (*Result
 
 	if strings.TrimSpace(opts.Config.MigrateCmd) != "" {
 		if merr := migrateMySQL(ctx, opts, wtDB); merr != nil {
-			dropOnFail()
+			// A migration still writing keeps its database.
+			var running *supervisor.StillRunning
+			if !errors.As(merr, &running) {
+				dropOnFail()
+			}
 			return nil, aperr.Wrap(merr, "MYSQL_MIGRATE_FAILED", fmt.Sprintf("migrate_cmd failed for %s: %v", wtDB, merr), opts.Config.MigrateCmd)
 		}
 	} else if baseDB != "" && baseDB != wtDB {

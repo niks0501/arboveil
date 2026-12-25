@@ -146,3 +146,19 @@ func TestScrubRequestURIRedactsQueryAndEncodedSecrets(t *testing.T) {
 		t.Fatalf("late secret was not scrubbed on reread: %q", rescrubbed)
 	}
 }
+
+// Task intent: redacting output that repeats a short secret keeps to the small
+// memory budget and still covers every byte.
+func TestScrubCutOfARepeatingSecretStaysSmall(t *testing.T) {
+	m := NewMasker()
+	m.Add("aaaa")
+	text := strings.Repeat("a", 32<<10)
+	var out string
+	allocations := testing.AllocsPerRun(1, func() { out, _ = m.ScrubCut(text, 0) })
+	if out != "[REDACTED]" {
+		t.Fatalf("got %d bytes", len(out))
+	}
+	if allocations > 100 {
+		t.Fatalf("%v allocations", allocations)
+	}
+}
