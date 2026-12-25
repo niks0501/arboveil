@@ -297,6 +297,12 @@ func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Confi
 	if len(mainEnv) > 0 {
 		tracked = mainEnv[0]
 	}
+	// A survey is only as good as the leases it saw: another grant slipping in
+	// could be used and released again before this one is stored.
+	if cfg.Guard.RedisIsolate && !wt.IsMain {
+		d.redisGrants.Lock()
+		defer d.redisGrants.Unlock()
+	}
 	lease, err := d.redisLease(ctx, wt, cfg, tracked, old, old != nil && !sameLease)
 	if err != nil {
 		return nil, err

@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/niks0501/arboveil/internal/config"
 	"github.com/niks0501/arboveil/internal/daemon/internal/state"
@@ -439,9 +440,6 @@ func TestRunningCommandKeepsItsDatabase(t *testing.T) {
 	if held.RedisDB != 2 {
 		t.Fatalf("a command still uses database 1: %+v", held)
 	}
-	if err := hold(b, held); err != nil {
-		t.Fatal(err)
-	}
 	log.take()
 	// Without the hold this lease is flushed.
 	if got := p.d.flushRedis(t.Context(), *held); got != "flushed" {
@@ -449,6 +447,9 @@ func TestRunningCommandKeepsItsDatabase(t *testing.T) {
 	}
 	if got, want := log.take(), []string{"SELECT 2", "FLUSHDB ASYNC"}; !slices.Equal(got, want) {
 		t.Fatalf("unheld flush sent %q, want %q", got, want)
+	}
+	if err := hold(b, held); err != nil {
+		t.Fatal(err)
 	}
 	out, err := p.d.removeLease(t.Context(), *mustLease(t, p.d, b.WorktreePath), false)
 	if err != nil || out.RedisFlush != "skipped: a command started by arboveil exec is still running" {
@@ -500,5 +501,52 @@ func TestRedisDatabaseReleasedDuringSurveyIsSkipped(t *testing.T) {
 	release.Store(&drop)
 	if rec := p.register(p.worktree("b"), "auto", env); rec.RedisDB != 2 {
 		t.Fatalf("database 1 changed hands during the survey: %+v", rec)
+	}
+}
+
+// Intent (assign only databases Redis confirms are empty): no other worktree is
+// given, uses and releases a database between a survey and the lease it grants.
+func TestRedisNoGrantInsideAnotherSurvey(t *testing.T) {
+	p := redisProject{t, startRedisTestDaemon(t), t.TempDir()}
+	ln := listen(t, "127.0.0.1:0")
+	var during atomic.Pointer[func()]
+	serveRedis(t, ln, func(selected, command string) string {
+		if command == "DBSIZE" && selected == "1" {
+			if f := during.Swap(nil); f != nil {
+				(*f)()
+			}
+		}
+		return emptyRedis("")(selected, command)
+	})
+	env := map[string]string{"REDIS_URL": "redis://" + ln.Addr().String()}
+	other := p.worktree("a")
+	given := make(chan int, 1)
+	meanwhile := func() {
+		go func() {
+			cfg := &config.Config{Project: "shop", Database: config.DatabaseConfig{Mode: "none"}, Guard: config.GuardConfig{RedisIsolate: true, RedisMode: "auto"}}
+			rec, err := p.d.register(t.Context(), other, cfg, env)
+			if err != nil {
+				t.Error(err)
+				given <- 0
+				return
+			}
+			db := rec.RedisDB
+			cfg.Guard.RedisMode = "prefix"
+			if _, err := p.d.register(t.Context(), other, cfg, env); err != nil {
+				t.Error(err)
+			}
+			given <- db
+		}()
+		// Long enough for an unblocked grant and release, within the survey's deadline.
+		select {
+		case db := <-given:
+			given <- db
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	during.Store(&meanwhile)
+	rec := p.register(p.worktree("b"), "auto", env)
+	if db := <-given; db == rec.RedisDB {
+		t.Fatalf("database %d was used and released during the survey that granted it", db)
 	}
 }

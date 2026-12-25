@@ -61,18 +61,20 @@ type Daemon struct {
 	closing  bool
 	sessions sync.Map
 	// pins holds an *execPin per running arboveil exec command.
-	pins       sync.Map
-	previews   atomic.Int64
-	pools      sync.RWMutex
-	opts       Options
-	store      *state.Store
-	masker     *redact.Masker
-	sinkMgr    *sink.Manager
-	supMgr     *supervisor.Manager
-	proxySrv   *proxy.Server
-	controlLn  net.Listener
-	controlSrv *http.Server
-	meta       Meta
+	pins sync.Map
+	// redisGrants is held from reading the leases to storing a new one.
+	redisGrants sync.Mutex
+	previews    atomic.Int64
+	pools       sync.RWMutex
+	opts        Options
+	store       *state.Store
+	masker      *redact.Masker
+	sinkMgr     *sink.Manager
+	supMgr      *supervisor.Manager
+	proxySrv    *proxy.Server
+	controlLn   net.Listener
+	controlSrv  *http.Server
+	meta        Meta
 
 	mu           sync.Mutex
 	lastActivity time.Time
