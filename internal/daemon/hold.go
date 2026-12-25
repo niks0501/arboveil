@@ -41,6 +41,9 @@ func (d *Daemon) handleExecGuard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	if path := r.URL.Query().Get("mail"); path != "" {
+		defer d.useMail(path)()
+	}
 	if rc.Flush() != nil {
 		return
 	}

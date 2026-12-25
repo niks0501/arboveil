@@ -78,6 +78,11 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 	}
 
 	origin, inboxURL := rec.Origin, rec.InboxURL
+	// The lease keeps its port while the sink is off, so read it only when on.
+	smtpPort, mailHost := 0, ""
+	if cfg.Guard.MailSink {
+		smtpPort, mailHost = rec.SMTPPort, "127.0.0.1"
+	}
 	webhookURL := proxy.LoopbackWebhookURL(proxyPort, cfg.Project, wt.Slug)
 
 	serviceOrigins := make(map[string]string, len(cfg.Services))
@@ -164,8 +169,8 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		DBDatabase:     plannedDBEnv,
 		MainEnv:        mainEnv,
 		DBServer:       db.Server(opts),
-		MailHost:       "127.0.0.1",
-		MailPort:       rec.SMTPPort,
+		MailHost:       mailHost,
+		MailPort:       smtpPort,
 		InboxURL:       inboxURL,
 		WebhookURL:     webhookURL,
 		RedisDB:        rec.RedisDB,
@@ -254,7 +259,7 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		Origin:        origin,
 		InboxURL:      inboxURL,
 		WebhookURL:    webhookURL,
-		SMTPPort:      rec.SMTPPort,
+		SMTPPort:      smtpPort,
 		RedisDB:       rec.RedisDB,
 		RedisMode:     rec.RedisMode,
 		RedisEndpoint: rec.RedisEndpoint,
@@ -277,9 +282,17 @@ func overlayEnv(env map[string]string, cfg *config.Config, wt *gitwt.Info, rec *
 	env["ARBOVEIL_WEBHOOK_URL"] = webhookURL
 	env["ARBOVEIL_WORKTREE"] = wt.Slug
 	env["ARBOVEIL_BROWSER_PROFILE_DIR"] = browserProfile(wt)
-	if rec.SMTPPort > 0 {
+	if cfg.Guard.MailSink && rec.SMTPPort > 0 {
 		env["MAIL_HOST"] = "127.0.0.1"
 		env["MAIL_PORT"] = strconv.Itoa(rec.SMTPPort)
+		// A linked worktree's files are already rewritten, and its own [env.rewrite] wins.
+		if wt.IsMain {
+			for k, v := range envfile.MailValues("127.0.0.1", rec.SMTPPort) {
+				if _, ok := env[k]; ok {
+					env[k] = v
+				}
+			}
+		}
 	}
 	if cfg.Guard.RedisIsolate && rec.RedisDB > 0 && envfile.LeaseServes(env, rec.RedisEndpoint) {
 		env["REDIS_DB"] = strconv.Itoa(rec.RedisDB)
@@ -319,6 +332,10 @@ func (d *Daemon) handleHydratedEnv(w http.ResponseWriter, r *http.Request) {
 		err = d.checkShadow(r.Context(), h)
 	}
 	if err != nil {
+		d.failure(w, err)
+		return
+	}
+	if h, err = d.listenMail(s, h); err != nil {
 		d.failure(w, err)
 		return
 	}
@@ -458,6 +475,7 @@ func (d *Daemon) retireConsumers(wtKey string) error {
 	d.disarm(s)
 	s.running = [32]byte{}
 	d.proxySrv.ClearServices(wtKey)
+	d.sinkMgr.UnbindSMTP(wtKey)
 	if err := d.supMgr.StopWorktree(wtKey); err != nil {
 		return err
 	}
@@ -520,16 +538,24 @@ func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Confi
 	if err != nil {
 		return nil, err
 	}
-	smtpPort, err := d.sinkMgr.EnsureSMTP(wtKey)
-	if err != nil {
-		return nil, err
+	smtpPort := 0
+	if cfg.Guard.MailSink {
+		preferred := 0
+		if old != nil {
+			preferred = old.SMTPPort
+		}
+		if smtpPort, err = d.sinkMgr.BindSMTP(wtKey, preferred); err != nil {
+			return nil, err
+		}
+	} else {
+		d.sinkMgr.UnbindSMTP(wtKey)
 	}
 
 	origin := fmt.Sprintf("http://%s.%s.localhost:%d", wt.Slug, cfg.Project, d.meta.ProxyPort)
 	inboxURL := fmt.Sprintf("http://inbox.%s.%s.localhost:%d", wt.Slug, cfg.Project, d.meta.ProxyPort)
 	d.proxySrv.RegisterWorktree(wtKey, cfg.Project, wt.Slug)
 
-	if sameLease && old.SMTPPort == smtpPort && old.Origin == origin && old.WorktreeSlot > 0 && lease.Satisfied(*old) {
+	if sameLease && (smtpPort == 0 || old.SMTPPort == smtpPort) && old.Origin == origin && old.WorktreeSlot > 0 && lease.Satisfied(*old) {
 		return old, nil
 	}
 	if sameLease {

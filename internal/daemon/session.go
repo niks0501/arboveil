@@ -203,6 +203,11 @@ func (d *Daemon) handleHydrate(w http.ResponseWriter, r *http.Request) {
 		s.remember(h, inputs)
 		s.callerDB = callerDatabaseEnv(req)
 	}
+	h, e := d.listenMail(s, h)
+	if e != nil {
+		d.failure(w, e)
+		return
+	}
 	out := *h
 	out.DurationMS = time.Since(start).Milliseconds()
 	if req.TimeoutSec > 0 {

@@ -332,6 +332,7 @@ func (d *Daemon) removeLease(ctx context.Context, wt state.WorktreeRecord, orpha
 		return out, e
 	}
 	d.proxySrv.RemoveWorktree(wt.WorktreePath)
+	d.sinkMgr.UnbindSMTP(wt.WorktreePath)
 	kept, e := d.drop(ctx, wt)
 	if e != nil {
 		return out, e

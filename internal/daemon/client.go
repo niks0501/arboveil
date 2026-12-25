@@ -368,6 +368,12 @@ type ExecHold struct {
 
 // HoldExec opens the hold, which also keeps leases to their worktree until it ends.
 func HoldExec(ctx context.Context, home string, leases ...ExecLease) (*ExecHold, error) {
+	return HoldExecIn(ctx, home, "", leases...)
+}
+
+// HoldExecIn also keeps the mail sink of the worktree at mail listening while
+// the command runs; an empty path names none.
+func HoldExecIn(ctx context.Context, home, mail string, leases ...ExecLease) (*ExecHold, error) {
 	meta, e := ReadMeta(home)
 	if e != nil {
 		return nil, e
@@ -376,6 +382,10 @@ func HoldExec(ctx context.Context, home string, leases ...ExecLease) (*ExecHold,
 	for _, l := range leases {
 		query = url.Values{"worktree": {l.Worktree}, "branch": {l.Branch}, "endpoint": {l.Endpoint}, "db": {strconv.Itoa(l.DB)}}
 		// The answer waits for a hydrate of the same worktree, which may migrate.
+		wait = 10 * time.Minute
+	}
+	if mail != "" {
+		query.Set("mail", mail)
 		wait = 10 * time.Minute
 	}
 	ctx, cancel := context.WithCancel(ctx)
