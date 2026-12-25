@@ -52,7 +52,16 @@
           "type": "array",
           "items": { "$ref": "#/$defs/copiedFile" }
         },
-        "duration_ms": { "type": "integer" }
+        "duration_ms": { "type": "integer" },
+        "shared_services": {
+          "description": "Present when [shared_services] is configured: each one answered its ready probe. started says this request ran its start_cmd.",
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["name", "started"],
+            "properties": { "name": { "type": "string" }, "started": { "type": "boolean" } }
+          }
+        }
       }
     }
   ],

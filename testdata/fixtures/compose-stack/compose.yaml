@@ -1,0 +1,58 @@
+# A Laravel Sail style stack with the settings two checkouts collide on.
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  app:
+    build:
+      context: ./docker/app
+    ports:
+      - "${APP_PORT:-80}:80"
+    command: >
+      php artisan serve
+      --host=0.0.0.0
+    depends_on: [pgsql, redis]
+
+  pgsql:
+    <<: *restart
+    image: "postgres:17-alpine"
+    container_name: shop-postgres # fixed
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7
+    network_mode: host
+    healthcheck:
+      test: ["CMD", "redis-cli",
+             "ping"]
+
+  search:
+    image: getmeili/meilisearch:v1.13
+    environment:
+      - MEILI_NO_ANALYTICS=true
+    ports:
+      - target: 7700
+        published: 7700
+
+  search-capped:
+    image: getmeili/meilisearch:v1.13
+    deploy: { resources: { limits: { memory: 512M } } }
+    ports:
+      - "7700"
+
+  storage:
+    image: ${MINIO_IMAGE:-quay.io/minio/minio:latest}
+    container_name: ${COMPOSE_PROJECT_NAME}-minio
+    command: server /data --console-address ":8900"
+    ports:
+      - '127.0.0.1:${FORWARD_MINIO_PORT:-9000}:9000'
+      - "127.0.0.1::8900"
+
+volumes:
+  pgdata:
+    name: shop_pgdata
+  miniodata:
+    name: ${COMPOSE_PROJECT_NAME:-shop}_minio
+  redisdata: {}

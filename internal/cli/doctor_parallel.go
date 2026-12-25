@@ -11,11 +11,12 @@ import (
 	"strings"
 
 	"github.com/niks0501/arboveil/internal/config"
+	"github.com/niks0501/arboveil/internal/onboarding"
 )
 
 func parallelChecks(cfg *config.Config, root string) []checkItem {
 	if cfg == nil || root == "" {
-		return []checkItem{{Name: "parallel_config", Status: "warn", Message: "Parallel settings unknown: resolve worktree and configuration errors first."}}
+		return append([]checkItem{{Name: "parallel_config", Status: "warn", Message: "Parallel settings unknown: resolve worktree and configuration errors first."}}, composeChecks(root)...)
 	}
 	checks := []checkItem{{Name: "parallel_config", Status: "ok", Message: "Checked literal settings only. Script behavior, dynamic values and isolation remain unknown."}}
 	// Service keys are arbitrary TOML strings. Identify them by sorted position rather than printing untrusted text.
@@ -36,6 +37,29 @@ func parallelChecks(cfg *config.Config, root string) []checkItem {
 		if outsideWorktree(root, svc.Cwd) {
 			warn("parallel_cwd", "working directory outside this checkout; use a checkout-relative directory unless sharing intentionally.")
 		}
+	}
+	return append(checks, composeChecks(root)...)
+}
+
+// composeChecks names Compose services and volumes by position too.
+func composeChecks(root string) []checkItem {
+	if root == "" {
+		return nil
+	}
+	report, err := onboarding.LintCompose(root)
+	if err != nil {
+		return []checkItem{{Name: "parallel_compose", Status: "warn", Message: "The Compose file could not be read, so it was not checked."}}
+	}
+	if report == nil {
+		return nil
+	}
+	var checks []checkItem
+	for _, w := range report.Warnings {
+		section := "service"
+		if w.Rule == "volume_name" {
+			section = "volume"
+		}
+		checks = append(checks, checkItem{Name: "parallel_compose_" + w.Rule, Status: "warn", Message: fmt.Sprintf("Compose %s %d in name order: %s", section, w.Index, w.Message)})
 	}
 	return checks
 }

@@ -543,6 +543,7 @@ func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Conf
 		"ORIGIN":        rctx.Origin,
 		"WORKTREE_SLUG": rctx.WorktreeSlug,
 		"SLUG":          rctx.WorktreeSlug,
+		"SLUG_DNS":      dnsSlug(rctx.WorktreeSlug),
 		"DB_DATABASE":   rctx.DBDatabase,
 		"INBOX_URL":     rctx.InboxURL,
 		"WEBHOOK_URL":   rctx.WebhookURL,
@@ -669,6 +670,18 @@ func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Conf
 	}
 	if cfg.Guard.StorageIsolate && rctx.StoragePath != "" {
 		doc.Set("ARBOVEIL_STORAGE_PATH", rctx.StoragePath)
+	}
+	// Keys the config shares or suffixes already say what they should hold.
+	kept := maps.Clone(shareSet)
+	maps.Copy(kept, suffixSet)
+	if cfg.Guard.StorageIsolate && rctx.WorktreeSlug != "" {
+		res.RewrittenKeys = append(res.RewrittenKeys, isolateSidecars(doc, rctx.MainEnv, passed, kept, cfg, rctx.WorktreeSlug)...)
+	}
+	// Without a name of its own, a worktree's stack is named after its directory, which can repeat.
+	_, named := doc.Get("COMPOSE_PROJECT_NAME")
+	if _, keep := kept["COMPOSE_PROJECT_NAME"]; !keep && rctx.WorktreeSlug != "" && (named || config.ComposeFile(worktreeRoot) != "" || config.ComposeFile(mainRepoRoot) != "") {
+		doc.Set("COMPOSE_PROJECT_NAME", cfg.Project+"_av_"+rctx.WorktreeSlug)
+		res.RewrittenKeys = append(res.RewrittenKeys, "COMPOSE_PROJECT_NAME")
 	}
 
 	rewriteKeys := make([]string, 0, len(cfg.Env.Rewrite))

@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,6 +35,25 @@ type Config struct {
 	Database  DatabaseConfig           `toml:"database" json:"database"`
 	Guard     GuardConfig              `toml:"guard" json:"guard"`
 	Hooks     HooksConfig              `toml:"hooks,omitempty" json:"hooks"`
+	// SharedServices are backing services every worktree uses one copy of.
+	SharedServices map[string]SharedServiceConfig `toml:"shared_services,omitempty" json:"shared_services,omitempty"`
+}
+
+// SharedServiceConfig is one [shared_services.<name>] table.
+type SharedServiceConfig struct {
+	Ready string `toml:"ready" json:"ready"` // tcp://host:port | http://...
+	// StartCmd runs in the main checkout when Ready does not answer. Nothing stops what it starts.
+	StartCmd string `toml:"start_cmd,omitempty" json:"start_cmd,omitempty"`
+}
+
+// HasSharedStartCmd reports whether setup may have to start a shared service.
+func (c *Config) HasSharedStartCmd() bool {
+	for _, s := range c.SharedServices {
+		if s.StartCmd != "" {
+			return true
+		}
+	}
+	return false
 }
 
 type ProxyConfig struct {
@@ -279,6 +299,13 @@ func (c *Config) Validate() error {
 				"use names such as \".prisma\" or \"@scope/package\" under [deps] mutable_entries in arboveil.toml")
 		}
 	}
+	for name, svc := range c.SharedServices {
+		if !validSharedProbe(svc.Ready) {
+			return aperr.New("CONFIG_INVALID_SHARED_SERVICE",
+				fmt.Sprintf("shared service %q needs a tcp://host:port or http:// ready probe", name),
+				fmt.Sprintf("set ready = \"tcp://127.0.0.1:5432\" under [shared_services.%s] in arboveil.toml", name))
+		}
+	}
 	for name, svc := range c.Services {
 		if strings.TrimSpace(svc.Cmd) == "" {
 			return aperr.New("CONFIG_INVALID_SERVICE",
@@ -302,6 +329,21 @@ func (c *Config) Validate() error {
 		}
 	}
 	return nil
+}
+
+func validSharedProbe(probe string) bool {
+	u, err := url.Parse(probe)
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	switch u.Scheme {
+	case "http":
+		return true
+	case "tcp":
+		n, err := strconv.ParseUint(u.Port(), 10, 16)
+		return err == nil && n != 0
+	}
+	return false
 }
 
 // ServiceOrder returns service names in topological dependency order (with deterministic alphabetical tie-breaking).

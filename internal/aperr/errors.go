@@ -111,7 +111,7 @@ func Classify(code string) Classification {
 			RecommendedMode: "harness_default",
 			FallbackHint:    "dependency engine failed or package-manager flags drifted; run the project's native install command in the worktree",
 		}
-	case "STARTUP_FAILED", "DAEMON_START_TIMEOUT", "DAEMON_LOCK_TIMEOUT", "DAEMON_SPAWN_FAILED", "DAEMON_RPC_FAILED", "DAEMON_ERROR", "PROXY_BIND_FAILED", "SERVICE_NOT_READY":
+	case "STARTUP_FAILED", "DAEMON_START_TIMEOUT", "DAEMON_LOCK_TIMEOUT", "DAEMON_SPAWN_FAILED", "DAEMON_RPC_FAILED", "DAEMON_ERROR", "PROXY_BIND_FAILED", "SERVICE_NOT_READY", "SHARED_SERVICE_NOT_READY":
 		return Classification{
 			Category:        "runtime_unavailable",
 			FallbackSafe:    true,

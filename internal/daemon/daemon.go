@@ -71,7 +71,9 @@ type Daemon struct {
 	pins sync.Map
 	// redisGrants is held from reading the leases to storing a new one.
 	redisGrants sync.Mutex
-	previews    atomic.Int64
+	// shared holds a *sharedStack per main checkout.
+	shared   sync.Map
+	previews atomic.Int64
 	// live holds each armed *preview, so the limit can be applied across
 	// sessions without reading fields their locks guard.
 	live        sync.Map
