@@ -1,0 +1,21 @@
+{
+  "id": "guide-v4-contracts",
+  "category": "Fixed",
+  "title": "Guide v4, compact exec output and copied-file schemas",
+  "impact": "exec --compact now prints one line, the hydrate and wt new schemas accept blocked live keys in copied files, and the bundled agent guide v4 covers the newer limits and guards.",
+  "example": "arboveil skill update --targets all",
+  "guide": "agents/",
+  "review": {
+    "limits": "A guide installed from an earlier binary changes only when skill update runs.",
+    "guideExemption": ""
+  },
+  "paths": [
+    "README.md",
+    "site/src/agents.md",
+    "docs/schemas/hydrate.schema.json",
+    "docs/schemas/wt-new.schema.json",
+    "internal/cli/exec.go",
+    "internal/cli/schemas_test.go",
+    "internal/onboarding/"
+  ]
+}
