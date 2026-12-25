@@ -16,6 +16,7 @@
     "internal/cli/",
     "internal/redact/",
     "internal/daemon/hydrate.go",
-    "internal/daemon/session.go"
+    "internal/daemon/session.go",
+    "internal/daemon/fleet.go"
   ]
 }
