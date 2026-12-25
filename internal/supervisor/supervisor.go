@@ -275,7 +275,12 @@ func (m *Manager) StartWorktree(ctx context.Context, opts StartOptions) ([]Servi
 		}
 		wg.Wait()
 		if first != nil {
-			_ = m.StopWorktree(opts.WorktreeKey)
+			// A stop that failed outranks the launch failure: only it says that
+			// something may still run.
+			if err := m.StopWorktree(opts.WorktreeKey); err != nil {
+				stop := aperr.From(err)
+				return nil, aperr.Wrap(errors.Join(err, first), stop.Code, stop.Reason+"; after "+aperr.From(first).Reason, stop.FixCommand)
+			}
 			return nil, first
 		}
 	}

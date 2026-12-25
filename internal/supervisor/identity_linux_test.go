@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -19,7 +21,10 @@ func TestOwnImagesSurviveAnUpgrade(t *testing.T) {
 	case "replaced":
 		spawn := func(program string) int {
 			cmd := exec.Command(program, "-test.run=^TestOwnImagesSurviveAnUpgrade$")
-			cmd.Env = append(os.Environ(), "ARBOVEIL_TEST_UPGRADE=daemon", DetachedEnv+"=1")
+			// A mark inherited from an outer exec would keep any process from
+			// counting as a daemon.
+			env := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, MarkPrefix) })
+			cmd.Env = append(env, "ARBOVEIL_TEST_UPGRADE=daemon", DetachedEnv+"=1")
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 			stdin, err := cmd.StdinPipe()
 			if err != nil {
@@ -71,5 +76,25 @@ func copyProgram(t *testing.T, from, to string) {
 	}
 	if err := os.WriteFile(to, b, 0o700); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Task intent: a group that answers with a refusal, and that no listing shows,
+// is reported as still running, not counted as stopped.
+func TestJobReportsAGroupItMayNotSee(t *testing.T) {
+	job := &WorktreeJob{}
+	mp, _ := startWorker(t, job, "", "")
+	<-mp.Done()
+	restore := func() {
+		listing = listProcesses
+		probing = func(group int) error { return syscall.Kill(-group, 0) }
+	}
+	t.Cleanup(restore)
+	listing = func() ([]procInfo, error) { return nil, nil }
+	probing = func(int) error { return syscall.EPERM }
+	first, second := job.Terminate(), job.Terminate()
+	restore()
+	if first == nil || second == nil {
+		t.Fatalf("reported stopped: %v, %v", first, second)
 	}
 }

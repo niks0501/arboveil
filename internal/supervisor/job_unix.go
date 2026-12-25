@@ -57,16 +57,19 @@ func (j *WorktreeJob) signalGroup(all []procInfo, pgid int, sig syscall.Signal) 
 	sent, err = m.send(sig)
 	// What showed the group ours can end between the listing and the signal,
 	// which does not show the group gone.
-	if !sent && err == nil && syscall.Kill(-pgid, 0) == nil {
-		if sig == syscall.SIGKILL {
-			return false, errors.New("it was not signalled")
+	if !sent && err == nil {
+		if probe := probing(pgid); probe == nil || hiddenMember(probe) {
+			if sig == syscall.SIGKILL {
+				return false, errors.New("it was not signalled")
+			}
+			return true, nil
 		}
-		return true, nil
 	}
 	return sent, err
 }
 
-// endUnreaped is the package's endUnreaped over the job's groups.
+// The lock spans both signals and the wait: a leader's waiter takes it before
+// reaping, and until then no other group can have the number.
 func (j *WorktreeJob) endUnreaped() {
 	j.mu.Lock()
 	defer j.mu.Unlock()

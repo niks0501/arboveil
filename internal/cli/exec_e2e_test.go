@@ -546,7 +546,7 @@ func TestExecDirectoryFlagsAndExitCode(t *testing.T) {
 // Task intent: JSON output keeps at most 32 KiB per stream, head and tail, and
 // reports truncation and total bytes; --full-output opts out.
 func TestExecBoundsJSONOutput(t *testing.T) {
-	bin, _, worktree, home := execRepo(t)
+	bin, main, worktree, home := execRepo(t)
 	script := "process.stdout.write('HEAD' + 'o'.repeat(200000) + 'TAIL'); process.stderr.write('e'.repeat(100))"
 	type result struct {
 		Stdout     string `json:"stdout"`
@@ -556,6 +556,7 @@ func TestExecBoundsJSONOutput(t *testing.T) {
 		OutTotal   int    `json:"stdout_total_bytes"`
 		ErrorTotal int    `json:"stderr_total_bytes"`
 	}
+	schemas := loadAllSchemas(t)
 	run := func(flags ...string) result {
 		t.Helper()
 		args := append(append([]string{"exec", "--json"}, flags...), "--", "node", "-e", script)
@@ -564,6 +565,7 @@ func TestExecBoundsJSONOutput(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &got); code != 0 || err != nil {
 			t.Fatalf("exec %v: exit %d, %v\n%s", flags, code, err, errOut)
 		}
+		validateAgainstSchema(t, schemas, nil, "exec.schema.json", out)
 		return got
 	}
 
@@ -581,5 +583,13 @@ func TestExecBoundsJSONOutput(t *testing.T) {
 	}
 	if got := run("--full-output"); len(got.Stdout) != 200008 || got.OutCut {
 		t.Fatalf("--full-output: %d bytes, cut %v", len(got.Stdout), got.OutCut)
+	}
+
+	// Secrets that read like part of the mask and like one of the output's keys.
+	// The worktree's .env is generated from the main checkout's.
+	mustWriteFile(t, filepath.Join(main, ".env"), "API_SECRET=REDA\nAPI_TOKEN=stdout\n")
+	script = "process.stdout.write('REDA')"
+	if got := run("--max-output-bytes", "10"); got.Stdout != "[REDACTED]" || got.OutCut || got.OutTotal != 4 {
+		t.Fatalf("masked twice: %q, cut %v, total %d", got.Stdout, got.OutCut, got.OutTotal)
 	}
 }

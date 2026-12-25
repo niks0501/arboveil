@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/niks0501/arboveil/internal/aperr"
+	"github.com/niks0501/arboveil/internal/config"
 )
 
 // lockedEnv makes a copy of this test binary shut others out of itself, for
@@ -169,6 +170,44 @@ func TestRunBackgroundClosesTheJobOfAFailedLaunch(t *testing.T) {
 	}
 	if grew := handles() - before; grew >= 100 {
 		t.Fatalf("200 failed launches left %d handles open", grew)
+	}
+}
+
+// Task intent: a startup rollback that cannot stop a service is a safety stop,
+// not a service that was only not ready.
+func TestManagerReportsARollbackItCannotDo(t *testing.T) {
+	event, err := windows.CreateEvent(nil, 0, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = windows.CloseHandle(event) })
+	manager := NewManager(nil)
+	dir := t.TempDir()
+	failed := make(chan error, 1)
+	go func() {
+		_, err := manager.StartWorktree(t.Context(), StartOptions{
+			WorktreeKey:  "worktree",
+			WorktreePath: dir,
+			Config:       &config.Config{Services: map[string]config.ServiceConfig{"web": {Cmd: "ping -n 60 127.0.0.1", Ready: "regex:never printed"}}},
+			Timeout:      3 * time.Second,
+		})
+		failed <- err
+	}()
+	var job *WorktreeJob
+	for deadline := time.Now().Add(2 * time.Second); job == nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the service never started")
+		}
+		manager.mu.Lock()
+		if grp := manager.groups["worktree"]; grp != nil && len(grp.services) > 0 {
+			job, grp.job = grp.job, &WorktreeJob{handle: event}
+		}
+		manager.mu.Unlock()
+	}
+	t.Cleanup(func() { _ = job.Terminate() })
+	err = <-failed
+	if a := aperr.From(err); err == nil || a.Code != "SERVICE_STOP_FAILED" || aperr.Classify(a.Code).FallbackSafe || !strings.Contains(a.Reason, "readiness probe") {
+		t.Fatalf("got %v", err)
 	}
 }
 

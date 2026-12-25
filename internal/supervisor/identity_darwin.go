@@ -107,6 +107,10 @@ func executable(pid int) string {
 	return path
 }
 
+// hiddenMember is always false: the listing here is complete, and EPERM for a
+// group can mean only that what is left in it awaits its parent.
+func hiddenMember(error) bool { return false }
+
 // ownImages identifies arboveil's program. A process is known here by the path
 // it was started from, so ours is too: both then name the same file, even one an
 // upgrade put there.

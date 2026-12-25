@@ -6,7 +6,7 @@
   "example": "Run arboveil hydrate after a daemon was killed; its old service processes stop.",
   "guide": "troubleshooting/",
   "review": {
-    "limits": "Only services already recorded, with a readable start time, are stopped. Services started by an earlier version are not.",
+    "limits": "Only services already recorded, with a readable start time, are stopped. Services started by an earlier version are not. A group whose first process has already exited cannot be verified, so it is not signalled and can still hold its port.",
     "guideExemption": "The README cleanup notes describe it until the first edition with this change."
   },
   "paths": [

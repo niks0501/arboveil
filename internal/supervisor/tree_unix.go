@@ -217,6 +217,7 @@ func (o Owned) Stop() error {
 var (
 	listing = listProcesses
 	reading = readProcess
+	probing = func(group int) error { return syscall.Kill(-group, 0) }
 )
 
 // ErrStarted marks a failure that came after the command had begun to run.
@@ -437,7 +438,12 @@ func (m *members) claim(all *[]procInfo) (bool, error) {
 		return true, nil
 	}
 	// A process forked while a listing is read can be left out of it.
-	grouped := m.group > 1 && !errors.Is(syscall.Kill(-m.group, 0), syscall.ESRCH)
+	var probe error
+	grouped := m.group > 1
+	if grouped {
+		probe = probing(m.group)
+		grouped = !errors.Is(probe, syscall.ESRCH)
+	}
 	if grouped {
 		now, err := listing()
 		if err != nil {
@@ -456,7 +462,7 @@ func (m *members) claim(all *[]procInfo) (bool, error) {
 	replaced := m.root.identity != "" && slices.ContainsFunc(*all, func(p procInfo) bool {
 		return p.pid == m.group && p.identity != m.root.identity
 	})
-	if grouped && !replaced && (m.unlisted || slices.ContainsFunc(*all, func(p procInfo) bool { return p.pgid == m.group })) {
+	if grouped && !replaced && (m.unlisted || hiddenMember(probe) || slices.ContainsFunc(*all, func(p procInfo) bool { return p.pgid == m.group })) {
 		return false, fmt.Errorf("process group %d: what runs there is not shown to be what its command left, so it was not signalled", m.group)
 	}
 	m.group = 0

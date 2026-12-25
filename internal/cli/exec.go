@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -280,8 +281,8 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 	payload := map[string]any{
 		"ok":                 code == 0,
 		"exit_code":          code,
-		"worktree":           out.Worktree.Slug,
-		"origin":             out.Origin,
+		"worktree":           r.Masker.Scrub(out.Worktree.Slug),
+		"origin":             r.Masker.Scrub(out.Origin),
 		"stdout":             outText,
 		"stderr":             errText,
 		"stdout_truncated":   outCut,
@@ -290,9 +291,16 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 		"stderr_total_bytes": errTotal,
 	}
 	if code != 0 {
-		payload["code"], payload["reason"], payload["fix_command"] = errCode, reason, fix
+		payload["code"], payload["reason"], payload["fix_command"] = errCode, r.Masker.Scrub(reason), fix
 	}
-	r.emitJSON(payload)
+	// Not emitJSON, which scrubs every string and key again: the streams are
+	// already masked and capped, and a secret can read like part of a mask or a key.
+	enc := json.NewEncoder(r.Stdout)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(payload); err != nil {
+		return err
+	}
 	if code != 0 {
 		return silentExitError{code: code}
 	}

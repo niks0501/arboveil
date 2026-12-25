@@ -87,6 +87,10 @@ func listProcesses() ([]procInfo, error) {
 	return found, nil
 }
 
+// hiddenMember reports that a probe of a group found members no listing need
+// show: hidepid hides another user's processes, and signalling them is refused.
+func hiddenMember(probe error) bool { return errors.Is(probe, syscall.EPERM) }
+
 // readProcess identifies pid by the boot and its start time in clock ticks
 // since it: wall-clock time would move when the clock is stepped. A process that
 // is missing, or has ended and awaits its parent, is os.ErrNotExist.
