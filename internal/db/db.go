@@ -46,6 +46,12 @@ func (o Options) owns(name, identity string) (bool, error) {
 	return o.Ledger.Owns(name, identity)
 }
 
+func (o Options) kept(name string) {
+	if o.Kept != nil {
+		o.Kept(name)
+	}
+}
+
 func (o Options) created(name, identity string) error {
 	if o.Ledger == nil {
 		return nil
@@ -78,6 +84,8 @@ type Options struct {
 	WorktreeEnv      map[string]string
 	// Ledger proves which databases arboveil created. Without one nothing is taken to be its own.
 	Ledger Ledger
+	// Kept, when set, is told each database a drop left because arboveil cannot show it made it.
+	Kept func(name string)
 }
 
 // Result describes the isolated database provisioned for a worktree.
@@ -465,6 +473,17 @@ func insideWorktree(worktree, dir string) error {
 	return os.MkdirAll(dir, 0o755)
 }
 
+// sqliteTarget refuses a clone path that leads outside the worktree.
+func sqliteTarget(worktree, dest string) error {
+	if err := insideWorktree(worktree, filepath.Dir(dest)); err != nil {
+		return err
+	}
+	if info, err := os.Lstat(dest); err == nil && info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+		return redirected(dest)
+	}
+	return nil
+}
+
 func redirected(path string) error {
 	return aperr.New("SQLITE_PATH_REDIRECTED", fmt.Sprintf("refusing SQLite path %s that leads outside the worktree", path), "remove the link and run arboveil hydrate --json")
 }
@@ -506,11 +525,8 @@ func provisionSQLite(ctx context.Context, opts Options, forceReset bool) (*Resul
 		return nil, err
 	}
 	// A linked directory would have the removals below reach files outside the worktree.
-	if err := insideWorktree(opts.WorktreeRoot, filepath.Dir(dest)); err != nil {
+	if err := sqliteTarget(opts.WorktreeRoot, dest); err != nil {
 		return nil, err
-	}
-	if info, err := os.Lstat(dest); err == nil && info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
-		return nil, redirected(dest)
 	}
 	_, goldenErr := os.Stat(golden)
 	// Without a golden file, or when asked to, migrate_cmd alone builds the database.
@@ -878,6 +894,7 @@ func dropMySQL(ctx context.Context, opts Options, dbName string) error {
 			if ok, err := ownsMySQL(ctx, conn, opts, name); err != nil {
 				return err
 			} else if !ok {
+				opts.kept(name)
 				continue
 			}
 			if _, err := conn.ExecContext(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS `%s`", name)); err != nil {
@@ -974,6 +991,52 @@ func shadowOwned(path string) bool {
 	file, err := os.Lstat(path)
 	marker, markerErr := os.Lstat(path + sqliteOwned)
 	return err == nil && markerErr == nil && file.Mode().IsRegular() && os.SameFile(file, marker)
+}
+
+// CheckTarget refuses a worktree database arboveil would not provision. Hydrate asks before any env file
+// names it, so a refused setup leaves no app pointed at someone else's data.
+func CheckTarget(ctx context.Context, o Options) error {
+	wtDB, path, _ := ResolveTarget(o)
+	switch o.Config.Mode {
+	case "sqlite-backup":
+		return sqliteTarget(o.WorktreeRoot, path)
+	case "pg-template":
+		dsn, _, err := postgresAdminDSN(o)
+		if err != nil {
+			return err
+		}
+		pool, err := sql.Open("pgx", dsn)
+		if err != nil {
+			return err
+		}
+		defer pool.Close()
+		conn, err := pool.Conn(ctx)
+		if err != nil {
+			return aperr.Wrap(err, "PG_UNREACHABLE", fmt.Sprintf("cannot reach PostgreSQL server: %v", err), "start PostgreSQL or check [database].dsn")
+		}
+		defer conn.Close()
+		return pgStillOwned(ctx, conn, o, wtDB)
+	case "mysql", "mysql-pool", "mysql-schema":
+		dsn, _, err := mysqlAdminDSN(o)
+		if err != nil {
+			return err
+		}
+		conn, err := sql.Open("mysql", dsn)
+		if err != nil {
+			return err
+		}
+		defer conn.Close()
+		if err := conn.PingContext(ctx); err != nil {
+			return aperr.Wrap(err, "MYSQL_UNREACHABLE", fmt.Sprintf("cannot reach MySQL/MariaDB server: %v", err), "start MySQL/MariaDB or check DB_HOST/DB_PORT in .env")
+		}
+		if found, err := mysqlExists(ctx, conn, wtDB); err != nil || !found {
+			return err
+		}
+		if ok, err := ownsMySQL(ctx, conn, o, wtDB); err != nil || !ok {
+			return errors.Join(taken("DB_NOT_OWNED", wtDB), err)
+		}
+	}
+	return nil
 }
 
 // ClaimShadow makes the database or file a worktree's SHADOW_DATABASE_URL will name, which Prisma

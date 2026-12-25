@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -310,8 +311,11 @@ func TestMySQLUnrecordedDatabaseIsLeft(t *testing.T) {
 		_, err := Provision(ctx, o, reset)
 		requireCode(t, err, "DB_NOT_OWNED")
 	}
-	if err := Drop(ctx, o, wtDB, ""); err != nil {
-		t.Fatal(err)
+	requireCode(t, CheckTarget(ctx, o), "DB_NOT_OWNED")
+	var left []string
+	o.Kept = func(name string) { left = append(left, name) }
+	if err := Drop(ctx, o, wtDB, ""); err != nil || !slices.Contains(left, wtDB) {
+		t.Fatalf("drop left %v, %v", left, err)
 	}
 	var n int
 	if err := admin.QueryRow("SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME='theirs'", wtDB).Scan(&n); err != nil || n != 1 {

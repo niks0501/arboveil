@@ -605,8 +605,13 @@ func TestPostgresFirstResetShadowAndLeaseServer(t *testing.T) {
 	if _, err := d.provision(t.Context(), other, cfg, "", false, nil); err == nil || !strings.Contains(err.Error(), planned) {
 		t.Fatalf("hydrate over another's database: %v", err)
 	}
-	if _, err := d.remove(t.Context(), *mustLease(t, d, other.WorktreePath), false); err != nil {
-		t.Fatal(err)
+	if written, err := os.ReadFile(filepath.Join(other.WorktreePath, ".env")); !os.IsNotExist(err) {
+		t.Fatalf("the refused hydrate wrote an env file: %q, %v", written, err)
+	}
+	// Cleanup names a database as dropped only when it dropped it.
+	left, err := d.removeLease(t.Context(), *mustLease(t, d, other.WorktreePath), false)
+	if err != nil || left.DBName != "" {
+		t.Fatalf("removal of the refused lease = %+v, %v", left, err)
 	}
 	var kept int
 	if err := admin.QueryRow(`SELECT count(*) FROM pg_database WHERE datname = $1`, planned).Scan(&kept); err != nil || kept != 1 {
@@ -622,6 +627,10 @@ func TestPostgresFirstResetShadowAndLeaseServer(t *testing.T) {
 	}
 	if written, err := os.ReadFile(filepath.Join(wt.WorktreePath, ".env")); !os.IsNotExist(err) {
 		t.Fatalf("the refused hydrate wrote an env file: %q, %v", written, err)
+	}
+	own := mustLease(t, d, fresh.WorktreePath)
+	if gone, err := d.removeLease(t.Context(), *own, false); err != nil || gone.DBName != own.DBName || gone.DBName == "" {
+		t.Fatalf("removal of an owned lease = %+v, %v", gone, err)
 	}
 	if _, err := admin.Exec(`DROP DATABASE "` + theirs + `"`); err != nil {
 		t.Fatal(err)

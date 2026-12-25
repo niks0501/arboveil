@@ -267,30 +267,33 @@ func (d *Daemon) collectPools(keep int, automatic bool) ([]string, error) {
 	return removed, nil
 }
 
-func (d *Daemon) drop(ctx context.Context, wt state.WorktreeRecord) error {
+// drop removes the lease's database, and reports whether it left it because arboveil cannot show it made it.
+func (d *Daemon) drop(ctx context.Context, wt state.WorktreeRecord) (kept bool, _ error) {
 	if wt.DBName == "" || gitwt.PathEqual(wt.WorktreePath, wt.MainRepoPath) {
-		return nil
+		return false, nil
 	}
 	src, e := d.store.Source(wt.WorktreePath)
 	if e != nil {
-		return e
+		return false, e
 	}
 	o, _, e := d.recordedOptions(state.DBTarget{
 		Mode: wt.DBMode, Key: src.Key, ExplicitDSN: src.ExplicitDSN, ConfigPath: src.ConfigPath, Files: src.Files,
 		Project: wt.Project, MainRepoPath: wt.MainRepoPath,
 	}, wt.WorktreePath)
 	if e != nil {
-		return fmt.Errorf("cannot verify original database target for %s: %w", wt.Slug, e)
+		return false, fmt.Errorf("cannot verify original database target for %s: %w", wt.Slug, e)
 	}
 	o.Slug = wt.Slug
 	if e := d.own(&o, src.Files, src.ConfigPath); e != nil {
-		return e
+		return false, e
 	}
 	e = d.restoreLease(&o, wt)
 	if _, path, _ := db.ResolveTarget(o); e != nil || path != wt.DBPath {
-		return errors.Join(fmt.Errorf("cannot verify original database target for %s; restore its connection settings", wt.Slug), e)
+		return false, errors.Join(fmt.Errorf("cannot verify original database target for %s; restore its connection settings", wt.Slug), e)
 	}
-	return db.Drop(ctx, o, wt.DBName, wt.DBPath)
+	o.Kept = func(name string) { kept = kept || name == wt.DBName }
+	e = db.Drop(ctx, o, wt.DBName, wt.DBPath)
+	return kept, e
 }
 
 func (d *Daemon) remove(ctx context.Context, wt state.WorktreeRecord, orphan bool) ([]string, error) {
@@ -329,7 +332,8 @@ func (d *Daemon) removeLease(ctx context.Context, wt state.WorktreeRecord, orpha
 		return out, e
 	}
 	d.proxySrv.RemoveWorktree(wt.WorktreePath)
-	if e = d.drop(ctx, wt); e != nil {
+	kept, e := d.drop(ctx, wt)
+	if e != nil {
 		return out, e
 	}
 	if !orphan || gitwt.MissingAdmin(wt.WorktreePath, wt.MainRepoPath) {
@@ -352,6 +356,8 @@ func (d *Daemon) removeLease(ctx context.Context, wt state.WorktreeRecord, orpha
 		}
 	}
 	d.sinkMgr.RemoveWorktree(wt.WorktreePath)
-	out.DBName = wt.DBName
+	if !kept {
+		out.DBName = wt.DBName
+	}
 	return out, d.store.DeleteWorktree(wt.WorktreePath)
 }

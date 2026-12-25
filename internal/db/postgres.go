@@ -488,6 +488,7 @@ func dropPostgres(ctx context.Context, opts Options, dbName string) error {
 		if ok, err := opts.owns(name, oid); err != nil {
 			return err
 		} else if !ok {
+			opts.kept(name)
 			continue
 		}
 		if err := terminateAndDropPGConn(ctx, conn, name); err != nil {

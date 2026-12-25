@@ -182,6 +182,11 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 			return db.ClaimShadow(ctx, claim)
 		}
 	}
+	if !wt.IsMain {
+		if err := db.CheckTarget(ctx, opts); err != nil {
+			return nil, err
+		}
+	}
 	var envResults []*envfile.RewriteResult
 	for _, rel := range cfg.Env.Files {
 		if wt.IsMain {
@@ -481,7 +486,7 @@ func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Confi
 		if err := d.retireConsumers(wtKey); err != nil {
 			return nil, err
 		}
-		if err := d.drop(ctx, *old); err != nil {
+		if _, err := d.drop(ctx, *old); err != nil {
 			return nil, aperr.Wrap(err, "LEASE_REPLACE_FAILED", "could not safely retire the old branch database: "+err.Error(), "restore the original database settings and retry hydrate")
 		}
 	}

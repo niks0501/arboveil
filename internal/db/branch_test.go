@@ -325,6 +325,8 @@ func TestSQLiteLinkedDirectoryIsLeftAlone(t *testing.T) {
 	linkDir(t, dest, outside)
 	_, err = Provision(context.Background(), file, false)
 	requireCode(t, err, "SQLITE_PATH_REDIRECTED")
+	// Hydrate asks this before any env file names the path.
+	requireCode(t, CheckTarget(context.Background(), file), "SQLITE_PATH_REDIRECTED")
 
 	writeFile(t, outside, "feat.sqlite", "someone else's")
 	for _, reset := range []bool{false, true} {
