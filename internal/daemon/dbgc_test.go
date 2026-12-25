@@ -256,28 +256,23 @@ func TestCollectAbandonedMySQLSpares(t *testing.T) {
 	if _, err := admin.Exec("CREATE TABLE `" + stuckShadow + "`.held (id int) ENGINE=InnoDB"); err != nil {
 		t.Fatal(err)
 	}
+	// Only the collector's connections give up quickly on a lock.
+	dsn := "root@tcp(" + strings.TrimPrefix(target.Endpoint, "tcp:") + ")/" + target.Base + "?lock_wait_timeout=1"
+	if err := os.WriteFile(filepath.Join(target.MainRepoPath, "arboveil.toml"), []byte("project = \"shop\"\n[database]\nmode = \"mysql\"\nenv_key = \"DB_DATABASE\"\ndsn = \""+dsn+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	explicit := target
+	explicit.ExplicitDSN = true
+	if err := d.store.TrackDBTarget(ctx, explicit); err != nil {
+		t.Fatal(err)
+	}
 	// An open transaction that has read the table makes the shadow's DROP give up.
-	holder, err := admin.Conn(ctx)
+	holder, err := admin.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer holder.Close()
-	for _, q := range []string{"BEGIN", "SELECT * FROM `" + stuckShadow + "`.held"} {
-		if _, err := holder.ExecContext(ctx, q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var wait int
-	if err := admin.QueryRow("SELECT @@GLOBAL.lock_wait_timeout").Scan(&wait); err != nil {
-		t.Fatal(err)
-	}
-	restore := func() {
-		if _, err := admin.Exec(fmt.Sprintf("SET GLOBAL lock_wait_timeout = %d", wait)); err != nil {
-			t.Error(err)
-		}
-	}
-	t.Cleanup(restore)
-	if _, err := admin.Exec("SET GLOBAL lock_wait_timeout = 1"); err != nil {
+	defer func() { _ = holder.Rollback() }()
+	if _, err := holder.ExecContext(ctx, "SELECT * FROM `"+stuckShadow+"`.held"); err != nil {
 		t.Fatal(err)
 	}
 	skipped := func(out DBGCResult) (names []string) {
@@ -293,10 +288,9 @@ func TestCollectAbandonedMySQLSpares(t *testing.T) {
 	if err != nil || !slices.Equal(out.Removed, []string{stuck}) || !slices.Equal(skipped(out), held) {
 		t.Fatalf("shadow drop refused = %+v, %v", out, err)
 	}
-	if _, err := holder.ExecContext(ctx, "ROLLBACK"); err != nil {
+	if err := holder.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	restore()
 	out, err = d.collectDatabases(ctx, DBGCRequest{}, true)
 	if err != nil || !slices.Equal(out.Removed, []string{stuckShadow}) || !slices.Equal(skipped(out), []string{busy}) {
 		t.Fatalf("retried = %+v, %v", out, err)
