@@ -177,6 +177,28 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 		return err
 	}
 
+	// The daemon stops the tree if this process dies before releasing the hold, so
+	// cancelling ctx must not drop it.
+	var leases []daemon.ExecLease
+	if out.RedisDB > 0 {
+		leases = append(leases, daemon.ExecLease{Worktree: out.Worktree.WorktreePath, Branch: out.Worktree.Branch, Endpoint: out.RedisEndpoint, DB: out.RedisDB})
+	}
+	var mail daemon.ExecMail
+	if out.SMTPPort > 0 {
+		mail = daemon.ExecMail{Worktree: out.Worktree.WorktreePath, Port: out.SMTPPort}
+	}
+	// Calls to an internal URL bypass the proxy, which would otherwise see them.
+	awake := ""
+	if len(out.Config.Services) > 0 {
+		awake = out.Worktree.WorktreePath
+	}
+	hold, err := daemon.HoldExecIn(context.WithoutCancel(ctx), r.HomeDir, awake, mail, leases...)
+	if err != nil {
+		return err
+	}
+	defer hold.Release()
+
+	// Read under the hold, so a listed service cannot then be put to sleep.
 	ports, err := r.servicePorts(ctx, out)
 	if err != nil {
 		return err
@@ -246,22 +268,6 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 		}
 		dir = supervisor.ServiceDir(out.Worktree.WorktreePath, svc)
 	}
-
-	// The daemon stops the tree if this process dies before releasing the hold, so
-	// cancelling ctx must not drop it.
-	var leases []daemon.ExecLease
-	if out.RedisDB > 0 {
-		leases = append(leases, daemon.ExecLease{Worktree: out.Worktree.WorktreePath, Branch: out.Worktree.Branch, Endpoint: out.RedisEndpoint, DB: out.RedisDB})
-	}
-	var mail daemon.ExecMail
-	if out.SMTPPort > 0 {
-		mail = daemon.ExecMail{Worktree: out.Worktree.WorktreePath, Port: out.SMTPPort}
-	}
-	hold, err := daemon.HoldExecIn(context.WithoutCancel(ctx), r.HomeDir, mail, leases...)
-	if err != nil {
-		return err
-	}
-	defer hold.Release()
 
 	cmd := exec.Command(o.command[0], o.command[1:]...)
 	cmd.Dir = dir

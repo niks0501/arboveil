@@ -1,0 +1,18 @@
+{
+  "id": "exec-keeps-preview-awake",
+  "category": "Fixed",
+  "title": "Previews stay awake while exec commands run",
+  "impact": "A worktree's preview is no longer put to sleep, by idle_sleep or the running preview limit, while one of its arboveil exec commands runs, so a long test run keeps its services.",
+  "example": "Run arboveil up, then arboveil exec -- npm test, with a test run longer than idle_sleep.",
+  "guide": "reference/",
+  "review": {
+    "limits": "Every exec command of a worktree with services counts, whether or not it calls one, so a long-lived shell or agent keeps the stack running until it exits. exec still neither starts nor wakes services. A daemon from an older version ignores the request until arboveil daemon stop.",
+    "guideExemption": "The repository README documents the behavior; the shipped guides and catalog cover earlier binaries until the first edition with this change."
+  },
+  "paths": [
+    "README.md",
+    "internal/cli/",
+    "internal/daemon/",
+    "site/pending/exec-internal-urls.json"
+  ]
+}

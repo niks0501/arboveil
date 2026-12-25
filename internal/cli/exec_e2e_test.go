@@ -676,3 +676,43 @@ url ? fetch(url + (process.argv[1] || '')).then(r => r.text()).then(seen) : seen
 		}
 	}
 }
+
+// Task intent: calls to an internal URL never reach the proxy, so the exec
+// command itself must hold its worktree's preview awake, and only while it runs.
+func TestExecKeepsPreviewAwakeWhileItRuns(t *testing.T) {
+	bin, main, worktree, home := execRepo(t)
+	for _, root := range []string{main, worktree} {
+		toml := filepath.Join(root, "arboveil.toml")
+		config, err := os.ReadFile(toml)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Above [services], where idle_sleep is a top-level key.
+		mustWriteFile(t, toml, "idle_sleep = \"1s\"\n"+strings.Replace(string(config), `env = { `, `ready = "regex:ready"
+env = { `, 1))
+	}
+	mustWriteFile(t, filepath.Join(worktree, "services", "api", "server.js"), `require('http').createServer((q, s) => s.end('from api'))
+.listen(+process.env.PORT, '127.0.0.1', () => console.log('ready'));`)
+	if code, out, errOut := runCLI(t, bin, worktree, home, "up", "--json"); code != 0 {
+		t.Fatalf("up: exit %d\n%s\n%s", code, out, errOut)
+	}
+
+	// Several idle windows pass between the command's start and its call.
+	const late = `setTimeout(() => fetch(process.env.ARBOVEIL_INTERNAL_URL_API)
+.then(r => r.text()).then(console.log, e => console.log('unreachable: ' + e.cause.code)), 4000)`
+	code, out, errOut := runCLI(t, bin, worktree, home, "exec", "--", "node", "-e", late)
+	if code != 0 || strings.TrimSpace(out) != "from api" {
+		t.Fatalf("a call after idle_sleep: exit %d, %q\n%s", code, out, errOut)
+	}
+
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		// status asks the daemon without holding the preview, as exec would.
+		_, status, _ := runCLI(t, bin, worktree, home, "status", "--json")
+		if strings.Contains(status, `"sleeping"`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the preview did not sleep after the command ended:\n%s", status)
+		}
+	}
+}

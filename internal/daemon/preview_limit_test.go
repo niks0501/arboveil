@@ -205,3 +205,22 @@ func TestPreviewLimitStartKeepsOwedEviction(t *testing.T) {
 		t.Fatal("a starting pass cleared the pending eviction")
 	}
 }
+
+func TestPreviewLimitNeverStopsAPreviewHeldByExec(t *testing.T) {
+	d := limitedDaemon(t, "1")
+	a := upPreview(t, d, "a", "")
+	a.Lock()
+	key := a.preview.h.Worktree.WorktreePath
+	a.Unlock()
+	hold, err := HoldExecIn(t.Context(), d.opts.HomeDir, key, ExecMail{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold.Close()
+	b := upPreview(t, d, "b", "")
+	wantStates(t, []string{"running", "running"}, a, b)
+	// The command ending applies the limit that had to wait, and counts as a's
+	// latest use.
+	hold.Release()
+	wantStates(t, []string{"running", "sleeping"}, a, b)
+}

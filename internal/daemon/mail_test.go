@@ -181,7 +181,7 @@ func TestMailSinkFollowsSleepWakeAndExec(t *testing.T) {
 	// A command keeps the sink up through a sleep.
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	hold, err := HoldExecIn(ctx, d.opts.HomeDir, ExecMail{wt.WorktreePath, port})
+	hold, err := HoldExecIn(ctx, d.opts.HomeDir, "", ExecMail{wt.WorktreePath, port})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestMailSinkFollowsSleepWakeAndExec(t *testing.T) {
 	}
 	idlePreview(p)
 	held := take(moved)
-	refused, err := HoldExecIn(ctx, d.opts.HomeDir, ExecMail{wt.WorktreePath, moved})
+	refused, err := HoldExecIn(ctx, d.opts.HomeDir, "", ExecMail{wt.WorktreePath, moved})
 	if err == nil {
 		refused.Release()
 	}
@@ -238,7 +238,7 @@ func TestMailSinkFollowsSleepWakeAndExec(t *testing.T) {
 
 	// A hydrate moves the port of the sleeping preview, then the old one frees.
 	next := hydrateOK(t, d, wt, cfg, 0).SMTPPort
-	hold, err = HoldExecIn(ctx, d.opts.HomeDir, ExecMail{wt.WorktreePath, next})
+	hold, err = HoldExecIn(ctx, d.opts.HomeDir, "", ExecMail{wt.WorktreePath, next})
 	if err != nil {
 		t.Fatal(err)
 	}

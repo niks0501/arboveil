@@ -12,19 +12,25 @@ import (
 	"github.com/niks0501/arboveil/internal/supervisor"
 )
 
-// pinRequest holds the database a hold's query names, if it names one, and
-// answers the refusal when the worktree no longer leases it.
+// pinRequest holds what a hold's query names: the preview to keep awake, and the
+// database, answering the refusal when the worktree no longer leases it.
 func (d *Daemon) pinRequest(w http.ResponseWriter, r *http.Request) (release func(), ok bool) {
 	q := r.URL.Query()
+	awake := func() {}
+	if path := q.Get("awake"); path != "" {
+		awake = d.keepAwake(path)
+	}
 	if !q.Has("worktree") {
-		return func() {}, true
+		return awake, true
 	}
 	db, _ := strconv.Atoi(q.Get("db"))
-	release, ok = d.pin(ExecLease{q.Get("worktree"), q.Get("branch"), q.Get("endpoint"), db})
+	unpin, ok := d.pin(ExecLease{q.Get("worktree"), q.Get("branch"), q.Get("endpoint"), db})
 	if !ok {
+		awake()
 		http.Error(w, "the Redis lease changed", http.StatusConflict)
+		return nil, false
 	}
-	return release, ok
+	return func() { unpin(); awake() }, true
 }
 
 // handleExecGuard stays open while a command runs, and stops the command's tree

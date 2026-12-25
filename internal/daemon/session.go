@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/niks0501/arboveil/internal/aperr"
@@ -26,6 +27,10 @@ import (
 type session struct {
 	sync.Mutex
 	preview *preview
+	// execs counts the running exec commands that keep this worktree's preview
+	// awake, over any preview armed meanwhile. It rises under the session lock,
+	// so it waits out a sleep in progress; the limit reads it without the lock.
+	execs   atomic.Int64
 	git     gitSnapshot
 	running [32]byte
 	cached  *Hydration
