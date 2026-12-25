@@ -6,7 +6,7 @@
   "example": "Run arboveil exec --json --timeout 5m -- npm test.",
   "guide": "reference/",
   "review": {
-    "limits": "On macOS a program that cleared its environment, started a session of its own and lost its parent before cancellation cannot be traced and keeps running. --no-hydrate reuses only what the running daemon hydrated, so a restarted daemon needs one hydration first.",
+    "limits": "On macOS a program that cleared its environment, started a session of its own and lost its parent before cancellation cannot be traced and keeps running. --no-hydrate reuses only what the running daemon hydrated, so a restarted daemon needs one hydration first. On macOS and Linux the daemon stops the tree of a killed exec, so an older daemon must be stopped once after upgrading.",
     "guideExemption": "The repository README documents the flags and cancellation; the shipped guides and catalog cover earlier binaries until the first edition with this change."
   },
   "paths": [
@@ -15,11 +15,8 @@
     "internal/aperr/errors.go",
     "internal/cli/",
     "internal/redact/",
-    "internal/daemon/hydrate.go",
-    "internal/daemon/session.go",
-    "internal/daemon/fleet.go",
-    "internal/daemon/detach_windows.go",
-    "internal/daemon/client_test.go",
+    "internal/daemon/",
+    "internal/supervisor/",
     "internal/fileinput/snapshot.go"
   ]
 }

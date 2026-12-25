@@ -83,7 +83,7 @@ func TestShutdownReleasesExecHold(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("shutdown waited for an active exec hold")
 	}
-	if _, e = io.ReadAll(hold); e != nil {
+	if _, e = io.ReadAll(hold.in); e != nil {
 		t.Fatalf("exec hold did not end cleanly: %v", e)
 	}
 }

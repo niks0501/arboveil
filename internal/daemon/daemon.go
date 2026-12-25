@@ -210,16 +210,12 @@ func Start(opts Options) (*Daemon, error) {
 
 	sinkMgr.BeginCapture = d.beginActivity
 	mux := http.NewServeMux()
-	mux.HandleFunc("/exec/hold", d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
-		if q := r.URL.Query(); q.Has("worktree") {
-			db, _ := strconv.Atoi(q.Get("db"))
-			release, ok := d.pin(ExecLease{q.Get("worktree"), q.Get("branch"), q.Get("endpoint"), db})
-			if !ok {
-				http.Error(w, "the Redis lease changed", http.StatusConflict)
-				return
-			}
-			defer release()
+	mux.HandleFunc(holdPath, d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		release, ok := d.pinRequest(w, r)
+		if !ok {
+			return
 		}
+		defer release()
 		if http.NewResponseController(w).Flush() != nil {
 			return
 		}
@@ -228,6 +224,7 @@ func Start(opts Options) (*Daemon, error) {
 		case <-d.stopping:
 		}
 	}))
+	mux.HandleFunc(guardPath, d.requireAuth(d.handleExecGuard))
 	mux.HandleFunc("/health", d.handleHealth)
 	mux.HandleFunc("/db/reset", d.requireAuth(d.handleReset))
 	mux.HandleFunc("/redis/flush", d.requireAuth(d.handleRedisFlush))

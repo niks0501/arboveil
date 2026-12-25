@@ -32,6 +32,15 @@ func withoutDetached(env []string) []string {
 	return slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, DetachedEnv+"=") })
 }
 
+// Owned names one foreground command's tree to whoever is to stop it should the
+// process that started it die first.
+type Owned struct {
+	PID      int
+	Identity string
+	Mark     string
+	Group    int
+}
+
 // LogLine is one timestamped stdout or stderr line captured from a supervised service.
 type LogLine struct {
 	Timestamp time.Time `json:"timestamp"`

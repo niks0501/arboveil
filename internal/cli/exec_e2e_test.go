@@ -417,9 +417,6 @@ func TestExecDirectoryFlagsAndExitCode(t *testing.T) {
 			t.Fatalf("%v: exit %d\n%s\n%s", flags, code, out, errOut)
 		}
 	}
-	// What a shell happens to export never turns exec into its cleanup guard.
-	t.Setenv("ARBOVEIL_GUARD", `{"PID":1}`)
-
 	code, out, errOut = runCLI(t, bin, worktree, home, "exec", "--", "node", "-e", "process.exit(7)")
 	if code != 7 || strings.Contains(errOut, "error [") {
 		t.Fatalf("exit code: %d\n%s\n%s", code, out, errOut)

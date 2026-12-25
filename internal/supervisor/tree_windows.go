@@ -37,9 +37,9 @@ func Interactive(stdin io.Reader) bool {
 	return windows.GetConsoleMode(windows.Handle(f.Fd()), &mode) == nil
 }
 
-// StartTree starts cmd inside its own kill-on-close Job Object. ownGroup only
-// matters on POSIX: a Job Object never takes the console away from a child.
-func StartTree(cmd *exec.Cmd, ownGroup bool) (*Tree, error) {
+// StartTree starts cmd inside its own kill-on-close Job Object, which already
+// stops the tree should we die, so guard is never called.
+func StartTree(cmd *exec.Cmd, _ func(Owned) error) (*Tree, error) {
 	job, err := newWorktreeJob()
 	if err != nil {
 		return nil, err
@@ -275,17 +275,17 @@ func stopAllButDaemons(j *WorktreeJob, root uint32) (spared bool, err error) {
 	return spared, errors.Join(append(failed, errors.New("processes kept running while the tree was being stopped"))...)
 }
 
-// HandsOffTerminal is false: the console has no foreground to pass on.
-func HandsOffTerminal(io.Reader) bool { return false }
+// HoldsTerminal is false: the console has no foreground to pass on.
+func (t *Tree) HoldsTerminal() bool { return false }
+
+// Stop has nothing to do: the Job Object closed with its owner.
+func (o Owned) Stop() error { return nil }
 
 // Close has no terminal to take back.
 func (t *Tree) Close() {}
 
 // EndedByInterrupt is false: a Windows exit status names no signal.
 func EndedByInterrupt(*os.ProcessState) bool { return false }
-
-// SharesTerminal is false: a Job Object leaves the console with every process.
-func SharesTerminal() bool { return false }
 
 // Release lets processes the command left behind on purpose keep running after
 // a normal exit.

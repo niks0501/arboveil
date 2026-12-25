@@ -3,10 +3,8 @@
 package supervisor
 
 import (
-	"bufio"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -25,16 +23,13 @@ import (
 
 // Tree is one foreground command and every process it starts.
 type Tree struct {
-	members  members
-	ownGroup bool
-	guard    *exec.Cmd
-	guardIn  io.WriteCloser
-	// sentinel stands beside us in a terminal group the child shares.
-	sentinel *sentinel
+	members members
 	// tty is set while the child's group is given the terminal.
-	tty  *os.File
-	quit chan struct{}
-	jobs sync.WaitGroup
+	tty *os.File
+	// borrowed is set while another program of our group holds it instead.
+	borrowed atomic.Bool
+	quit     chan struct{}
+	jobs     sync.WaitGroup
 }
 
 // MarkPrefix starts the variable naming a command's tree. A process meant to
@@ -45,38 +40,33 @@ const MarkPrefix = "ARBOVEIL_EXEC_"
 // was launched, which independent reads from the process itself.
 func DeclareIndependent() error { return nil }
 
+// A shell without job control starts a background command with SIGINT ignored,
+// in the script's own group, so it looks like the foreground. Read before any
+// signal.Notify undoes it.
+var ignoredAtStart = signal.Ignored(os.Interrupt)
+
 func foreground(f *os.File) bool {
 	// The ioctl only answers for our own controlling terminal.
 	pgrp, err := unix.IoctlGetInt(int(f.Fd()), unix.TIOCGPGRP)
 	return err == nil && pgrp == syscall.Getpgrp()
 }
 
-// Interactive reports whether stdin is the terminal we are in the foreground of,
-// whose Ctrl+C then belongs to the program the user is typing at.
-func Interactive(stdin io.Reader) bool {
-	f, ok := stdin.(*os.File)
-	return ok && foreground(f)
-}
-
-// SharesTerminal reports whether a child must stay in our group: we are in a
-// terminal's foreground, and in another group the child would be stopped for
-// reading it, as a password prompt or pager does even when stdin is a pipe.
-func SharesTerminal() bool {
-	tty, err := os.Open("/dev/tty")
-	if err != nil {
-		return false
+// terminal returns our controlling terminal when we are its foreground, for a
+// child that reads input to be given in a group of its own. Its Ctrl+C then
+// stays with it, and a signal that reaches us was sent to us.
+func terminal(stdin io.Reader) *os.File {
+	if stdin == nil || ignoredAtStart {
+		return nil
 	}
-	defer tty.Close()
-	return foreground(tty)
-}
-
-// HandsOffTerminal reports whether the child is to be given the terminal in a
-// group of its own, so that its Ctrl+C stays with it and a signal that reaches
-// us was sent to us. A piped stdout means another program in our group may be
-// reading the terminal, so it is shared then.
-func HandsOffTerminal(stdin io.Reader) bool {
-	info, err := os.Stdout.Stat()
-	return err == nil && info.Mode()&os.ModeNamedPipe == 0 && Interactive(stdin)
+	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil {
+		return nil
+	}
+	if !foreground(tty) {
+		_ = tty.Close()
+		return nil
+	}
+	return tty
 }
 
 func setForeground(tty *os.File, pgrp int) {
@@ -86,42 +76,71 @@ func setForeground(tty *os.File, pgrp int) {
 	signal.Reset(syscall.SIGTTOU)
 }
 
-// followStops does a shell's job control for a child that holds the terminal:
-// when it is suspended we take the terminal back and suspend with it.
-func (t *Tree) followStops(changed, resumed chan os.Signal) {
+// followTerminal does a shell's job control for a child that holds the terminal:
+// when it is suspended we take the terminal back and suspend with it. Another
+// program of our group, as a pager down a pipe, is lent the terminal when it
+// reaches for it, and the child gets it back when it does the same.
+func (t *Tree) followTerminal(changed, resumed, wanted chan os.Signal) {
 	defer t.jobs.Done()
 	defer signal.Stop(changed)
 	defer signal.Stop(resumed)
+	defer signal.Stop(wanted)
+	// setForeground resets SIGTTOU, which also ends our watching for it.
+	give := func(group int) {
+		setForeground(t.tty, group)
+		signal.Notify(wanted, syscall.SIGTTIN, syscall.SIGTTOU)
+	}
 	for {
 		select {
 		case <-t.quit:
 			return
+		case <-wanted:
+			t.borrowed.Store(true)
+			give(syscall.Getpgrp())
+			_ = syscall.Kill(0, syscall.SIGCONT)
+			continue
 		case <-changed:
 		}
 		pid := t.members.root.pid
 		if p, err := readProcess(pid); err != nil || !p.stopped || p.identity != t.members.root.identity {
 			continue
 		}
-		setForeground(t.tty, syscall.Getpgrp())
-		select {
-		case <-resumed:
-		default:
-		}
-		_ = syscall.Kill(0, syscall.SIGTSTP)
-		// The kernel discards SIGTSTP for a group no shell is watching, and
-		// then nothing resumes us.
-		select {
-		case <-resumed:
-		case <-time.After(200 * time.Millisecond):
+		if !t.borrowed.Swap(false) {
+			give(syscall.Getpgrp())
+			select {
+			case <-resumed:
+			default:
+			}
+			_ = syscall.Kill(0, syscall.SIGTSTP)
+			// The kernel discards SIGTSTP for a group no shell is watching, and
+			// then nothing resumes us.
+			select {
+			case <-resumed:
+			case <-time.After(200 * time.Millisecond):
+			}
 		}
 		// Resumed in the background, the child stops again when it reads.
 		if foreground(t.tty) {
-			setForeground(t.tty, pid)
+			give(pid)
 		}
 		if same, _ := t.members.root.check(); same {
 			_ = syscall.Kill(-pid, syscall.SIGCONT)
 		}
 	}
+}
+
+// HoldsTerminal reports whether the child was given the terminal.
+func (t *Tree) HoldsTerminal() bool { return t.tty != nil }
+
+// Typed reports whether the SIGINT just received was typed while another program
+// of our group held the terminal. It was meant for the foreground, so the child
+// is passed it as the terminal would have.
+func (t *Tree) Typed() bool {
+	if !t.borrowed.Load() {
+		return false
+	}
+	t.Signal(os.Interrupt)
+	return true
 }
 
 // Close takes the terminal back. Call it once the command is over.
@@ -132,67 +151,10 @@ func (t *Tree) Close() {
 	close(t.quit)
 	t.jobs.Wait()
 	t.quit = nil
-	t.sentinel.stop()
 	if t.tty != nil {
 		setForeground(t.tty, syscall.Getpgrp())
-		t.tty = nil
+		_ = t.tty.Close()
 	}
-}
-
-// sentinel is an idle program in our process group. What is typed at the
-// terminal reaches the whole group, so it dies of a typed Ctrl+C and outlives a
-// SIGINT sent to us alone. It ends when our end of its input closes.
-type sentinel struct {
-	cmd  *exec.Cmd
-	in   io.WriteCloser
-	done chan struct{}
-}
-
-func startSentinel() (*sentinel, error) {
-	cmd := exec.Command("cat")
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	s := &sentinel{cmd: cmd, in: in, done: make(chan struct{})}
-	go func() { _ = cmd.Wait(); close(s.done) }()
-	return s, nil
-}
-
-func (s *sentinel) stop() {
-	if s != nil {
-		_ = s.in.Close()
-		<-s.done
-	}
-}
-
-func (s *sentinel) pid() int {
-	if s == nil {
-		return 0
-	}
-	return s.cmd.Process.Pid
-}
-
-// Typed reports whether the SIGINT just received was typed at the terminal the
-// child shares with us, and so has reached the child already.
-func (t *Tree) Typed() bool {
-	s := t.sentinel
-	if s == nil {
-		return false
-	}
-	select {
-	case <-s.done:
-	case <-time.After(500 * time.Millisecond):
-		return false
-	}
-	typed := EndedByInterrupt(s.cmd.ProcessState)
-	// Without a new one, the next SIGINT is taken as sent to us.
-	t.sentinel, _ = startSentinel()
-	t.members.sentinel.Store(int64(t.sentinel.pid()))
-	return typed
 }
 
 // EndedByInterrupt reports whether SIGINT killed the command, which an exit
@@ -202,52 +164,30 @@ func EndedByInterrupt(state *os.ProcessState) bool {
 	return ok && ws.Signaled() && ws.Signal() == syscall.SIGINT
 }
 
-// guardArg, as the only argument, turns a second copy of this program into the
-// guard of a tree. What to guard comes down a pipe from the first copy, never
-// from the environment, which anyone could have set.
-const guardArg = "__arboveil_guard"
-
-type guardSpec struct {
-	PID            int
-	Identity, Mark string
-	Group          int
+// valid holds a mark to its full form, since a short one would match strangers.
+func (o Owned) valid() bool {
+	return (o.PID == 0 || o.PID > 1) && (o.Group == 0 || o.Group == o.PID) &&
+		len(o.Mark) == len(MarkPrefix)+24+len("=1") && strings.HasPrefix(o.Mark, MarkPrefix) && strings.HasSuffix(o.Mark, "=1")
 }
 
-func (s guardSpec) valid() bool {
-	return s.PID > 1 && (s.Group == 0 || s.Group == s.PID) && strings.HasPrefix(s.Mark, MarkPrefix)
-}
-
-// The guard stops the tree if arboveil dies without saying it is done. A harness
-// that SIGKILLs arboveil would otherwise leave whatever had left its group.
-func init() {
-	if len(os.Args) != 2 || os.Args[1] != guardArg {
-		return
+// Stop ends the tree o names, for whoever outlives the process that started it.
+func (o Owned) Stop() error {
+	if !o.valid() {
+		return nil
 	}
-	in := bufio.NewReader(os.Stdin)
-	line, _ := in.ReadString('\n')
-	var s guardSpec
-	if json.Unmarshal([]byte(line), &s) == nil && s.valid() {
-		if done, _ := in.ReadString('\n'); done == "" {
-			m := members{root: process{s.PID, s.Identity}, group: s.Group, mark: s.Mark}
-			_ = m.stop()
-		}
-	}
-	os.Exit(0)
+	m := members{root: process{o.PID, o.Identity}, group: o.Group, mark: o.Mark}
+	return m.stop()
 }
 
 // ErrStarted marks a failure that came after the command had begun to run.
 var ErrStarted = errors.New("the command had started")
 
-// StartTree starts cmd. With ownGroup the child leads a new process group that
-// can be signalled as one. Without it the child stays in the terminal's
-// foreground group, so it can still read the terminal and be suspended.
-func StartTree(cmd *exec.Cmd, ownGroup bool) (*Tree, error) {
+// StartTree starts cmd as the leader of a new process group, giving it the
+// terminal when it reads input and we are in the foreground. guard is told what
+// to stop should we die, before the command runs and again once it is running.
+func StartTree(cmd *exec.Cmd, guard func(Owned) error) (*Tree, error) {
 	var token [12]byte
 	if _, err := rand.Read(token[:]); err != nil {
-		return nil, err
-	}
-	self, err := os.Executable()
-	if err != nil {
 		return nil, err
 	}
 	if err := adoptOrphans(); err != nil {
@@ -256,47 +196,32 @@ func StartTree(cmd *exec.Cmd, ownGroup bool) (*Tree, error) {
 	mark := MarkPrefix + hex.EncodeToString(token[:]) + "=1"
 	// An outer exec's mark stays, so its cancellation still reaches this tree.
 	cmd.Env = append(withoutDetached(cmd.Environ()), mark)
-	if ownGroup {
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	}
-	t := &Tree{ownGroup: ownGroup, members: members{parent: os.Getpid(), mark: mark}, quit: make(chan struct{})}
-	// Started before the command, so that failing to start it runs nothing.
-	guard := exec.Command(self, guardArg)
-	guard.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if t.guardIn, err = guard.StdinPipe(); err != nil {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// The mark alone finds the tree if we die while it is starting.
+	if err := guard(Owned{Mark: mark}); err != nil {
 		return nil, err
 	}
-	if err := guard.Start(); err != nil {
-		return nil, fmt.Errorf("start the cleanup guard: %w", err)
-	}
-	t.guard, t.members.guard = guard, guard.Process.Pid
-	if !ownGroup {
-		if t.sentinel, err = startSentinel(); err != nil {
-			_ = t.Release()
-			return nil, fmt.Errorf("watch the terminal: %w", err)
-		}
-		t.members.sentinel.Store(int64(t.sentinel.pid()))
-	}
+	t := &Tree{members: members{parent: os.Getpid(), mark: mark}, quit: make(chan struct{})}
 	// Listening before the child exists, so its first stop or exit is not missed.
-	changed, resumed, exited := make(chan os.Signal, 1), make(chan os.Signal, 1), make(chan os.Signal, 1)
-	var tty *os.File
-	if ownGroup && HandsOffTerminal(cmd.Stdin) {
-		tty = cmd.Stdin.(*os.File)
-		cmd.SysProcAttr.Foreground, cmd.SysProcAttr.Ctty = true, int(tty.Fd())
+	changed, resumed := make(chan os.Signal, 1), make(chan os.Signal, 1)
+	wanted, exited := make(chan os.Signal, 1), make(chan os.Signal, 1)
+	if t.tty = terminal(cmd.Stdin); t.tty != nil {
+		cmd.SysProcAttr.Foreground, cmd.SysProcAttr.Ctty = true, int(t.tty.Fd())
 		signal.Notify(changed, syscall.SIGCHLD)
 		signal.Notify(resumed, syscall.SIGCONT)
+		signal.Notify(wanted, syscall.SIGTTIN, syscall.SIGTTOU)
 	}
 	signal.Notify(exited, syscall.SIGCHLD)
 	if err := cmd.Start(); err != nil {
 		signal.Stop(changed)
 		signal.Stop(resumed)
+		signal.Stop(wanted)
 		signal.Stop(exited)
-		if tty != nil {
+		if t.tty != nil {
 			// The child may have taken the terminal before failing to run.
-			setForeground(tty, syscall.Getpgrp())
+			setForeground(t.tty, syscall.Getpgrp())
+			_ = t.tty.Close()
 		}
-		t.sentinel.stop()
-		_ = t.Release()
 		return nil, err
 	}
 	t.members.root = process{pid: cmd.Process.Pid}
@@ -304,21 +229,14 @@ func StartTree(cmd *exec.Cmd, ownGroup bool) (*Tree, error) {
 	if p, err := readProcess(cmd.Process.Pid); err == nil {
 		t.members.root.identity = p.identity
 	}
-	if ownGroup {
-		t.members.group = cmd.Process.Pid
-	}
+	t.members.group = cmd.Process.Pid
 	t.jobs.Add(1)
 	go t.reap(exited)
-	if tty != nil {
-		t.tty = tty
+	if t.tty != nil {
 		t.jobs.Add(1)
-		go t.followStops(changed, resumed)
+		go t.followTerminal(changed, resumed, wanted)
 	}
-	spec, err := json.Marshal(guardSpec{PID: t.members.root.pid, Identity: t.members.root.identity, Mark: mark, Group: t.members.group})
-	if err == nil {
-		_, err = t.guardIn.Write(append(spec, '\n'))
-	}
-	if err != nil {
+	if err := guard(Owned{PID: t.members.root.pid, Identity: t.members.root.identity, Mark: mark, Group: t.members.group}); err != nil {
 		_ = t.Kill()
 		waited := make(chan struct{})
 		go func() { _ = cmd.Wait(); close(waited) }()
@@ -327,7 +245,7 @@ func StartTree(cmd *exec.Cmd, ownGroup bool) (*Tree, error) {
 		case <-time.After(3 * time.Second):
 		}
 		t.Close()
-		return nil, fmt.Errorf("%w: arm the cleanup guard: %v", ErrStarted, err)
+		return nil, fmt.Errorf("%w: arm the cleanup: %v", ErrStarted, err)
 	}
 	return t, nil
 }
@@ -336,7 +254,7 @@ func StartTree(cmd *exec.Cmd, ownGroup bool) (*Tree, error) {
 func (t *Tree) reap(exited chan os.Signal) {
 	defer t.jobs.Done()
 	defer signal.Stop(exited)
-	root, guard := t.members.root.pid, t.members.guard
+	root := t.members.root.pid
 	ended := false
 	for {
 		select {
@@ -349,13 +267,12 @@ func (t *Tree) reap(exited chan os.Signal) {
 					t.members.rootEnded()
 				}
 			}
-			reapAdopted(root, guard, int(t.members.sentinel.Load()))
+			reapAdopted(root)
 		}
 	}
 }
 
-// Signal forwards a signal that was sent to us: to the child's group, or to the
-// child alone when it shares ours.
+// Signal forwards a signal that was sent to us to the child's group.
 func (t *Tree) Signal(sig os.Signal) {
 	s, ok := sig.(syscall.Signal)
 	if !ok {
@@ -367,33 +284,17 @@ func (t *Tree) Signal(sig os.Signal) {
 		return
 	}
 	_, _ = t.members.find(all)
-	if t.ownGroup {
-		// find leaves the group set only while it is still the command's.
-		if group := t.members.current(); group > 1 {
-			_ = syscall.Kill(-group, s)
-		}
-	} else if same, _ := t.members.root.check(); same {
-		_ = syscall.Kill(t.members.root.pid, s)
+	// find leaves the group set only while it is still the command's.
+	if group := t.members.current(); group > 1 {
+		_ = syscall.Kill(-group, s)
 	}
 }
 
 // Kill sends SIGTERM to the whole tree, then SIGKILL two seconds later.
-func (t *Tree) Kill() error {
-	err := t.members.stop()
-	return errors.Join(err, t.Release())
-}
+func (t *Tree) Kill() error { return t.members.stop() }
 
-// Release stands the guard down, leaving whatever still runs alone.
-func (t *Tree) Release() error {
-	if t.guard == nil {
-		return nil
-	}
-	_, _ = io.WriteString(t.guardIn, "done\n")
-	_ = t.guardIn.Close()
-	_ = t.guard.Wait()
-	t.guard = nil
-	return nil
-}
+// Release leaves what still runs alone: nothing here would stop it.
+func (t *Tree) Release() error { return nil }
 
 type procInfo struct {
 	pid, ppid, pgid int
@@ -439,13 +340,11 @@ func ProcessIdentity(pid int) string {
 // while holds says the group is still the tree's.
 type members struct {
 	// mu guards group and known once the command runs.
-	mu       sync.Mutex
-	root     process
-	group    int    // zero when the root shares our group, or once it is not ours
-	mark     string // environment entry everything in the tree inherits
-	parent   int    // whose children belong to the tree, when that is us
-	guard    int
-	sentinel atomic.Int64
+	mu     sync.Mutex
+	root   process
+	group  int    // zero once it is not ours
+	mark   string // environment entry everything in the tree inherits
+	parent int    // whose children belong to the tree, when that is us
 	// known keeps what was found, for when the link that showed it is gone.
 	known map[int]string
 }
@@ -530,7 +429,7 @@ func (m *members) find(all []procInfo) ([]process, error) {
 		}
 	}
 	var found []process
-	seen := map[int]bool{os.Getpid(): true, m.guard: true, int(m.sentinel.Load()): true}
+	seen := map[int]bool{os.Getpid(): true}
 	walk := func() {
 		for i := 0; i < len(queue); i++ {
 			p := queue[i]

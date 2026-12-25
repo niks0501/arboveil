@@ -204,11 +204,13 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 		dir = supervisor.ServiceDir(out.Worktree.WorktreePath, svc)
 	}
 
-	hold, err := daemon.HoldExec(ctx, r.HomeDir)
+	// The daemon stops the tree if this process dies before releasing the hold, so
+	// cancelling ctx must not drop it.
+	hold, err := daemon.HoldExec(context.WithoutCancel(ctx), r.HomeDir)
 	if err != nil {
 		return err
 	}
-	defer hold.Close()
+	defer hold.Release()
 
 	cmd := exec.Command(o.command[0], o.command[1:]...)
 	cmd.Dir = dir
@@ -224,10 +226,14 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = r.Stdin, r.Stdout, r.Stderr
 	}
 
-	res, err := runTree(cmd, o.timeout)
+	res, err := runTree(cmd, o.timeout, hold.Guard)
 	// The error and the command line can carry credentials passed as arguments.
 	if errors.Is(err, supervisor.ErrStarted) {
 		return aperr.New("EXEC_FAILED", "the command started but its run could not be completed", "check what it changed before running it again")
+	}
+	var outdated *aperr.Error
+	if errors.As(err, &outdated) {
+		return outdated
 	}
 	if err != nil {
 		return aperr.New("EXEC_FAILED", "the command could not be started", "check that the program exists and can be run")
@@ -295,7 +301,7 @@ type execResult struct {
 
 // runTree runs cmd to completion, stopping its whole process tree on a timeout
 // or a signal. An error means the command did not run, unless it is ErrStarted.
-func runTree(cmd *exec.Cmd, timeout time.Duration) (execResult, error) {
+func runTree(cmd *exec.Cmd, timeout time.Duration, guard func(supervisor.Owned) error) (execResult, error) {
 	var res execResult
 	signals := make(chan os.Signal, 2)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
@@ -303,14 +309,13 @@ func runTree(cmd *exec.Cmd, timeout time.Duration) (execResult, error) {
 
 	// At a terminal Ctrl+C belongs to the program being typed at, while a signal
 	// sent to us is obeyed. Given the terminal, the program alone gets what is
-	// typed; sharing it, the tree tells the two apart. --json has no stdin and
-	// is for callers that expect to be obeyed.
-	handoff := cmd.Stdin != nil && supervisor.HandsOffTerminal(cmd.Stdin)
-	tree, err := supervisor.StartTree(cmd, cmd.Stdin == nil || handoff || !supervisor.SharesTerminal())
+	// typed. --json has no stdin and is for callers that expect to be obeyed.
+	tree, err := supervisor.StartTree(cmd, guard)
 	if err != nil {
 		return res, err
 	}
 	defer tree.Close()
+	handoff := tree.HoldsTerminal()
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 
@@ -319,8 +324,8 @@ func runTree(cmd *exec.Cmd, timeout time.Duration) (execResult, error) {
 		expired = time.After(timeout)
 	}
 	var stopSignal os.Signal
-	// typed: Ctrl+C was typed at a terminal the command shares. ended: SIGINT
-	// killed the command.
+	// typed: Ctrl+C was typed where the terminal does not deliver it to the
+	// command. ended: SIGINT killed the command.
 	forced, typed, ended := false, false, false
 	stop := func() {
 		if err := tree.Kill(); err != nil {
@@ -351,7 +356,7 @@ wait:
 			res.timedOut = true
 			kill()
 		case sig := <-signals:
-			// Typed, it has already reached the command.
+			// Typed, it is the command's to handle.
 			if sig == os.Interrupt && tree.Typed() {
 				typed = true
 				continue

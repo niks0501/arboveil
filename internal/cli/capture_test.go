@@ -123,3 +123,18 @@ func TestCaptureRedactsSecretHoldingAKeyAtTheCuts(t *testing.T) {
 		}
 	}
 }
+
+// Intent: each stream's output is stored once, however it arrives.
+func TestCaptureStoresOutputOnce(t *testing.T) {
+	const limit = 32 << 10
+	for _, chunk := range []int{7, 8 << 10, 1 << 20} {
+		c := newCapture(limit, 0)
+		for c.total < 4*limit {
+			_, _ = c.Write(make([]byte, chunk))
+		}
+		// The bytes returned, and beside each cut the room to redact across it.
+		if bound := limit + 2*minMargin; cap(c.buf) > bound {
+			t.Fatalf("chunks of %d: %d bytes held, want at most %d", chunk, cap(c.buf), bound)
+		}
+	}
+}

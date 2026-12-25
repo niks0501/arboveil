@@ -25,6 +25,8 @@ const (
 	pipedOutput
 	redirectedInput
 	shellJob
+	shellPipeline
+	scriptBackground
 )
 
 type writer func([]byte)
@@ -48,6 +50,13 @@ func atTerminal(t *testing.T, how session, args ...string) (*exec.Cmd, *os.File,
 	run := append([]string{bin, "--cwd", worktree, "--home", home, "exec"}, args...)
 	if how == shellJob {
 		run = append([]string{"bash", "-c", `set -m; "$0" "$@"; echo suspended; fg; echo "ended $?"`}, run...)
+	}
+	switch how {
+	case shellPipeline:
+		// The other program of the job asks at the terminal once the command runs.
+		run = append([]string{"bash", "-c", `set -m; "$0" "$@" | sh -c 'trap "" INT; read line; echo "got-$line"; read answer </dev/tty; echo peer-$answer'`}, run...)
+	case scriptBackground:
+		run = append([]string{"bash", "-c", `"$0" "$@" & wait $!`}, run...)
 	}
 	cmd := exec.Command(run[0], run[1:]...)
 	cmd.Dir = worktree
@@ -159,6 +168,34 @@ func TestExecSuspendsWithItsCommand(t *testing.T) {
 	typed(t, master, "yes\n")
 	see("got-yes")
 	see("ended 0")
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Task intent: a program down a pipe, as a pager, can still read the terminal,
+// and Ctrl+C typed meanwhile is the command's to handle.
+func TestExecLendsTheTerminalDownAPipeline(t *testing.T) {
+	cmd, master, see := atTerminal(t, shellPipeline, "--", "sh", "-c", "trap 'echo caught >/dev/tty' INT; echo ready; sleep 30; sleep 3; echo finished >/dev/tty")
+	see("got-ready")
+	// Nothing printed shows the peer has reached its read.
+	time.Sleep(time.Second)
+	typed(t, master, "\x03")
+	see("caught")
+	typed(t, master, "yes\n")
+	see("peer-yes")
+	// Past the grace a cancelled command is given.
+	see("finished")
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Task intent: exec in the background of a script leaves the script its
+// terminal, and so its Ctrl+C.
+func TestExecInAScriptsBackgroundTakesNoTerminal(t *testing.T) {
+	cmd, _, see := atTerminal(t, scriptBackground, "--", "sh", "-c", `test "$(ps -o tpgid= -p $$ | tr -d ' ')" = "$(ps -o pgid= -p $$ | tr -d ' ')" && echo holds-it || echo left-it`)
+	see("left-it")
 	if err := cmd.Wait(); err != nil {
 		t.Fatal(err)
 	}
