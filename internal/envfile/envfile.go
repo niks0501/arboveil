@@ -310,10 +310,12 @@ type RewriteContext struct {
 	Origin         string
 	ServiceOrigins map[string]string
 	DBDatabase     string
-	MailHost       string
-	MailPort       int
-	InboxURL       string
-	WebhookURL     string
+	// MainEnv is the main checkout's merged settings, which one env file alone may not show.
+	MainEnv    map[string]string
+	MailHost   string
+	MailPort   int
+	InboxURL   string
+	WebhookURL string
 	// RedisDB is the leased database; zero in prefix mode and without isolation.
 	RedisDB int
 	// RedisEndpoint is the server RedisDB was leased on; no other is numbered.
@@ -550,7 +552,11 @@ func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Conf
 		}
 		res.RewrittenKeys = append(res.RewrittenKeys, cfg.Database.EnvKey)
 
-		isolated := IsolatedDatabaseVars(before, cfg.Database.EnvKey, cfg.Database.Mode, rctx.DBDatabase)
+		main := rctx.MainEnv
+		if len(main) == 0 {
+			main = before
+		}
+		isolated := IsolatedDatabaseVars(before, main, cfg.Database.EnvKey, cfg.Database.Mode, rctx.DBDatabase)
 		for _, k := range DatabaseKeys {
 			if v, ok := isolated[k]; ok {
 				doc.Set(k, v)

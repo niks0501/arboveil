@@ -306,7 +306,7 @@ func migrateMySQL(ctx context.Context, o Options, name string) error {
 		o.CallerEnv = os.Environ()
 	}
 	var env []string
-	for k, v := range migrateEnv(o.Config.Mode, o.Config.EnvKey, name, o.WorktreeEnv, o.CallerEnv) {
+	for k, v := range migrateEnv(o.Config.Mode, o.Config.EnvKey, name, o.WorktreeEnv, o.MainEnv, o.CallerEnv) {
 		env = append(env, k+"="+v)
 	}
 	return supervisor.RunBackground(ctx, o.Config.MigrateCmd, o.WorktreeRoot, env)

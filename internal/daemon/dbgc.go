@@ -47,7 +47,10 @@ func (d *Daemon) handleDBGC(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid retention", 400)
 		return
 	}
-	d.RunGC(r.Context())
+	// Lease collection stops services and drops databases, which a preview must not do.
+	if !q.DryRun {
+		d.RunGC(r.Context())
+	}
 	out, err := d.collectDatabases(r.Context(), q, false)
 	if err != nil {
 		d.failure(w, err)
@@ -75,19 +78,85 @@ func (d *Daemon) recordSpare(o db.Options, name string) error {
 	return d.store.RecordWarm(ctx, endpoint, base, name, d.dbOwner())
 }
 
+// dbLedger keeps, for one server and base database, the record of what arboveil created there.
+type dbLedger struct {
+	d              *Daemon
+	endpoint, base string
+}
+
+// context is the daemon's: a caller giving up must not lose the record of a database already created.
+func (l dbLedger) context() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(l.d.gitContext, 5*time.Second)
+}
+
+func (l dbLedger) Created(name, identity string) error {
+	ctx, cancel := l.context()
+	defer cancel()
+	return l.d.store.RecordOwned(ctx, l.endpoint, l.base, name, identity)
+}
+
+func (l dbLedger) Owns(name, identity string) (bool, error) {
+	ctx, cancel := l.context()
+	defer cancel()
+	_, ok, err := l.d.store.Owned(ctx, l.endpoint, l.base, name, identity)
+	return ok, err
+}
+
+func (l dbLedger) Used(name string) error {
+	ctx, cancel := l.context()
+	defer cancel()
+	return l.d.store.TouchOwned(ctx, l.endpoint, name)
+}
+
+func (l dbLedger) Forget(name string) error {
+	ctx, cancel := l.context()
+	defer cancel()
+	return l.d.store.ForgetOwned(ctx, l.endpoint, name)
+}
+
+// own lets o record and prove the server databases it creates.
+func (d *Daemon) own(o *db.Options) error {
+	endpoint, err := db.Endpoint(*o)
+	if err != nil || endpoint == "" {
+		return err
+	}
+	base, err := db.BaseName(*o)
+	if err != nil {
+		return err
+	}
+	o.Ledger = dbLedger{d, endpoint, base}
+	return nil
+}
+
+// pinTemplate keeps the template a lease's database was made from. A reused database keeps its pin.
+func (d *Daemon) pinTemplate(ctx context.Context, worktreePath, endpoint string, res *db.Result) error {
+	if res.TemplateDB == "" && !res.Rebuilt {
+		return nil
+	}
+	return d.store.PinTemplate(ctx, worktreePath, endpoint, res.TemplateDB)
+}
+
 // trackTarget records the server and base a lease derives from. Only server databases leave others behind.
 func (d *Daemon) trackTarget(ctx context.Context, o db.Options, src state.CleanupSource, mainRepo string) error {
+	t, ok, err := targetFor(o, src, mainRepo)
+	if err != nil || !ok {
+		return err
+	}
+	return d.store.TrackDBTarget(ctx, t)
+}
+
+func targetFor(o db.Options, src state.CleanupSource, mainRepo string) (state.DBTarget, bool, error) {
 	if src.Endpoint == "" {
-		return nil
+		return state.DBTarget{}, false, nil
 	}
 	base, err := db.BaseName(o)
 	if err != nil || base == "" {
-		return err
+		return state.DBTarget{}, false, err
 	}
-	return d.store.TrackDBTarget(ctx, state.DBTarget{
+	return state.DBTarget{
 		Endpoint: src.Endpoint, Base: base, Mode: o.Config.Mode, Project: o.Project, MainRepoPath: mainRepo,
 		Key: src.Key, ConfigPath: src.ConfigPath, Files: src.Files, ExplicitDSN: src.ExplicitDSN,
-	})
+	}, true, nil
 }
 
 // targetOptions rebuilds a target's connection from the main checkout's settings and refuses one that
@@ -114,14 +183,15 @@ func (d *Daemon) targetOptions(t state.DBTarget) (db.Options, error) {
 	if endpoint != t.Endpoint || base != t.Base || len(env) == 0 && cfg.DSN == "" {
 		return o, fmt.Errorf("its connection settings no longer name the recorded server and database")
 	}
-	return o, nil
+	return o, d.own(&o)
 }
 
-// syncTargets records the targets of leases made before targets were tracked.
-func (d *Daemon) syncTargets(ctx context.Context, leases []state.WorktreeRecord) error {
+// syncTargets returns the recorded targets and those of leases made before targets were tracked,
+// recording the latter unless this is a preview.
+func (d *Daemon) syncTargets(ctx context.Context, leases []state.WorktreeRecord, dryRun bool) ([]state.DBTarget, error) {
 	known, err := d.store.DBTargets()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, wt := range leases {
 		if wt.DBName == "" || gitwt.PathEqual(wt.WorktreePath, wt.MainRepoPath) {
@@ -142,20 +212,38 @@ func (d *Daemon) syncTargets(ctx context.Context, leases []state.WorktreeRecord)
 			cfg.DSN = c.Database.DSN
 		}
 		env := envfile.Load(wt.MainRepoPath, src.Files, d.masker)
-		o := db.Options{Config: cfg, Project: wt.Project, MainRepoRoot: wt.MainRepoPath, MainEnv: env}
+		slug := wt.Slug
+		if src.StandbySlug != "" {
+			slug = src.StandbySlug
+		}
+		o := db.Options{Config: cfg, Project: wt.Project, Slug: slug, MainRepoRoot: wt.MainRepoPath, WorktreeRoot: wt.WorktreePath, MainEnv: env}
 		if endpoint, err := db.Endpoint(o); err != nil || endpoint != src.Endpoint {
 			continue
 		}
-		if err := d.trackTarget(ctx, o, src, wt.MainRepoPath); err != nil {
-			return err
+		// The settings must still derive the lease's own database, or they now name another base.
+		if name, _, _ := db.ResolveTarget(o); name != wt.DBName {
+			continue
 		}
+		t, ok, err := targetFor(o, src, wt.MainRepoPath)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		if !dryRun {
+			if err := d.store.TrackDBTarget(ctx, t); err != nil {
+				return nil, err
+			}
+		}
+		known = append(known, t)
 	}
-	return nil
+	return known, nil
 }
 
 type dbTemplate struct {
-	name string
-	used time.Time
+	found db.Derived
+	used  time.Time
 }
 
 func (d *Daemon) collectDatabases(ctx context.Context, q DBGCRequest, automatic bool) (DBGCResult, error) {
@@ -166,17 +254,11 @@ func (d *Daemon) collectDatabases(ctx context.Context, q DBGCRequest, automatic 
 	if err != nil {
 		return out, err
 	}
-	if err := d.syncTargets(ctx, leases); err != nil {
-		return out, err
-	}
-	targets, err := d.store.DBTargets()
+	targets, err := d.syncTargets(ctx, leases, q.DryRun)
 	if err != nil {
 		return out, err
 	}
-	referenced, err := d.store.LeaseTemplates()
-	if err != nil {
-		return out, err
-	}
+	referenced := map[string]bool{}
 	for _, wt := range leases {
 		referenced[wt.DBName] = true
 	}
@@ -195,17 +277,36 @@ func (d *Daemon) collectTarget(ctx context.Context, t state.DBTarget, q DBGCRequ
 	if err != nil {
 		return err
 	}
-	drop := func(name string) (bool, error) {
-		busy, err := db.DropDerived(ctx, o, name, q.DryRun)
+	skip := func(name, reason string) {
+		out.Skipped = append(out.Skipped, DBSkip{Name: name, Reason: d.masker.Scrub(reason)})
+	}
+	pinned, err := d.store.PinnedTemplates(t.Endpoint)
+	if err != nil {
+		return err
+	}
+	drop := func(c dbTemplate) error {
+		// Asked again under the database's lock: a hydrate may have used it since it was listed.
+		unused := func() (bool, error) {
+			pins, err := d.store.PinnedTemplates(t.Endpoint)
+			if err != nil || pins[c.found.Name] {
+				return false, err
+			}
+			at, ok, err := d.store.Owned(ctx, t.Endpoint, t.Base, c.found.Name, c.found.Identity)
+			return ok && !at.After(c.used), err
+		}
+		busy, err := db.DropDerived(ctx, o, c.found, unused, q.DryRun)
 		if err != nil {
-			return false, err
+			return err
 		}
 		if busy != "" {
-			out.Skipped = append(out.Skipped, DBSkip{Name: name, Reason: busy})
-			return false, nil
+			skip(c.found.Name, busy)
+			return nil
 		}
-		out.Removed = append(out.Removed, name)
-		return true, nil
+		out.Removed = append(out.Removed, c.found.Name)
+		if q.DryRun {
+			return nil
+		}
+		return d.store.ForgetOwned(ctx, t.Endpoint, c.found.Name)
 	}
 	derived, err := db.ListDerived(ctx, o)
 	if err != nil {
@@ -213,18 +314,22 @@ func (d *Daemon) collectTarget(ctx context.Context, t state.DBTarget, q DBGCRequ
 	}
 	var templates []dbTemplate
 	for _, found := range derived {
+		if referenced[found.Name] || pinned[found.Name] {
+			continue
+		}
+		used, ok, err := d.store.Owned(ctx, t.Endpoint, t.Base, found.Name, found.Identity)
+		if err != nil {
+			return err
+		}
 		switch {
-		case referenced[found.Name]:
-		case !found.Template:
-			if _, err := drop(found.Name); err != nil {
-				return err
-			}
+		case !ok:
+			skip(found.Name, "arboveil has no record of creating it")
+		case found.Template:
+			templates = append(templates, dbTemplate{found, used})
 		default:
-			used, err := d.store.SeeTemplate(ctx, t.Endpoint, found.Name, !q.DryRun)
-			if err != nil {
+			if err := drop(dbTemplate{found, used}); err != nil {
 				return err
 			}
-			templates = append(templates, dbTemplate{found.Name, used})
 		}
 	}
 	slices.SortFunc(templates, func(a, b dbTemplate) int { return b.used.Compare(a.used) })
@@ -232,14 +337,8 @@ func (d *Daemon) collectTarget(ctx context.Context, t state.DBTarget, q DBGCRequ
 		if automatic && time.Since(tpl.used) < templateGrace || !automatic && i < q.KeepTemplates {
 			continue
 		}
-		dropped, err := drop(tpl.name)
-		if err != nil {
+		if err := drop(tpl); err != nil {
 			return err
-		}
-		if dropped && !q.DryRun {
-			if err := d.store.ForgetTemplate(ctx, t.Endpoint, tpl.name); err != nil {
-				return err
-			}
 		}
 	}
 	// A spare is only known to be abandoned from this home's record of the daemon that made it.
@@ -252,20 +351,26 @@ func (d *Daemon) collectTarget(ctx context.Context, t state.DBTarget, q DBGCRequ
 		if owner == d.dbOwner() || referenced[name] {
 			continue
 		}
-		found, err := db.Exists(ctx, o, name)
+		found, busy, err := db.SpareState(ctx, o, name)
 		if err != nil {
-			return err
+			skip(name, "its sessions cannot be checked: "+err.Error())
+			continue
+		}
+		if busy {
+			skip(name, "it has open sessions")
+			continue
+		}
+		if found && !q.DryRun {
+			if err := db.Drop(ctx, o, name, ""); err != nil {
+				skip(name, err.Error())
+				continue
+			}
 		}
 		if found {
 			out.Removed = append(out.Removed, name)
 		}
 		if q.DryRun {
 			continue
-		}
-		if found {
-			if err := db.Drop(ctx, o, name, ""); err != nil {
-				return err
-			}
 		}
 		if err := d.store.ForgetWarm(ctx, t.Endpoint, name); err != nil {
 			return err

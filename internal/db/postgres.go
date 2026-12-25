@@ -35,6 +35,10 @@ func postgresAdminDSN(opts Options) (adminDSN string, baseDB string, err error) 
 			return "", "", aperr.Wrap(uerr, "PG_INVALID_DSN", "invalid PostgreSQL DSN", "check DATABASE_URL or [database].dsn")
 		}
 		baseDB = strings.TrimPrefix(u.Path, "/")
+		// libpq lets the query name the database, over the path.
+		if v := u.Query().Get("dbname"); v != "" {
+			baseDB = v
+		}
 		if baseDB == "" {
 			baseDB = opts.Project
 		}
@@ -77,7 +81,7 @@ func libpqURL(u *url.URL) {
 			q.Set("sslmode", ssl)
 		}
 	}
-	for _, k := range []string{"ssl", "schema", "connection_limit", "pool_timeout", "pgbouncer", "prepared_statement_cache_size"} {
+	for _, k := range []string{"ssl", "dbname", "schema", "connection_limit", "pool_timeout", "pgbouncer", "prepared_statement_cache_size"} {
 		q.Del(k)
 	}
 	u.RawQuery = q.Encode()
@@ -87,6 +91,24 @@ func pgExists(ctx context.Context, conn *sql.Conn, name string) (bool, error) {
 	var found bool
 	err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname = $1)`, name).Scan(&found)
 	return found, err
+}
+
+func pgIdentity(ctx context.Context, conn *sql.Conn, name string) (string, bool, error) {
+	var oid string
+	err := conn.QueryRowContext(ctx, `SELECT oid::text FROM pg_database WHERE datname = $1`, name).Scan(&oid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return oid, err == nil, err
+}
+
+// recordCreated records a database just created as arboveil's own.
+func recordCreated(ctx context.Context, conn *sql.Conn, opts Options, name string) error {
+	oid, _, err := pgIdentity(ctx, conn, name)
+	if err != nil {
+		return err
+	}
+	return opts.created(name, oid)
 }
 
 // fileCopyClause asks for PostgreSQL 18's cloned-file copy where the server is set to make one.
@@ -124,7 +146,7 @@ func createDatabase(ctx context.Context, conn *sql.Conn, name, from string) erro
 
 // buildPostgres makes target from a copy of from (empty for none) and migrate_cmd. It works under a
 // staging name and renames at the end, so a crashed migration never leaves a half-built target.
-func buildPostgres(ctx context.Context, conn *sql.Conn, opts Options, baseDB, from, target string, replace bool) error {
+func buildPostgres(ctx context.Context, conn *sql.Conn, opts Options, baseDB, from, target string, replace, template bool) error {
 	var rb [4]byte
 	_, _ = rand.Read(rb[:])
 	stage := SanitizeDBName(baseDB, "stg_"+hex.EncodeToString(rb[:]))
@@ -152,6 +174,10 @@ func buildPostgres(ctx context.Context, conn *sql.Conn, opts Options, baseDB, fr
 			_, _ = conn.ExecContext(context.Background(), fmt.Sprintf(`DROP DATABASE IF EXISTS "%s" WITH (FORCE)`, stage))
 		}
 	}()
+	// Recorded before the migration, which is where a build is interrupted.
+	if err := recordCreated(ctx, conn, opts, stage); err != nil {
+		return err
+	}
 	if strings.TrimSpace(opts.Config.MigrateCmd) != "" {
 		if merr := runMigrateCmd(opts, stage); merr != nil {
 			return aperr.Wrap(merr, "PG_TEMPLATE_MIGRATE_FAILED", fmt.Sprintf("failed to migrate database %s: %v", target, merr), opts.Config.MigrateCmd)
@@ -169,6 +195,14 @@ func buildPostgres(ctx context.Context, conn *sql.Conn, opts Options, baseDB, fr
 		return aperr.Wrap(err, "PG_TEMPLATE_RENAME_FAILED", fmt.Sprintf("failed to finalize database %s: %v", target, err), "retry command")
 	}
 	done = true
+	if opts.Ledger != nil {
+		if err := opts.Ledger.Forget(stage); err != nil {
+			return err
+		}
+	}
+	if template {
+		return recordCreated(ctx, conn, opts, target)
+	}
 	return nil
 }
 
@@ -227,11 +261,9 @@ func provisionPostgres(ctx context.Context, opts Options, forceReset bool) (*Res
 	}
 	// An existing clone is reused as it is, so nothing is built for it.
 	if wtExists && !forceReset {
-		if ok, err := pgExists(ctx, lockConn, tplDB); err == nil && ok {
-			res.TemplateDB = tplDB
-		}
 		return res, nil
 	}
+	res.Rebuilt = true
 	res.Reset = forceReset
 
 	// A copy of the main database is made fresh each time: a cached one would hold stale data.
@@ -259,11 +291,17 @@ func provisionPostgres(ctx context.Context, opts Options, forceReset bool) (*Res
 		return nil, err
 	}
 	if !tplExists {
-		if err := buildPostgres(ctx, lockConn, opts, baseDB, "", tplDB, false); err != nil {
+		if err := buildPostgres(ctx, lockConn, opts, baseDB, "", tplDB, false, true); err != nil {
 			return nil, err
 		}
 	}
 	res.TemplateDB = tplDB
+	// Marked used under the template's lock, so a collection waiting on it sees the use.
+	if opts.Ledger != nil {
+		if err := opts.Ledger.Used(tplDB); err != nil {
+			return nil, err
+		}
+	}
 
 	if wtExists {
 		if err := terminateAndDropPGConn(ctx, lockConn, wtDB); err != nil {
@@ -280,40 +318,11 @@ func provisionPostgres(ctx context.Context, opts Options, forceReset bool) (*Res
 	return res, nil
 }
 
-// clonePostgresBase copies the main database, then applies the branch's migrations to the copy. Sessions
-// on the main database belong to the developer's running app, so they are waited for, never ended.
+// clonePostgresBase copies the main database under a staging name, then applies the branch's migrations.
+// The old clone is replaced only once that has worked. Sessions on the main database belong to the
+// developer's running app, so they are never ended.
 func clonePostgresBase(ctx context.Context, conn *sql.Conn, opts Options, baseDB, wtDB string, replace bool) error {
-	if replace {
-		// Refuse before the old clone is gone.
-		deadline := time.Now().Add(3 * time.Second)
-		for {
-			var sessions int
-			if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = $1`, baseDB).Scan(&sessions); err != nil {
-				return err
-			}
-			if sessions == 0 {
-				break
-			}
-			if time.Now().After(deadline) {
-				return baseBusy(baseDB)
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-	}
-	if strings.TrimSpace(opts.Config.MigrateCmd) != "" {
-		return buildPostgres(ctx, conn, opts, baseDB, baseDB, wtDB, replace)
-	}
-	if replace {
-		if err := terminateAndDropPGConn(ctx, conn, wtDB); err != nil {
-			return err
-		}
-	}
-	err := createDatabase(ctx, conn, wtDB, baseDB)
-	var coded *aperr.Error
-	if err == nil || errors.As(err, &coded) {
-		return err
-	}
-	return aperr.Wrap(err, "PG_CLONE_FAILED", fmt.Sprintf("failed to copy PostgreSQL database %s: %v", baseDB, err), "arboveil db reset --json")
+	return buildPostgres(ctx, conn, opts, baseDB, baseDB, wtDB, replace, false)
 }
 
 // ensurePostgresShadow creates the database the worktree's SHADOW_DATABASE_URL was pointed at.
@@ -322,14 +331,20 @@ func ensurePostgresShadow(ctx context.Context, conn *sql.Conn, opts Options, wtD
 	if name == "" {
 		return nil
 	}
-	found, err := pgExists(ctx, conn, name)
-	if err != nil || found {
+	oid, found, err := pgIdentity(ctx, conn, name)
+	if err != nil {
 		return err
+	}
+	if found {
+		if ok, err := opts.owns(name, oid); err != nil || !ok {
+			return errors.Join(shadowTaken(name), err)
+		}
+		return nil
 	}
 	if err := createDatabase(ctx, conn, name, ""); err != nil {
 		return aperr.Wrap(err, "PG_SHADOW_CREATE_FAILED", fmt.Sprintf("failed to create shadow database %s: %v", name, err), "check PostgreSQL CREATEDB privilege")
 	}
-	return nil
+	return recordCreated(ctx, conn, opts, name)
 }
 
 func advisoryLockID(name string) int64 {
@@ -387,10 +402,24 @@ func dropPostgres(ctx context.Context, opts Options, dbName string) error {
 		return err
 	}
 	defer adminDB.Close()
-	for _, name := range []string{dbName, envfile.ShadowName(dbName)} {
-		if _, err := adminDB.ExecContext(ctx, fmt.Sprintf(`DROP DATABASE IF EXISTS "%s" WITH (FORCE)`, name)); err != nil {
-			return err
-		}
+	conn, err := adminDB.Conn(ctx)
+	if err != nil {
+		return err
 	}
-	return nil
+	defer conn.Close()
+	if err := terminateAndDropPGConn(ctx, conn, dbName); err != nil {
+		return err
+	}
+	shadow := envfile.ShadowName(dbName)
+	oid, found, err := pgIdentity(ctx, conn, shadow)
+	if err != nil || !found {
+		return err
+	}
+	if ok, err := opts.owns(shadow, oid); err != nil || !ok {
+		return err
+	}
+	if err := terminateAndDropPGConn(ctx, conn, shadow); err != nil {
+		return err
+	}
+	return opts.Ledger.Forget(shadow)
 }

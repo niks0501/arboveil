@@ -82,7 +82,7 @@ func TestHMRPaths(t *testing.T) {
 	}
 }
 
-// Intent: v0.3 plan part 2, template_source is auto, migrate or base, and schema_paths stay in the worktree.
+// Intent (database settings): template_source is auto, migrate or base, and schema_paths stay in the worktree.
 func TestDatabaseTemplateSettingsValidation(t *testing.T) {
 	for _, c := range []struct {
 		database DatabaseConfig

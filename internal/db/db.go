@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -21,12 +23,42 @@ import (
 	"github.com/niks0501/arboveil/internal/config"
 	"github.com/niks0501/arboveil/internal/envfile"
 	"github.com/niks0501/arboveil/internal/gitwt"
+	"github.com/niks0501/arboveil/internal/redact"
 	"github.com/niks0501/arboveil/internal/shell"
 	"github.com/niks0501/arboveil/internal/supervisor"
 	"modernc.org/sqlite"
 )
 
 // Options configures database provisioning, reset, or teardown for one worktree.
+// Ledger is the record of the databases arboveil created on a server. Identity is the server's own
+// identifier where it has one, so a database recreated under the same name is not mistaken for ours.
+type Ledger interface {
+	Created(name, identity string) error
+	Owns(name, identity string) (bool, error)
+	Used(name string) error
+	Forget(name string) error
+}
+
+func (o Options) owns(name, identity string) (bool, error) {
+	if o.Ledger == nil {
+		return false, nil
+	}
+	return o.Ledger.Owns(name, identity)
+}
+
+func (o Options) created(name, identity string) error {
+	if o.Ledger == nil {
+		return nil
+	}
+	return o.Ledger.Created(name, identity)
+}
+
+func shadowTaken(name string) error {
+	return aperr.New("SHADOW_DB_NOT_OWNED",
+		fmt.Sprintf("database %s already exists and arboveil has no record of creating it", name),
+		"rename or drop that database yourself, then run the command again")
+}
+
 type Options struct {
 	standby, claimed bool
 	CallerEnv        []string
@@ -37,6 +69,8 @@ type Options struct {
 	Config           config.DatabaseConfig
 	MainEnv          map[string]string
 	WorktreeEnv      map[string]string
+	// Ledger proves which databases arboveil created. Without one nothing is taken to be its own.
+	Ledger Ledger
 }
 
 // Result describes the isolated database provisioned for a worktree.
@@ -50,6 +84,8 @@ type Result struct {
 	EnvValue   string `json:"env_value"`
 	DurationMS int64  `json:"duration_ms"`
 	Reset      bool   `json:"reset,omitempty"`
+	// Rebuilt says the database was made now rather than found.
+	Rebuilt bool `json:"-"`
 }
 
 var validIdentRe = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]{0,62}$`)
@@ -201,10 +237,8 @@ func Drop(ctx context.Context, opts Options, dbName, dbPath string) error {
 				return fmt.Errorf("refusing redirected SQLite clone path")
 			}
 		}
-		for _, path := range []string{expected, envfile.ShadowName(expected)} {
-			if e := removeSQLite(path); e != nil {
-				return e
-			}
+		if e := removeSQLite(expected); e != nil {
+			return e
 		}
 		if e := os.Remove(expected + sqliteMigrating); e != nil && !os.IsNotExist(e) {
 			return e
@@ -290,7 +324,7 @@ func SQLiteOnlineBackup(ctx context.Context, srcPath, dstPath string) error {
 		}
 	}()
 
-	srcDSN := fmt.Sprintf("file:%s?_pragma=busy_timeout(10000)", filepath.ToSlash(srcPath))
+	srcDSN := sqliteURI(srcPath) + "?_pragma=busy_timeout(10000)"
 	srcDB, err := sql.Open("sqlite", srcDSN)
 	if err != nil {
 		return fmt.Errorf("failed to open golden sqlite db: %w", err)
@@ -307,7 +341,7 @@ func SQLiteOnlineBackup(ctx context.Context, srcPath, dstPath string) error {
 		NewBackup(dstUri string) (*sqlite.Backup, error)
 	}
 
-	dstURI := fmt.Sprintf("file:%s?_pragma=busy_timeout(10000)", filepath.ToSlash(stagePath))
+	dstURI := sqliteURI(stagePath) + "?_pragma=busy_timeout(10000)"
 	err = conn.Raw(func(driverConn any) error {
 		bkr, ok := driverConn.(backuper)
 		if !ok {
@@ -374,6 +408,39 @@ func removeSQLite(path string) error {
 	return nil
 }
 
+// placeMarker creates path anew inside the worktree, refusing a directory that leads elsewhere. A link
+// already at path is removed, never written through.
+func placeMarker(worktree, path string) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	root, err := filepath.EvalSymlinks(worktree)
+	if err != nil {
+		return err
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
+	}
+	if rel, err := filepath.Rel(root, real); err != nil || !filepath.IsLocal(rel) {
+		return aperr.New("SQLITE_PATH_REDIRECTED", fmt.Sprintf("refusing SQLite directory %s that leads outside the worktree", dir), "remove the link and run arboveil hydrate --json")
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+// sqliteURI is path as a file: URI, where ?, # and % would otherwise read as syntax.
+func sqliteURI(path string) string {
+	return "file:" + strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23").Replace(filepath.ToSlash(path))
+}
+
 func provisionSQLite(ctx context.Context, opts Options, forceReset bool) (*Result, error) {
 	golden := resolveSQLiteGoldenPath(opts)
 	dest := sqliteDestPath(opts.WorktreeRoot, opts.Slug)
@@ -399,23 +466,27 @@ func provisionSQLite(ctx context.Context, opts Options, forceReset bool) (*Resul
 	if !forceReset && !os.IsNotExist(destErr) && markerErr != nil {
 		return result, nil
 	}
-	if bootstrap {
-		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+	if migrate {
+		// The marker goes down first: a file published without it would be reused unmigrated.
+		if err := placeMarker(opts.WorktreeRoot, dest+sqliteMigrating); err != nil {
 			return nil, err
 		}
+	}
+	if bootstrap {
 		if err := removeSQLite(dest); err != nil {
 			return nil, aperr.Wrap(err, "SQLITE_SWAP_FAILED", fmt.Sprintf("cannot replace worktree SQLite DB %s (stop running services first): %v", dest, err), "arboveil down --json && arboveil db reset --json")
 		}
-		if err := os.WriteFile(dest, nil, 0o600); err != nil {
+		f, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			return nil, err
+		}
+		if err := f.Close(); err != nil {
 			return nil, err
 		}
 	} else if err := SQLiteOnlineBackup(ctx, golden, dest); err != nil {
 		return nil, err
 	}
 	if migrate {
-		if err := os.WriteFile(dest+sqliteMigrating, nil, 0o600); err != nil {
-			return nil, err
-		}
 		if err := runMigrateCmd(opts, dest); err != nil {
 			_ = removeSQLite(dest)
 			return nil, aperr.Wrap(err, "SQLITE_MIGRATE_FAILED", fmt.Sprintf("migrate_cmd failed for %s: %v", dest, err), opts.Config.MigrateCmd)
@@ -530,8 +601,8 @@ func provisionMySQL(ctx context.Context, opts Options, forceReset bool) (*Result
 		return nil, fmt.Errorf("standby name already in use")
 	}
 	if shadow := shadowFor(opts, wtDB); shadow != "" {
-		if _, err := conn.ExecContext(ctx, fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci", shadow)); err != nil {
-			return nil, aperr.Wrap(err, "MYSQL_CREATE_FAILED", fmt.Sprintf("failed to create shadow database %s: %v", shadow, err), "check MySQL CREATE privilege")
+		if err := ensureMySQLShadow(ctx, conn, opts, shadow); err != nil {
+			return nil, err
 		}
 	}
 	if existing != "" && !forceReset {
@@ -589,7 +660,33 @@ func provisionMySQL(ctx context.Context, opts Options, forceReset bool) (*Result
 		DBName:   wtDB,
 		EnvValue: wtDB,
 		Reset:    forceReset,
+		Rebuilt:  true,
 	}, nil
+}
+
+func mysqlExists(ctx context.Context, conn *sql.DB, name string) (bool, error) {
+	var count int
+	err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = ?`, name).Scan(&count)
+	return count > 0, err
+}
+
+// ensureMySQLShadow creates the shadow database, or accepts one arboveil recorded creating. MySQL has
+// no identifier for a database, so the record is its server, base and name.
+func ensureMySQLShadow(ctx context.Context, conn *sql.DB, opts Options, name string) error {
+	found, err := mysqlExists(ctx, conn, name)
+	if err != nil {
+		return err
+	}
+	if found {
+		if ok, err := opts.owns(name, ""); err != nil || !ok {
+			return errors.Join(shadowTaken(name), err)
+		}
+		return nil
+	}
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf("CREATE DATABASE `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci", name)); err != nil {
+		return aperr.Wrap(err, "MYSQL_CREATE_FAILED", fmt.Sprintf("failed to create shadow database %s: %v", name, err), "check MySQL CREATE privilege")
+	}
+	return opts.created(name, "")
 }
 
 func dropMySQL(ctx context.Context, opts Options, dbName string) error {
@@ -608,15 +705,20 @@ func dropMySQL(ctx context.Context, opts Options, dbName string) error {
 		return err
 	}
 	defer conn.Close()
-	for _, name := range []string{dbName, envfile.ShadowName(dbName)} {
-		if _, err := conn.ExecContext(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS `%s`", name)); err != nil {
-			return err
-		}
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS `%s`", dbName)); err != nil {
+		return err
 	}
-	return nil
+	shadow := envfile.ShadowName(dbName)
+	if ok, err := opts.owns(shadow, ""); err != nil || !ok {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS `%s`", shadow)); err != nil {
+		return err
+	}
+	return opts.Ledger.Forget(shadow)
 }
 
-func migrateEnv(mode, envKey, dbName string, baseEnv map[string]string, caller []string) map[string]string {
+func migrateEnv(mode, envKey, dbName string, baseEnv, mainEnv map[string]string, caller []string) map[string]string {
 	envMap := make(map[string]string)
 	for _, kv := range caller {
 		if idx := strings.IndexByte(kv, '='); idx > 0 {
@@ -627,7 +729,11 @@ func migrateEnv(mode, envKey, dbName string, baseEnv map[string]string, caller [
 		envMap[k] = v
 	}
 	// Computed before env_key changes: it names the server a shadow URL is compared with.
-	isolated := envfile.IsolatedDatabaseVars(envMap, envKey, mode, dbName)
+	main := mainEnv
+	if len(main) == 0 {
+		main = maps.Clone(envMap)
+	}
+	isolated := envfile.IsolatedDatabaseVars(envMap, main, envKey, mode, dbName)
 	if envKey != "" {
 		if rewritten, ok := envfile.RewriteDatabaseURL(envMap[envKey], dbName); ok {
 			envMap[envKey] = rewritten
@@ -653,7 +759,7 @@ func shadowFor(opts Options, dbName string) string {
 	v := opts.WorktreeEnv["SHADOW_DATABASE_URL"]
 	if opts.standby {
 		// The env is the requesting worktree's, so its shadow is renamed for the spare.
-		if renamed, ok := envfile.IsolatedDatabaseVars(opts.WorktreeEnv, opts.Config.EnvKey, opts.Config.Mode, dbName)["SHADOW_DATABASE_URL"]; ok {
+		if renamed, ok := envfile.IsolatedDatabaseVars(opts.WorktreeEnv, opts.MainEnv, opts.Config.EnvKey, opts.Config.Mode, dbName)["SHADOW_DATABASE_URL"]; ok {
 			v = renamed
 		}
 	}
@@ -664,6 +770,33 @@ func shadowFor(opts Options, dbName string) string {
 	return ""
 }
 
+var keywordPassword = regexp.MustCompile(`(?:^|\s)password\s*=\s*('[^']*'|\S+)`)
+
+// scrubOutput removes the credentials of every DSN in env, whatever its key, from a command's output.
+func scrubOutput(env map[string]string, out string) string {
+	m := redact.NewMasker()
+	for k, v := range env {
+		m.AddEnv(k, v)
+		if u, err := url.Parse(v); err == nil && u.User != nil {
+			if pw, ok := u.User.Password(); ok {
+				m.Add(pw)
+				_, raw, _ := strings.Cut(u.User.String(), ":")
+				m.Add(raw)
+				m.Add(v)
+			}
+			m.Add(u.Query().Get("password"))
+		}
+		for _, match := range keywordPassword.FindAllStringSubmatch(v, -1) {
+			m.Add(strings.Trim(match[1], "'"))
+		}
+		if cfg, err := mysql.ParseDSN(v); err == nil && cfg.Passwd != "" {
+			m.Add(cfg.Passwd)
+			m.Add(v)
+		}
+	}
+	return m.Scrub(out)
+}
+
 // runMigrateCmd runs migrate_cmd in the worktree, so it applies that branch's migrations.
 func runMigrateCmd(o Options, dbName string) error {
 	caller := o.CallerEnv
@@ -672,7 +805,7 @@ func runMigrateCmd(o Options, dbName string) error {
 	}
 	cmd := shell.Command(o.Config.MigrateCmd)
 	cmd.Dir = o.WorktreeRoot
-	env := migrateEnv(o.Config.Mode, o.Config.EnvKey, dbName, o.WorktreeEnv, caller)
+	env := migrateEnv(o.Config.Mode, o.Config.EnvKey, dbName, o.WorktreeEnv, o.MainEnv, caller)
 	// A staging build keeps the worktree's shadow database, which exists; one named after the staging
 	// database would not, and nothing would drop it.
 	if shadow := o.WorktreeEnv["SHADOW_DATABASE_URL"]; strings.Contains(shadow, "_av__sh_") {
@@ -683,7 +816,7 @@ func runMigrateCmd(o Options, dbName string) error {
 	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("%w: %s", err, scrubOutput(env, strings.TrimSpace(string(out))))
 	}
 	return nil
 }
@@ -709,7 +842,18 @@ func Endpoint(o Options) (string, error) {
 		if e != nil {
 			return "", e
 		}
-		return u.Host, nil
+		q := u.Query()
+		if q.Get("host") == "" && q.Get("port") == "" {
+			return u.Host, nil
+		}
+		host, port := u.Hostname(), u.Port()
+		if v := q.Get("host"); v != "" {
+			host = v
+		}
+		if v := q.Get("port"); v != "" {
+			port = v
+		}
+		return net.JoinHostPort(host, port), nil
 	case "mysql", "mysql-schema", "mysql-pool":
 		raw, _, e := mysqlAdminDSN(o)
 		if e != nil {
@@ -741,7 +885,7 @@ func Ping(ctx context.Context, o Options) error {
 			return os.ErrNotExist
 		}
 		driver = "sqlite"
-		dsn = "file:" + filepath.ToSlash(p) + "?mode=ro"
+		dsn = sqliteURI(p) + "?mode=ro"
 	case "pg-template":
 		driver = "pgx"
 		dsn, _, err = postgresAdminDSN(o)

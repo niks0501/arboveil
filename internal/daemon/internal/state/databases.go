@@ -9,8 +9,8 @@ import (
 
 const databaseSchemaSQL = `
 CREATE TABLE IF NOT EXISTS db_targets(endpoint TEXT NOT NULL,base TEXT NOT NULL,target TEXT NOT NULL,PRIMARY KEY(endpoint,base));
-CREATE TABLE IF NOT EXISTS db_templates(endpoint TEXT NOT NULL,name TEXT NOT NULL,last_used INTEGER NOT NULL,PRIMARY KEY(endpoint,name));
-CREATE TABLE IF NOT EXISTS db_lease_templates(worktree_path TEXT PRIMARY KEY REFERENCES worktrees(worktree_path) ON DELETE CASCADE,name TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS db_owned(endpoint TEXT NOT NULL,name TEXT NOT NULL,base TEXT NOT NULL,identity TEXT NOT NULL,last_used INTEGER NOT NULL,PRIMARY KEY(endpoint,name));
+CREATE TABLE IF NOT EXISTS db_lease_templates(worktree_path TEXT PRIMARY KEY REFERENCES worktrees(worktree_path) ON DELETE CASCADE,endpoint TEXT NOT NULL,name TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS db_warm(endpoint TEXT NOT NULL,base TEXT NOT NULL,name TEXT NOT NULL,owner TEXT NOT NULL,PRIMARY KEY(endpoint,name));
 `
 
@@ -58,36 +58,46 @@ func (s *Store) DBTargets() ([]DBTarget, error) {
 	return out, rows.Err()
 }
 
-// UseTemplate records that the worktree's database came from a template just now.
-func (s *Store) UseTemplate(ctx context.Context, worktreePath, endpoint, name string) error {
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO db_templates(endpoint,name,last_used) VALUES(?,?,?) ON CONFLICT(endpoint,name) DO UPDATE SET last_used=excluded.last_used`, endpoint, name, time.Now().Unix()); err != nil {
+// RecordOwned keeps the evidence that arboveil created a database: its server, base, name and the
+// server's own identifier for it. A name alone never shows that.
+func (s *Store) RecordOwned(ctx context.Context, endpoint, base, name, identity string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO db_owned(endpoint,name,base,identity,last_used) VALUES(?,?,?,?,?)`, endpoint, name, base, identity, time.Now().Unix())
+	return err
+}
+
+// Owned returns when a recorded database was last used, or false when this one was never recorded.
+func (s *Store) Owned(ctx context.Context, endpoint, base, name, identity string) (time.Time, bool, error) {
+	var at int64
+	err := s.db.QueryRowContext(ctx, `SELECT last_used FROM db_owned WHERE endpoint=? AND base=? AND name=? AND identity=?`, endpoint, base, name, identity).Scan(&at)
+	if err == sql.ErrNoRows {
+		return time.Time{}, false, nil
+	}
+	return time.Unix(at, 0), err == nil, err
+}
+
+func (s *Store) TouchOwned(ctx context.Context, endpoint, name string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE db_owned SET last_used=? WHERE endpoint=? AND name=?`, time.Now().Unix(), endpoint, name)
+	return err
+}
+
+func (s *Store) ForgetOwned(ctx context.Context, endpoint, name string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM db_owned WHERE endpoint=? AND name=?`, endpoint, name)
+	return err
+}
+
+// PinTemplate records the template the worktree's database was made from; an empty name means none.
+func (s *Store) PinTemplate(ctx context.Context, worktreePath, endpoint, name string) error {
+	if name == "" {
+		_, err := s.db.ExecContext(ctx, `DELETE FROM db_lease_templates WHERE worktree_path=?`, worktreePath)
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO db_lease_templates(worktree_path,name) VALUES(?,?) ON CONFLICT(worktree_path) DO UPDATE SET name=excluded.name`, worktreePath, name)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO db_lease_templates(worktree_path,endpoint,name) VALUES(?,?,?) ON CONFLICT(worktree_path) DO UPDATE SET endpoint=excluded.endpoint,name=excluded.name`, worktreePath, endpoint, name)
 	return err
 }
 
-// SeeTemplate returns when a template was last used, taking one never recorded as used now.
-func (s *Store) SeeTemplate(ctx context.Context, endpoint, name string, record bool) (time.Time, error) {
-	var at int64
-	err := s.db.QueryRowContext(ctx, `SELECT last_used FROM db_templates WHERE endpoint=? AND name=?`, endpoint, name).Scan(&at)
-	if err == sql.ErrNoRows {
-		at, err = time.Now().Unix(), nil
-		if record {
-			_, err = s.db.ExecContext(ctx, `INSERT OR IGNORE INTO db_templates(endpoint,name,last_used) VALUES(?,?,?)`, endpoint, name, at)
-		}
-	}
-	return time.Unix(at, 0), err
-}
-
-func (s *Store) ForgetTemplate(ctx context.Context, endpoint, name string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM db_templates WHERE endpoint=? AND name=?`, endpoint, name)
-	return err
-}
-
-// LeaseTemplates lists the templates a current lease was made from.
-func (s *Store) LeaseTemplates() (map[string]bool, error) {
-	rows, err := s.db.Query(`SELECT name FROM db_lease_templates`)
+// PinnedTemplates lists the templates on one server that a current lease was made from.
+func (s *Store) PinnedTemplates(endpoint string) (map[string]bool, error) {
+	rows, err := s.db.Query(`SELECT name FROM db_lease_templates WHERE endpoint=?`, endpoint)
 	if err != nil {
 		return nil, err
 	}

@@ -33,8 +33,8 @@ func (r *Runner) cmdDB(ctx context.Context, args []string) error {
 		return err
 	}
 	var res *db.Result
-	if cfg.Database.Mode == "mysql" {
-		res, err = daemon.ResetMySQL(ctx, r.HomeDir, wt, cfg)
+	if cfg.Database.Mode != "sqlite" {
+		res, err = daemon.ResetDatabase(ctx, r.HomeDir, wt, cfg)
 	} else {
 		mainEnv := envfile.Load(wt.MainRepoPath, cfg.Env.Files, r.Masker)
 		wtEnv := envfile.Load(wt.WorktreePath, cfg.Env.Files, r.Masker)

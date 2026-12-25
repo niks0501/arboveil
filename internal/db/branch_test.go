@@ -11,6 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+
 	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/config"
 	"github.com/niks0501/arboveil/internal/envfile"
@@ -48,12 +51,23 @@ func TestMigrateHelper(t *testing.T) {
 		for _, q := range strings.Split(string(body), ";") {
 			if strings.TrimSpace(q) != "" {
 				if _, err := c.Exec(q); err != nil {
-					t.Fatalf("%s: %v", f, err)
+					t.Fatalf("%s: %v %s", f, err, os.Getenv("GOOSE_DBSTRING"))
 				}
 			}
 		}
 	}
 }
+
+// memoryLedger stands in for the daemon's record of the databases it created.
+type memoryLedger map[string]string
+
+func (l memoryLedger) Created(name, identity string) error { l[name] = identity; return nil }
+func (l memoryLedger) Owns(name, identity string) (bool, error) {
+	recorded, ok := l[name]
+	return ok && recorded == identity, nil
+}
+func (l memoryLedger) Used(string) error        { return nil }
+func (l memoryLedger) Forget(name string) error { delete(l, name); return nil }
 
 // withHelper points o's migrate_cmd at TestMigrateHelper.
 func withHelper(o Options, driver string) Options {
@@ -96,11 +110,17 @@ func requireCode(t *testing.T, err error, code string) {
 	}
 }
 
-// Intent: v0.3 plan part 2, "run migrate_cmd on SQLite in WorktreeRoot after clone", bootstrapping a new
-// file when there is no golden one.
+// Intent (SQLite branches): migrate_cmd runs on the clone in the worktree, bootstrapping a new file when
+// there is no golden one, and a failed build leaves nothing to reuse and prints no password.
 func TestSQLiteMigrateInWorktree(t *testing.T) {
 	ctx := context.Background()
-	main, wt := t.TempDir(), t.TempDir()
+	// '#' and '%' read as syntax in an unescaped file: URI.
+	main, wt := filepath.Join(t.TempDir(), "shop#1%"), filepath.Join(t.TempDir(), "feat#2%")
+	for _, dir := range []string{main, wt} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	o := withHelper(Options{MainRepoRoot: main, WorktreeRoot: wt, Project: "shop", Slug: "feat",
 		Config: config.DatabaseConfig{Mode: "sqlite-backup", EnvKey: "DB_DATABASE"}, MainEnv: map[string]string{}}, "sqlite")
 	writeFile(t, wt, "database/migrations/1.sql", "CREATE TABLE widgets (id int)")
@@ -134,16 +154,51 @@ func TestSQLiteMigrateInWorktree(t *testing.T) {
 	}
 	golden.Close()
 
+	// The marker is made anew, never written through a link left in its place.
+	writeFile(t, wt, "notes.txt", "keep")
+	if err := os.Link(filepath.Join(wt, "notes.txt"), res.DBPath+sqliteMigrating); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Provision(ctx, o, true); err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := os.ReadFile(filepath.Join(wt, "notes.txt")); err != nil || string(kept) != "keep" {
+		t.Fatalf("the marker was written through a link: %q, %v", kept, err)
+	}
+
+	// Without a marker no file is published.
+	if err := removeSQLite(res.DBPath); err != nil {
+		t.Fatal(err)
+	}
+	marker := res.DBPath + sqliteMigrating
+	if err := os.MkdirAll(filepath.Join(marker, "held"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Provision(ctx, o, false); err == nil {
+		t.Fatal("provisioned without its marker")
+	}
+	if _, err := os.Stat(res.DBPath); !os.IsNotExist(err) {
+		t.Fatalf("an unmigrated clone was published: %v", err)
+	}
+	if err := os.RemoveAll(marker); err != nil {
+		t.Fatal(err)
+	}
+
 	// A failed migration leaves no half-built file for the next hydrate to reuse.
 	writeFile(t, wt, "database/migrations/2.sql", "NOT SQL")
+	o.CallerEnv = append(o.CallerEnv, "GOOSE_DBSTRING=host=db.internal password=hunter2secret dbname=shop")
 	_, err = Provision(ctx, o, true)
 	requireCode(t, err, "SQLITE_MIGRATE_FAILED")
+	if strings.Contains(err.Error(), "hunter2secret") || !strings.Contains(err.Error(), "db.internal") {
+		t.Fatalf("migration output is not scrubbed of its password alone: %v", err)
+	}
 	if _, err := os.Stat(res.DBPath); !os.IsNotExist(err) {
 		t.Fatalf("half-migrated clone left behind: %v", err)
 	}
 }
 
-// Intent: v0.3 plan part 2, templates hashed and migrated per worktree, template_source and shadow databases.
+// Intent (branch databases): templates are hashed and migrated per worktree, template_source picks the
+// starting data, and only a shadow database arboveil created is used or dropped.
 func TestPostgresBranchMigrationsAndTemplateSource(t *testing.T) {
 	admin, o := disposablePostgres(t)
 	ctx := context.Background()
@@ -223,6 +278,17 @@ func TestPostgresBranchMigrationsAndTemplateSource(t *testing.T) {
 		t.Fatal("drop left the clone or its shadow")
 	}
 
+	// A database already there under the shadow's name is someone else's.
+	execSQL(t, admin, fmt.Sprintf(`CREATE DATABASE "%s"`, shadow))
+	_, err = Provision(ctx, a, false)
+	requireCode(t, err, "SHADOW_DB_NOT_OWNED")
+	if err := Drop(ctx, a, ra.DBName, ""); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(shadow) {
+		t.Fatal("drop removed a database arboveil did not create")
+	}
+
 	// Without migrate_cmd the clone copies the main database.
 	execSQL(t, admin, fmt.Sprintf(`CREATE DATABASE "%s"`, base))
 	main := openDB(t, "pgx", dbDSN(base))
@@ -270,8 +336,8 @@ func TestPostgresBranchMigrationsAndTemplateSource(t *testing.T) {
 	requireCode(t, err, "PG_BASE_MISSING")
 }
 
-// Intent: v0.3 plan part 2, gc drops only templates and staging databases carrying base's _av_ marker,
-// and nothing in use.
+// Intent (database collection): only recorded templates and staging databases carrying base's _av_
+// marker are dropped, and nothing in use.
 func TestPostgresDerivedListAndDrop(t *testing.T) {
 	admin, o := disposablePostgres(t)
 	ctx := context.Background()
@@ -287,35 +353,49 @@ func TestPostgresDerivedListAndDrop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []Derived{{Name: stg}, {Name: tpl, Template: true}}; !slices.Equal(found, want) {
-		t.Fatalf("derived = %+v, want %+v", found, want)
+	if len(found) != 2 || found[0].Name != stg || found[0].Template || found[1].Name != tpl || !found[1].Template {
+		t.Fatalf("derived = %+v", found)
 	}
+	stgFound, tplFound := found[0], found[1]
+	unused := func() (bool, error) { return true, nil }
 	exists := func(name string) bool {
 		var n int
 		_ = admin.QueryRow(`SELECT count(*) FROM pg_database WHERE datname = $1`, name).Scan(&n)
 		return n == 1
+	}
+	if busy, err := DropDerived(ctx, o, stgFound, unused, false); err != nil || busy == "" || !exists(stg) {
+		t.Fatalf("a database with no record of creation: busy %q, err %v", busy, err)
+	}
+	for _, d := range found {
+		if err := o.Ledger.Created(d.Name, d.Identity); err != nil {
+			t.Fatal(err)
+		}
 	}
 	held := openDB(t, "pgx", fmt.Sprintf("postgres://postgres@127.0.0.1:%s/%s?sslmode=disable", port, tpl))
 	conn, err := held.Conn(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if busy, err := DropDerived(ctx, o, tpl, false); err != nil || busy == "" || !exists(tpl) {
+	if busy, err := DropDerived(ctx, o, tplFound, unused, false); err != nil || busy == "" || !exists(tpl) {
 		t.Fatalf("a database with a session: busy %q, err %v", busy, err)
 	}
 	conn.Close()
 	held.Close()
-	if busy, err := DropDerived(ctx, o, stg, true); err != nil || busy != "" || !exists(stg) {
+	used := func() (bool, error) { return false, nil }
+	if busy, err := DropDerived(ctx, o, tplFound, used, false); err != nil || busy == "" || !exists(tpl) {
+		t.Fatalf("a template used since it was listed: busy %q, err %v", busy, err)
+	}
+	if busy, err := DropDerived(ctx, o, stgFound, unused, true); err != nil || busy != "" || !exists(stg) {
 		t.Fatalf("dry run: busy %q, err %v", busy, err)
 	}
-	if busy, err := DropDerived(ctx, o, stg, false); err != nil || busy != "" || exists(stg) {
+	if busy, err := DropDerived(ctx, o, stgFound, unused, false); err != nil || busy != "" || exists(stg) {
 		t.Fatalf("drop: busy %q, err %v", busy, err)
 	}
-	_, err = DropDerived(ctx, o, base, false)
+	_, err = DropDerived(ctx, o, Derived{Name: base}, unused, false)
 	requireCode(t, err, "DB_NOT_OWNED")
 }
 
-// Intent: v0.3 plan part 2, template_source on MySQL and MariaDB.
+// Intent (branch databases): template_source on MySQL and MariaDB.
 func TestMySQLTemplateSource(t *testing.T) {
 	conn, o := disposableMySQL(t)
 	ctx := context.Background()
@@ -354,21 +434,44 @@ func TestMySQLTemplateSource(t *testing.T) {
 	}
 }
 
-// Intent: v0.3 plan part 2, "append STRATEGY = FILE_COPY when file_copy_method = clone" on PostgreSQL 18.
+type statements []string
+
+func (s *statements) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	*s = append(*s, data.SQL)
+	return ctx
+}
+
+func (*statements) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// Intent (PostgreSQL 18): databases are created with STRATEGY = FILE_COPY when file_copy_method = clone.
 func TestPostgres18FileCopyClone(t *testing.T) {
 	admin, o := postgresAt(t, "ARBOVEIL_TEST_POSTGRES_18")
 	ctx := context.Background()
 	port := o.MainEnv["DB_PORT"]
 	// pgx sends an unknown DSN parameter as a session setting, so only these connections clone.
 	o.Config.DSN = fmt.Sprintf("postgres://postgres@127.0.0.1:%s/%s?sslmode=disable&file_copy_method=clone", port, o.MainEnv["DB_DATABASE"])
-	clone := openDB(t, "pgx", fmt.Sprintf("postgres://postgres@127.0.0.1:%s/postgres?sslmode=disable&file_copy_method=clone", port))
-	conn, err := clone.Conn(ctx)
+	cfg, err := pgx.ParseConfig(fmt.Sprintf("postgres://postgres@127.0.0.1:%s/postgres?sslmode=disable&file_copy_method=clone", port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent statements
+	cfg.Tracer = &sent
+	traced := stdlib.OpenDB(*cfg)
+	t.Cleanup(func() { traced.Close() })
+	conn, err := traced.Conn(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	if clause := fileCopyClause(ctx, conn); clause != " STRATEGY = FILE_COPY" {
-		t.Fatalf("clause = %q", clause)
+	name := o.MainEnv["DB_DATABASE"] + "_av_cloned"
+	t.Cleanup(func() { _, _ = admin.Exec(fmt.Sprintf(`DROP DATABASE IF EXISTS "%s" WITH (FORCE)`, name)) })
+	if err := createDatabase(ctx, conn, name, ""); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(sent, func(q string) bool {
+		return strings.HasPrefix(q, "CREATE DATABASE") && strings.Contains(q, "STRATEGY = FILE_COPY")
+	}) {
+		t.Fatalf("statements sent: %q", sent)
 	}
 	res, err := Provision(ctx, o, false)
 	if err != nil {

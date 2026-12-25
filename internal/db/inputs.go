@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 )
 
 // schemaSources are where the common migration tools keep what shapes a database.
@@ -27,6 +28,38 @@ func generated(name string) bool {
 	return false
 }
 
+// commandWords splits a command at unquoted spaces, so a quoted script path stays whole. Backslashes are
+// left alone: Windows paths use them.
+func commandWords(command string) []string {
+	var words []string
+	var word strings.Builder
+	var quote rune
+	for _, r := range command + " " {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			} else {
+				word.WriteRune(r)
+			}
+		case r == '"' || r == '\'':
+			quote = r
+		case unicode.IsSpace(r):
+			if word.Len() > 0 {
+				words = append(words, word.String())
+				word.Reset()
+			}
+		default:
+			word.WriteRune(r)
+		}
+	}
+	// An unclosed quote still names what follows it.
+	if word.Len() > 0 {
+		words = append(words, strings.TrimSpace(word.String()))
+	}
+	return words
+}
+
 // inputHash identifies the database one worktree's files and settings would build. Paths are relative,
 // so worktrees with identical inputs share a template.
 func inputHash(o Options) ([32]byte, error) {
@@ -34,9 +67,8 @@ func inputHash(o Options) ([32]byte, error) {
 	h := sha256.New()
 	fmt.Fprintf(h, "%q %q %q", o.Config.MigrateCmd, o.Config.EnvKey, o.Config.TemplateSource)
 	sources := append(append([]string{}, schemaSources...), o.Config.SchemaPaths...)
-	for _, arg := range strings.Fields(o.Config.MigrateCmd) {
-		path := strings.Trim(arg, `"'`)
-		if filepath.IsLocal(path) && filepath.Ext(path) != "" && !strings.HasPrefix(path, "-") && !generated(path) {
+	for _, path := range commandWords(o.Config.MigrateCmd) {
+		if filepath.IsLocal(path) && !strings.HasPrefix(path, "-") && !generated(path) {
 			if info, e := os.Lstat(filepath.Join(o.WorktreeRoot, path)); e == nil && !info.IsDir() {
 				sources = append(sources, path)
 			}

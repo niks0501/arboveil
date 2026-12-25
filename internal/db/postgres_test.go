@@ -61,6 +61,7 @@ func postgresAt(t *testing.T, variable string) (*sql.DB, Options) {
 		WorktreeRoot: wt,
 		Project:      "shop",
 		Slug:         "checkout",
+		Ledger:       memoryLedger{},
 	}
 	return admin, withHelper(opts, "pgx")
 }
@@ -120,6 +121,38 @@ func TestPostgresPgTemplateProvisionResetDrop(t *testing.T) {
 		t.Fatal("expected template and clone databases after provision")
 	}
 	requireSeededClone(wantClone)
+
+	// An identical worktree reuses the template; one edited migration means another.
+	twin := o
+	twin.Slug, twin.WorktreeRoot = "twin", t.TempDir()
+	writeFile(t, twin.WorktreeRoot, widgetsMigrationPath, widgetsMigrationSQL)
+	same, err := Provision(ctx, twin, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, twin.WorktreeRoot, widgetsMigrationPath, widgetsMigrationSQL+";CREATE TABLE extra (id int)")
+	edited, err := Provision(ctx, twin, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, name := range []string{same.DBName, edited.TemplateDB} {
+			if _, e := admin.Exec(fmt.Sprintf(`DROP DATABASE IF EXISTS "%s" WITH (FORCE)`, name)); e != nil {
+				t.Error(e)
+			}
+		}
+	})
+	if same.TemplateDB != tplDB || edited.TemplateDB == tplDB {
+		t.Fatalf("templates: first %q, identical %q, edited %q", tplDB, same.TemplateDB, edited.TemplateDB)
+	}
+	// A reused clone was not made from anything, so it must not claim a template.
+	reused, err := Provision(ctx, o, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reused.TemplateDB != "" || reused.Rebuilt {
+		t.Fatalf("reused clone reported %+v", reused)
+	}
 
 	// Write a marker into the clone and keep a connection open through the reset, so the reset
 	// must terminate it before dropping the database.

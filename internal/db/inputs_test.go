@@ -19,11 +19,11 @@ func writeFile(t *testing.T, root, rel, body string) {
 	}
 }
 
-// Intent: v0.3 plan part 2, "template hashing ... on WorktreeRoot": the listed sources of the worktree
-// change the template, and nothing else does.
+// Intent (template hashing): the listed sources and local scripts of the worktree change the template,
+// and nothing else does.
 func TestInputHashFollowsWorktreeSchema(t *testing.T) {
 	main, wt := t.TempDir(), t.TempDir()
-	o := Options{MainRepoRoot: main, WorktreeRoot: wt, Config: config.DatabaseConfig{MigrateCmd: "node scripts/migrate.js", SchemaPaths: []string{"sql"}}}
+	o := Options{MainRepoRoot: main, WorktreeRoot: wt, Config: config.DatabaseConfig{MigrateCmd: `node scripts/migrate.js && sh scripts/apply "my scripts/run.js"`, SchemaPaths: []string{"sql"}}}
 	hash := func() [32]byte {
 		t.Helper()
 		h, err := inputHash(o)
@@ -35,7 +35,7 @@ func TestInputHashFollowsWorktreeSchema(t *testing.T) {
 	last := hash()
 	for _, rel := range []string{
 		"database/migrations/1.sql", "migrations/1.sql", "prisma/schema.prisma", "drizzle/0.sql", "alembic/versions/a.py",
-		"db/migrate/1.rb", "db/schema.rb", "db/structure.sql", "supabase/migrations/1.sql", "sql/custom.sql", "scripts/migrate.js",
+		"db/migrate/1.rb", "db/schema.rb", "db/structure.sql", "supabase/migrations/1.sql", "sql/custom.sql", "scripts/migrate.js", "scripts/apply", "my scripts/run.js",
 	} {
 		writeFile(t, wt, rel, "one")
 		if next := hash(); next == last {
@@ -56,7 +56,7 @@ func TestInputHashFollowsWorktreeSchema(t *testing.T) {
 	}
 }
 
-// Intent: v0.3 plan part 2, SQLite URIs: the golden file is found from a URI in the env file.
+// Intent (SQLite URIs): the golden file is found from a URI in the env file.
 func TestResolveSQLiteGoldenPathFromURIs(t *testing.T) {
 	cases := []struct{ value, file, extra string }{
 		{"file:./store.db", "store.db", ""},
@@ -75,5 +75,19 @@ func TestResolveSQLiteGoldenPathFromURIs(t *testing.T) {
 		if want := filepath.Join(root, filepath.FromSlash(c.file)); got != want {
 			t.Errorf("golden for %q = %q, want %q", c.value, got, want)
 		}
+	}
+}
+
+// Intent (verified targets): the server and database recorded are the ones libpq would reach, which the
+// query may name over the URL's own.
+func TestPostgresEndpointAndBaseFollowQueryOverrides(t *testing.T) {
+	o := Options{Project: "shop", Config: config.DatabaseConfig{Mode: "pg-template", DSN: "postgres://u@127.0.0.1:5432/shop?host=127.0.0.2&port=6000&dbname=other"}}
+	endpoint, err := Endpoint(o)
+	if err != nil || endpoint != "127.0.0.2:6000" {
+		t.Fatalf("endpoint = %q, %v", endpoint, err)
+	}
+	base, err := BaseName(o)
+	if err != nil || base != "other" {
+		t.Fatalf("base = %q, %v", base, err)
 	}
 }

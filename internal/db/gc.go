@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/niks0501/arboveil/internal/aperr"
+	"github.com/niks0501/arboveil/internal/envfile"
 )
 
 // BaseName is the main database whose name every derived database of o starts from.
@@ -23,9 +24,11 @@ func BaseName(o Options) (string, error) {
 	return base, err
 }
 
-// Derived is a template or staging database found on a server.
+// Derived is a database on a server that is named like a template or staging build. The name does not
+// show who created it; the ledger does.
 type Derived struct {
 	Name     string
+	Identity string
 	Template bool
 }
 
@@ -55,27 +58,28 @@ func ListDerived(ctx context.Context, o Options) ([]Derived, error) {
 		return nil, err
 	}
 	defer conn.Close()
-	rows, err := conn.QueryContext(ctx, `SELECT datname FROM pg_database ORDER BY datname`)
+	rows, err := conn.QueryContext(ctx, `SELECT datname, oid::text FROM pg_database ORDER BY datname`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []Derived
 	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
+		var name, identity string
+		if err := rows.Scan(&name, &identity); err != nil {
 			return nil, err
 		}
 		if m := pattern.FindStringSubmatch(name); m != nil && name != base {
-			out = append(out, Derived{Name: name, Template: m[1] == "tpl"})
+			out = append(out, Derived{Name: name, Identity: identity, Template: m[1] == "tpl"})
 		}
 	}
 	return out, rows.Err()
 }
 
-// DropDerived drops a template or staging database nothing is using, and says why when one is in use.
-// With dryRun it only answers that.
-func DropDerived(ctx context.Context, o Options, name string, dryRun bool) (busy string, err error) {
+// DropDerived drops a recorded template or staging database nothing is using, and says why when it does
+// not. unused is asked again under the database's lock. With dryRun it only answers.
+func DropDerived(ctx context.Context, o Options, found Derived, unused func() (bool, error), dryRun bool) (busy string, err error) {
+	name := found.Name
 	if err := assertValidIdent(name); err != nil {
 		return "", err
 	}
@@ -107,6 +111,16 @@ func DropDerived(ctx context.Context, o Options, name string, dryRun bool) (busy
 	defer func() {
 		_, _ = conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock($1)`, lockID)
 	}()
+	identity, there, err := pgIdentity(ctx, conn, name)
+	if err != nil || !there {
+		return "it is no longer there", err
+	}
+	if ok, err := o.owns(name, identity); err != nil || !ok {
+		return "arboveil has no record of creating it", err
+	}
+	if ok, err := unused(); err != nil || !ok {
+		return "a worktree has used it since", err
+	}
 	var sessions int
 	if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = $1`, name).Scan(&sessions); err != nil {
 		return "", err
@@ -121,18 +135,22 @@ func DropDerived(ctx context.Context, o Options, name string, dryRun bool) (busy
 	return "", err
 }
 
-// Exists reports whether a MySQL database is there.
-func Exists(ctx context.Context, o Options, name string) (bool, error) {
+// SpareState reports whether a MySQL database is there and whether it or its shadow has sessions. An
+// error means neither can be told, so the caller leaves it.
+func SpareState(ctx context.Context, o Options, name string) (found, busy bool, err error) {
 	dsn, _, err := mysqlAdminDSN(o)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	conn, err := sql.Open("mysql", dsn)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	defer conn.Close()
-	var count int
-	err = conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = ?`, name).Scan(&count)
-	return count > 0, err
+	if found, err = mysqlExists(ctx, conn, name); err != nil || !found {
+		return found, false, err
+	}
+	var sessions int
+	err = conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM INFORMATION_SCHEMA.PROCESSLIST WHERE DB IN (?,?) AND ID <> CONNECTION_ID()`, name, envfile.ShadowName(name)).Scan(&sessions)
+	return true, sessions > 0, err
 }

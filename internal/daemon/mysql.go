@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/niks0501/arboveil/internal/config"
 	"github.com/niks0501/arboveil/internal/daemon/internal/state"
@@ -36,11 +37,16 @@ func (d *Daemon) restoreLease(o *db.Options, rec state.WorktreeRecord) error {
 	return nil
 }
 
-func ResetMySQL(ctx context.Context, home string, wt *gitwt.Info, cfg *config.Config) (*db.Result, error) {
+// ResetDatabase rebuilds a server database through the daemon, which holds the record of what arboveil
+// created and which templates leases use.
+func ResetDatabase(ctx context.Context, home string, wt *gitwt.Info, cfg *config.Config) (*db.Result, error) {
 	port, e := config.MachinePort(home, cfg.Proxy.Port)
 	if e != nil {
 		return nil, e
 	}
+	// Migrations can outlast the default request deadline.
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
 	var res db.Result
 	e = request(ctx, home, port, "/db/reset", hydrateRequest{Worktree: wt, Config: cfg, CallerEnv: os.Environ()}, &res)
 	return &res, e
@@ -48,8 +54,8 @@ func ResetMySQL(ctx context.Context, home string, wt *gitwt.Info, cfg *config.Co
 
 func (d *Daemon) handleReset(w http.ResponseWriter, r *http.Request) {
 	var req hydrateRequest
-	if json.NewDecoder(r.Body).Decode(&req) != nil || req.Worktree == nil || req.Config == nil || req.Config.Database.Mode != "mysql" || req.Worktree.IsMain || gitwt.PathEqual(req.Worktree.MainRepoPath, req.Worktree.WorktreePath) {
-		http.Error(w, "expected isolated MySQL checkout", 400)
+	if json.NewDecoder(r.Body).Decode(&req) != nil || req.Worktree == nil || req.Config == nil || req.Config.Database.Mode == "sqlite" || req.Config.Database.Mode == "none" || req.Worktree.IsMain || gitwt.PathEqual(req.Worktree.MainRepoPath, req.Worktree.WorktreePath) {
+		http.Error(w, "expected an isolated checkout with a server database", 400)
 		return
 	}
 	wt, cfg := req.Worktree, req.Config
@@ -66,8 +72,11 @@ func (d *Daemon) handleReset(w http.ResponseWriter, r *http.Request) {
 		d.failure(w, e)
 		return
 	}
-	if rec == nil || rec.DBName == "" || rec.Project != cfg.Project || rec.Slug != wt.Slug || config.DatabaseMode(rec.DBMode) != "mysql" || !gitwt.PathEqual(rec.MainRepoPath, wt.MainRepoPath) {
-		d.failure(w, fmt.Errorf("hydrate this worktree before resetting MySQL"))
+	mysql := cfg.Database.Mode == "mysql"
+	// A PostgreSQL reset also serves a worktree that was never hydrated.
+	leased := rec != nil && rec.DBName != ""
+	if mysql && !leased || leased && (rec.Project != cfg.Project || rec.Slug != wt.Slug || config.DatabaseMode(rec.DBMode) != cfg.Database.Mode || !gitwt.PathEqual(rec.MainRepoPath, wt.MainRepoPath)) {
+		d.failure(w, fmt.Errorf("hydrate this worktree before resetting its database"))
 		return
 	}
 	o := db.Options{
@@ -77,7 +86,13 @@ func (d *Daemon) handleReset(w http.ResponseWriter, r *http.Request) {
 		WorktreeEnv: envfile.Load(wt.WorktreePath, cfg.Env.Files, d.masker),
 		CallerEnv:   req.CallerEnv,
 	}
-	if e = d.restoreLease(&o, *rec); e != nil {
+	if mysql {
+		if e = d.restoreLease(&o, *rec); e != nil {
+			d.failure(w, e)
+			return
+		}
+	}
+	if e = d.own(&o); e != nil {
 		d.failure(w, e)
 		return
 	}
@@ -85,6 +100,16 @@ func (d *Daemon) handleReset(w http.ResponseWriter, r *http.Request) {
 	if e != nil {
 		d.failure(w, e)
 		return
+	}
+	if leased {
+		endpoint, e := db.Endpoint(o)
+		if e == nil {
+			e = d.pinTemplate(r.Context(), wt.WorktreePath, endpoint, res)
+		}
+		if e != nil {
+			d.failure(w, e)
+			return
+		}
 	}
 	writeJSON(w, 200, res)
 }

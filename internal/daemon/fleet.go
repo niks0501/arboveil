@@ -289,6 +289,9 @@ func (d *Daemon) drop(ctx context.Context, wt state.WorktreeRecord) error {
 	if e != nil {
 		return e
 	}
+	if e := d.own(&o); e != nil {
+		return e
+	}
 	if src.StandbySlug != "" && config.DatabaseMode(wt.DBMode) == "mysql" {
 		o.Slug = src.StandbySlug
 	}

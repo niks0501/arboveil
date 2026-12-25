@@ -367,7 +367,7 @@ func containsArg(args []ast.Expr, target ast.Expr) bool {
 }
 
 // Self-tests: synthetic trees prove the scanner rejects each bypass the
-// allowlists must not admit, and that the three real exempt files pass.
+// allowlists must not admit, and that the real exempt files pass.
 
 func writeTree(t *testing.T, files map[string]string) string {
 	t.Helper()

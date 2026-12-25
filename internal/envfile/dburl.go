@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/go-sql-driver/mysql"
@@ -77,12 +78,16 @@ func RewriteDatabaseURL(raw, newDBName string) (string, bool) {
 	if trimmed == "" || newDBName == "" {
 		return raw, false
 	}
-	if prefix, _, query, ok := splitSQLiteURL(trimmed); ok {
+	if prefix, old, query, ok := splitSQLiteURL(trimmed); ok {
 		if !filepath.IsAbs(newDBName) {
 			return raw, false
 		}
 		// A path may hold characters a URI reads as its query or an escape.
 		path := strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23").Replace(filepath.ToSlash(newDBName))
+		// file:///C:/x keeps its empty authority; without that slash the drive reads as a host.
+		if strings.HasSuffix(prefix, "//") && strings.HasPrefix(old, "/") && !strings.HasPrefix(path, "/") {
+			path = "/" + path
+		}
 		return prefix + path + query, true
 	}
 	if !strings.Contains(trimmed, "://") {
@@ -96,6 +101,13 @@ func RewriteDatabaseURL(raw, newDBName string) (string, bool) {
 		return raw, false
 	}
 	u.Path, u.RawPath = "/"+strings.TrimPrefix(newDBName, "/"), ""
+	// libpq lets a dbname parameter override the path.
+	if DatabaseFamily(u.Scheme) == "postgres" && u.Query().Has("dbname") {
+		u.RawQuery = strings.Join(slices.DeleteFunc(strings.Split(u.RawQuery, "&"), func(param string) bool {
+			key, _, _ := strings.Cut(param, "=")
+			return key == "dbname"
+		}), "&")
+	}
 	return u.String(), true
 }
 
@@ -131,7 +143,7 @@ func ShadowName(db string) string {
 	return name
 }
 
-var keywordDBName = regexp.MustCompile(`(^|\s)dbname=('[^']*'|\S+)`)
+var keywordDBName = regexp.MustCompile(`(^|\s)dbname\s*=\s*('[^']*'|\S+)`)
 
 // sameServer reports whether the shadow URL is on the server the worktree's database is on,
 // the only place a shadow database can be created for it.
@@ -164,8 +176,9 @@ func sameServer(shadow string, env map[string]string, envKey, mode string) bool 
 }
 
 // IsolatedDatabaseVars returns the variables present in env that must change to reach target instead.
+// main holds the main checkout's merged settings, which name the server a shadow URL is compared with.
 // env_key is left to the caller, which sets it even when it is absent.
-func IsolatedDatabaseVars(env map[string]string, envKey, mode, target string) map[string]string {
+func IsolatedDatabaseVars(env, main map[string]string, envKey, mode, target string) map[string]string {
 	out := map[string]string{}
 	for _, key := range DatabaseKeys {
 		value := env[key]
@@ -179,7 +192,7 @@ func IsolatedDatabaseVars(env map[string]string, envKey, mode, target string) ma
 			}
 		case key == "SHADOW_DATABASE_URL":
 			// Prisma empties this database, so it must never be the worktree's own.
-			if urlMatchesDBMode(value, mode) && (mode == "sqlite-backup" || sameServer(value, env, envKey, mode)) {
+			if urlMatchesDBMode(value, mode) && (mode == "sqlite-backup" || sameServer(value, main, envKey, mode)) {
 				if v, ok := RewriteDatabaseURL(value, ShadowName(target)); ok {
 					out[key] = v
 				}
@@ -192,6 +205,20 @@ func IsolatedDatabaseVars(env map[string]string, envKey, mode, target string) ma
 			if v, ok := rewriteGoose(value, mode, target); ok {
 				out[key] = v
 			}
+		}
+	}
+	return out
+}
+
+// ChildDatabaseVars returns what a process started for a worktree must be given so that nothing it
+// inherits still names the main database.
+func ChildDatabaseVars(env, main map[string]string, envKey, mode, target string) map[string]string {
+	out := IsolatedDatabaseVars(env, main, envKey, mode, target)
+	if v := env["DB_DATABASE"]; v != "" && envKey != "DB_DATABASE" {
+		if rewritten, ok := RewriteDatabaseURL(v, target); ok {
+			out["DB_DATABASE"] = rewritten
+		} else {
+			out["DB_DATABASE"] = target
 		}
 	}
 	return out
@@ -213,7 +240,12 @@ func rewriteGoose(value, mode, target string) (string, bool) {
 			return cfg.FormatDSN(), true
 		}
 	case "sqlite":
-		if !strings.ContainsAny(value, "=@") {
+		// The path may carry driver options after a ?.
+		path, query, found := strings.Cut(value, "?")
+		if !strings.ContainsAny(path, "=@") {
+			if found {
+				target += "?" + query
+			}
 			return target, true
 		}
 	}

@@ -34,7 +34,7 @@ import (
 )
 
 // protocol rises when an older daemon would carry out a request wrongly.
-const protocol = 1
+const protocol = 2
 
 // Meta is written to <ARBOVEIL_HOME>/daemon.json so CLI invocations locate and authenticate to the running daemon.
 type Meta struct {
@@ -285,10 +285,11 @@ func Start(opts Options) (*Daemon, error) {
 		return nil, err
 	}
 
+	// Set before serving: the first hydrate may refill a spare.
+	d.standbys.Record = d.recordSpare
 	go func() {
 		_ = d.controlSrv.Serve(controlLn)
 	}()
-	d.standbys.Record = d.recordSpare
 	go d.gcLoop()
 	if opts.IdleTimeout > 0 {
 		go d.idleLoop()
