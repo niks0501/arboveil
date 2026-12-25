@@ -1,0 +1,12 @@
+{
+  "id": "redis-isolation-per-server",
+  "category": "Changed",
+  "title": "Isolate Redis per server and drop the 15-worktree cap",
+  "impact": "More than 15 linked worktrees can hydrate. Databases 1 to 15 are shared out across projects per Redis server and only when the server reports one empty; other worktrees get a key prefix. Redis and queue URLs point at the worktree database, and clean and db reset empty it. Remote, TLS, unnamed and offline servers now get a prefix instead of a database number. Stop an older daemon after upgrading.",
+  "example": "Run arboveil hydrate --json in a linked worktree and read redis_mode and redis_db.",
+  "guide": "troubleshooting/",
+  "review": {
+    "limits": "Prefix mode isolates only apps that read a prefix, and clean does not delete prefixed keys. Flushing a database also deletes keys another app wrote there later. The hold for a running exec command ends if the daemon stops."
+  },
+  "paths": ["README.md", "docs/schemas/", "internal/", "site/src/agents.md", "site/src/troubleshooting.md", "site/automation/review.json"]
+}
