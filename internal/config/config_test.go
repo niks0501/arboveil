@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/niks0501/arboveil/internal/aperr"
 )
 
 // Verifies arboveil.toml v2 schema validation, topological service startup ordering, and cycle detection.
@@ -53,5 +55,28 @@ cmd = "node proxy.js"
 	cfg.Services["dbproxy"] = ServiceConfig{Cmd: "node proxy.js", DependsOn: []string{"vite"}}
 	if _, err := cfg.ServiceOrder(); err == nil || !strings.Contains(err.Error(), "CONFIG_SERVICE_CYCLE") {
 		t.Fatalf("expected CONFIG_SERVICE_CYCLE error, got %v", err)
+	}
+}
+
+// ARBO-161 part 6: hmr_paths is read per service, and an entry that would take
+// every request or never match is refused.
+func TestHMRPaths(t *testing.T) {
+	load := func(paths string) (*Config, error) {
+		dir := t.TempDir()
+		body := "version = 2\n[services.web]\ncmd = \"npm run dev\"\nhmr_paths = " + paths + "\n"
+		if err := os.WriteFile(filepath.Join(dir, ConfigFileName), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, _, err := Load(dir, dir, "")
+		return cfg, err
+	}
+	cfg, err := load(`["/docs/_next/webpack-hmr", "/live/"]`)
+	if err != nil || strings.Join(cfg.Services["web"].HMRPaths, " ") != "/docs/_next/webpack-hmr /live/" {
+		t.Fatalf("%+v %v", cfg, err)
+	}
+	for _, bad := range []string{`["/"]`, `["live"]`, `[""]`, `["/ws?token=1"]`} {
+		if _, err := load(bad); err == nil || aperr.From(err).Code != "CONFIG_INVALID_HMR_PATH" {
+			t.Errorf("hmr_paths = %s: %v", bad, err)
+		}
 	}
 }

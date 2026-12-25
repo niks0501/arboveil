@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -209,6 +210,7 @@ func (m *Manager) releasePort(port int) {
 
 // StartWorktree stops any prior services for the worktree, then launches all configured services
 // in topological dependency order inside a single Win32 Job Object / POSIX group set, waiting for readiness.
+// A lost port race restarts the whole stack once: every service was told its siblings' ports.
 func (m *Manager) StartWorktree(ctx context.Context, opts StartOptions) ([]ServiceStatus, error) {
 	if opts.Timeout <= 0 {
 		opts.Timeout = 30 * time.Second
@@ -224,9 +226,37 @@ func (m *Manager) StartWorktree(ctx context.Context, opts StartOptions) ([]Servi
 		return []ServiceStatus{}, nil
 	}
 
+	statuses, retry, err := m.startStack(ctx, opts, order)
+	if retry {
+		statuses, _, err = m.startStack(ctx, opts, order)
+	}
+	return statuses, err
+}
+
+// startStack makes one launch of every service, and says whether a failed one
+// is worth another on new ports.
+func (m *Manager) startStack(ctx context.Context, opts StartOptions, order []string) ([]ServiceStatus, bool, error) {
+	// Every port is chosen before the first launch, so that each service can be
+	// told where all the others will listen.
+	ports := make(map[string]int, len(order))
+	releaseAll := func() {
+		for _, p := range ports {
+			m.releasePort(p)
+		}
+	}
+	for _, name := range order {
+		port, err := m.allocateEphemeralPort()
+		if err != nil {
+			releaseAll()
+			return nil, false, aperr.Wrap(err, "EPHEMERAL_PORT_FAILED", err.Error(), "retry arboveil up --json")
+		}
+		ports[name] = port
+	}
+
 	job, err := newWorktreeJob()
 	if err != nil {
-		return nil, aperr.Wrap(err, "SUPERVISOR_JOB_FAILED", "failed to create OS process job object", "arboveil doctor --json")
+		releaseAll()
+		return nil, false, aperr.Wrap(err, "SUPERVISOR_JOB_FAILED", "failed to create OS process job object", "arboveil doctor --json")
 	}
 
 	grp := &worktreeGroup{
@@ -264,12 +294,13 @@ func (m *Manager) StartWorktree(ctx context.Context, opts StartOptions) ([]Servi
 	for _, wave := range waves {
 		var wg sync.WaitGroup
 		var first error
+		var retryable bool
 		var once sync.Once
 		for _, name := range wave {
 			wg.Go(func() {
-				_, err := m.startServiceWithRetry(ctx, grp, opts, name, opts.Config.Services[name], origin, serviceOrigins)
+				_, retry, err := m.launchAndProbe(ctx, grp, opts, name, opts.Config.Services[name], ports, origin, serviceOrigins)
 				if err != nil {
-					once.Do(func() { first = err; cancel() })
+					once.Do(func() { first, retryable = err, retry; cancel() })
 				}
 			})
 		}
@@ -279,40 +310,21 @@ func (m *Manager) StartWorktree(ctx context.Context, opts StartOptions) ([]Servi
 			// something may still run.
 			if err := m.StopWorktree(opts.WorktreeKey); err != nil {
 				stop := aperr.From(err)
-				return nil, aperr.Wrap(errors.Join(err, first), stop.Code, stop.Reason+"; after "+aperr.From(first).Reason, stop.FixCommand)
+				return nil, false, aperr.Wrap(errors.Join(err, first), stop.Code, stop.Reason+"; after "+aperr.From(first).Reason, stop.FixCommand)
 			}
-			return nil, first
+			// The stop released the ports of launched services. Releasing those
+			// again could free one another worktree has since reserved.
+			m.mu.Lock()
+			for name, port := range ports {
+				if grp.services[name] == nil {
+					delete(m.reservedPorts, port)
+				}
+			}
+			m.mu.Unlock()
+			return nil, retryable, first
 		}
 	}
-	return m.ServiceStatuses(opts.WorktreeKey), nil
-}
-
-func (m *Manager) startServiceWithRetry(
-	ctx context.Context,
-	grp *worktreeGroup,
-	opts StartOptions,
-	name string,
-	svcCfg config.ServiceConfig,
-	origin string,
-	serviceOrigins map[string]string,
-) (ServiceStatus, error) {
-	var lastErr error
-	for attempt := 0; attempt < 2; attempt++ {
-		port, err := m.allocateEphemeralPort()
-		if err != nil {
-			return ServiceStatus{}, aperr.Wrap(err, "EPHEMERAL_PORT_FAILED", err.Error(), "retry arboveil up --json")
-		}
-		st, retryable, err := m.launchAndProbe(ctx, grp, opts, name, svcCfg, port, origin, serviceOrigins)
-		if err == nil {
-			return st, nil
-		}
-		m.releasePort(port)
-		lastErr = err
-		if !retryable {
-			return ServiceStatus{}, err
-		}
-	}
-	return ServiceStatus{}, lastErr
+	return m.ServiceStatuses(opts.WorktreeKey), false, nil
 }
 
 // Orphan identifies a service process recorded by an earlier daemon.
@@ -323,7 +335,9 @@ type Orphan struct {
 
 // ServiceEnv is the environment one service runs with, over base. A port of
 // zero assigns none, so PORT is what base or the service's own env gives.
-func ServiceEnv(base map[string]string, svcCfg config.ServiceConfig, name, slug string, port int, origin string, serviceOrigins map[string]string) map[string]string {
+// siblingPorts holds the port of every service of a stack being launched, and
+// is nil otherwise.
+func ServiceEnv(base map[string]string, svcCfg config.ServiceConfig, name, slug string, port int, origin string, serviceOrigins map[string]string, siblingPorts map[string]int) map[string]string {
 	vars := make(map[string]string, len(base)+16)
 	for k, v := range base {
 		vars[k] = v
@@ -336,10 +350,21 @@ func ServiceEnv(base map[string]string, svcCfg config.ServiceConfig, name, slug 
 	vars["ARBOVEIL_SERVICE"] = name
 	vars["ARBOVEIL_ORIGIN"] = origin
 	vars["ARBOVEIL_SERVICE_ORIGIN"] = serviceOrigins[name]
-	for sName, sOrig := range serviceOrigins {
-		vars["SERVICE_ORIGIN_"+strings.ToUpper(strings.ReplaceAll(sName, "-", "_"))] = sOrig
+	// Sorted so that names differing only in case or "-" and "_" resolve the same way each launch.
+	// A browser sends the host of an Origin in lower case.
+	allowed := []string{strings.ToLower(origin)}
+	for _, sName := range slices.Sorted(maps.Keys(serviceOrigins)) {
+		sOrig := serviceOrigins[sName]
+		key := strings.ToUpper(strings.ReplaceAll(sName, "-", "_"))
+		vars["SERVICE_ORIGIN_"+key] = sOrig
 		vars["SERVICE_ORIGIN."+sName] = sOrig
+		allowed = append(allowed, strings.ToLower(sOrig))
+		if p := siblingPorts[sName]; p > 0 {
+			// An address, not a name: server-side clients may not resolve *.localhost.
+			vars["ARBOVEIL_INTERNAL_URL_"+key] = fmt.Sprintf("http://127.0.0.1:%d", p)
+		}
 	}
+	vars["ARBOVEIL_ALLOWED_ORIGINS"] = strings.Join(allowed, ",")
 	for k, v := range svcCfg.Env {
 		vars[k] = envfile.Interpolate(v, vars, nil)
 	}
@@ -362,11 +387,12 @@ func (m *Manager) launchAndProbe(
 	opts StartOptions,
 	name string,
 	svcCfg config.ServiceConfig,
-	port int,
+	ports map[string]int,
 	origin string,
 	serviceOrigins map[string]string,
 ) (ServiceStatus, bool, error) {
-	vars := ServiceEnv(opts.BaseEnv, svcCfg, name, opts.Slug, port, origin, serviceOrigins)
+	port := ports[name]
+	vars := ServiceEnv(opts.BaseEnv, svcCfg, name, opts.Slug, port, origin, serviceOrigins, ports)
 	expandedCmd := envfile.Interpolate(svcCfg.Cmd, vars, nil)
 	expandedReady := envfile.Interpolate(svcCfg.Ready, vars, nil)
 	workDir := ServiceDir(opts.WorktreePath, svcCfg)

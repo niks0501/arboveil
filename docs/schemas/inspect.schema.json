@@ -150,6 +150,10 @@
         "ready": { "type": "string" },
         "route": { "type": "string" },
         "hmr": { "type": "boolean" },
+        "hmr_paths": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
         "env": {
           "type": "object",
           "additionalProperties": { "type": "string" }

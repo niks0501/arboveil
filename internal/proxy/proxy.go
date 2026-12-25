@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -33,12 +34,13 @@ type StderrProvider interface {
 
 // ServiceTarget describes one upstream service route inside a worktree.
 type ServiceTarget struct {
-	Name    string
-	Port    int
-	Route   string
-	HMR     bool
-	Target  *url.URL
-	handler *httputil.ReverseProxy
+	Name     string
+	Port     int
+	Route    string
+	HMR      bool
+	HMRPaths []string
+	Target   *url.URL
+	handler  *httputil.ReverseProxy
 }
 
 // WorktreeRoutes holds all routing targets for a registered worktree.
@@ -64,6 +66,9 @@ type TraceEntry struct {
 	IsError         bool     `json:"is_error"`
 	ResponseSnippet string   `json:"response_snippet,omitempty"`
 	StderrLines     []string `json:"stderr_lines,omitempty"`
+	// Origin and CORSErrorHint are set only on a cross-origin request the browser is likely to have been refused.
+	Origin        string `json:"origin,omitempty"`
+	CORSErrorHint string `json:"cors_error_hint,omitempty"`
 }
 
 type traceRing struct {
@@ -210,7 +215,7 @@ func (s *Server) SetActivity(key string, a Activity) {
 }
 
 // SetServiceRoute registers or updates an upstream service port for a worktree.
-func (s *Server) SetServiceRoute(worktreeKey, project, slug, svcName string, port int, route string, hmr bool) {
+func (s *Server) SetServiceRoute(worktreeKey, project, slug, svcName string, port int, route string, hmr bool, hmrPaths ...string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	hostKey := strings.ToLower(slug + "." + project)
@@ -227,11 +232,12 @@ func (s *Server) SetServiceRoute(worktreeKey, project, slug, svcName string, por
 	s.byHostKey[hostKey] = wr
 	u, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))
 	wr.Services[strings.ToLower(svcName)] = ServiceTarget{
-		Name:   svcName,
-		Port:   port,
-		Route:  route,
-		HMR:    hmr,
-		Target: u, handler: s.upstream(u, slug, svcName, port),
+		Name:     svcName,
+		Port:     port,
+		Route:    route,
+		HMR:      hmr,
+		HMRPaths: hmrPaths,
+		Target:   u, handler: s.upstream(u, slug, svcName, port),
 	}
 	if _, ok := s.traces[worktreeKey]; !ok {
 		s.traces[worktreeKey] = &traceRing{}
@@ -302,6 +308,7 @@ func (s *Server) Traces(worktreeKey string, errorsOnly bool, limit int) []TraceE
 	// stderr on demand rather than delaying responses for the stderr pipe.
 	for i, e := range res {
 		res[i].Path = s.masker.ScrubRequestURIString(e.Path)
+		res[i].Origin = s.masker.Scrub(e.Origin)
 		if e.ResponseSnippet != "" {
 			res[i].ResponseSnippet = s.masker.Scrub(e.ResponseSnippet)
 		}
@@ -455,6 +462,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		snippet = s.masker.Scrub(strings.TrimSpace(crw.buf.String()))
 	}
 	if ring != nil {
+		origin, hint := s.corsHint(r, status, crw.Header())
 		ring.add(TraceEntry{
 			Timestamp:       start.UTC().Format(time.RFC3339Nano),
 			Worktree:        wtSlug,
@@ -466,6 +474,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			LatencyMS:       end.Sub(start).Milliseconds(),
 			IsError:         isErr,
 			ResponseSnippet: snippet,
+			Origin:          origin,
+			CORSErrorHint:   hint,
 		})
 	}
 }
@@ -476,8 +486,14 @@ func (s *Server) upstream(u *url.URL, wtSlug, svcName string, port int) *httputi
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(u)
 			pr.Out.Host = pr.In.Host
-			pr.Out.Header.Set("X-Forwarded-Host", pr.In.Host)
-			pr.Out.Header.Set("X-Forwarded-Proto", "http")
+			// ReverseProxy has already dropped the client's own X-Forwarded-For, -Host and -Proto.
+			pr.SetXForwarded()
+			// The port in the URL the client used, which a front forwarder may make differ from ours.
+			_, fwdPort, err := net.SplitHostPort(pr.In.Host)
+			if err != nil || fwdPort == "" {
+				fwdPort = "80"
+			}
+			pr.Out.Header.Set("X-Forwarded-Port", fwdPort)
 			pr.Out.Header.Set("X-Arboveil-Worktree", wtSlug)
 		},
 		// ReverseProxy flushes streaming and unknown-length responses immediately.
@@ -489,6 +505,20 @@ func (s *Server) upstream(u *url.URL, wtSlug, svcName string, port int) *httputi
 
 }
 
+// frameworkHMRPaths are the hot-reload endpoints of Next.js, webpack-dev-server and Phoenix LiveView.
+var frameworkHMRPaths = []string{
+	"/_next/webpack-hmr",
+	"/_next/hmr",
+	"/sockjs-node",
+	"/live/websocket",
+	"/phoenix/live_reload/socket",
+}
+
+// underPath reports whether path is prefix or lies below it, by whole segments.
+func underPath(path, prefix string) bool {
+	return path == prefix || strings.HasPrefix(path, prefix+"/")
+}
+
 func selectTarget(wr *WorktreeRoutes, sub string, r *http.Request) (ServiceTarget, bool) {
 	if sub != "" {
 		t, ok := wr.Services[strings.ToLower(sub)]
@@ -498,20 +528,36 @@ func selectTarget(wr *WorktreeRoutes, sub string, r *http.Request) (ServiceTarge
 		return ServiceTarget{}, false
 	}
 
-	// Route Vite HMR WebSocket upgrades and Vite asset paths directly to an HMR-enabled service.
-	isWS := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
-	isVitePath := strings.HasPrefix(r.URL.Path, "/@vite") ||
-		strings.HasPrefix(r.URL.Path, "/__vite") ||
-		strings.HasPrefix(r.URL.Path, "/@fs/") ||
-		strings.HasPrefix(r.URL.Path, "/@react-refresh")
-
 	names := make([]string, 0, len(wr.Services))
 	for k := range wr.Services {
 		names = append(names, k)
 	}
 	sort.Strings(names)
 
-	if isWS || isVitePath {
+	// A configured hmr_paths prefix is the user's own answer, so it beats every
+	// guess below. The longest wins, then the alphabetically first service.
+	var claimed ServiceTarget
+	claimedLen := 0
+	for _, name := range names {
+		for _, p := range wr.Services[name].HMRPaths {
+			if p = strings.TrimRight(p, "/"); len(p) > claimedLen && underPath(r.URL.Path, p) {
+				claimed, claimedLen = wr.Services[name], len(p)
+			}
+		}
+	}
+	if claimedLen > 0 {
+		return claimed, true
+	}
+
+	// Route WebSocket upgrades, Vite asset paths and known framework HMR paths to an HMR-enabled service.
+	isWS := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+	isHMRPath := strings.HasPrefix(r.URL.Path, "/@vite") ||
+		strings.HasPrefix(r.URL.Path, "/__vite") ||
+		strings.HasPrefix(r.URL.Path, "/@fs/") ||
+		strings.HasPrefix(r.URL.Path, "/@react-refresh") ||
+		slices.ContainsFunc(frameworkHMRPaths, func(p string) bool { return underPath(r.URL.Path, p) })
+
+	if isWS || isHMRPath {
 		// Sorted so several HMR services resolve to the alphabetically first one,
 		// matching the supervisor's public/hot writer. Explicit subdomains bypass this.
 		for _, name := range names {
@@ -538,7 +584,7 @@ func selectTarget(wr *WorktreeRoutes, sub string, r *http.Request) (ServiceTarge
 			continue
 		}
 		prefix := strings.TrimRight(t.Route, "/")
-		if r.URL.Path == prefix || strings.HasPrefix(r.URL.Path, prefix+"/") {
+		if underPath(r.URL.Path, prefix) {
 			if len(prefix) > bestLen {
 				best = t
 				bestLen = len(prefix)

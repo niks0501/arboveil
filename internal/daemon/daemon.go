@@ -489,7 +489,7 @@ func (d *Daemon) start(ctx context.Context, session *session, h *Hydration, opts
 		d.arm(session, h, opts)
 	}
 	for _, st := range statuses {
-		d.proxySrv.SetServiceRoute(wtKey, h.Config.Project, h.Worktree.Slug, st.Name, st.Port, st.Route, st.HMR)
+		d.proxySrv.SetServiceRoute(wtKey, h.Config.Project, h.Worktree.Slug, st.Name, st.Port, st.Route, st.HMR, h.Config.Services[st.Name].HMRPaths...)
 		if e := d.store.UpsertService(state.ServiceRecord{
 			WorktreePath: wtKey,
 			Name:         st.Name,

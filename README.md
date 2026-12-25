@@ -217,6 +217,31 @@ storage_isolate = true
 block_live_keys = true
 ```
 
+## Hot reload, service URLs and CORS
+
+On a worktree's own host, `<worktree>.<project>.localhost`, WebSocket upgrades and the hot-reload paths of Vite, Next.js (`/_next/webpack-hmr`, `/_next/hmr`), webpack-dev-server (`/sockjs-node`) and Phoenix LiveView (`/live/websocket`, `/phoenix/live_reload/socket`) go to the service with `hmr = true`; with several, the alphabetically first. When a path belongs elsewhere, such as under a base path or to a second framework, name it on its service:
+
+```toml
+[services.web]
+cmd = "npm run dev"
+hmr_paths = ["/docs/_next/webpack-hmr", "/live"]
+```
+
+A listed prefix matches whole path segments and beats every other rule, `hmr` and `route` included. The longest match wins, then the alphabetically first service. A `<service>.<worktree>.<project>.localhost` host always reaches that service.
+
+The proxy sends `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Port` and `X-Forwarded-Proto`, replacing what the client sent.
+
+Each service started by `up` also gets:
+
+| Variable | Value |
+| --- | --- |
+| `ARBOVEIL_INTERNAL_URL_<SERVICE>` | `http://127.0.0.1:<port>` for each service in the worktree, for server-side calls that need no DNS. The name is upper case, with `-` as `_`. |
+| `ARBOVEIL_ALLOWED_ORIGINS` | The worktree's origin and each service's origin, comma-separated, for the app's CORS or trusted-origin setting. |
+
+Internal URLs exist only for the services of a running stack, not in `[env.rewrite]`, `.env` or `exec`. They reach a service directly, so such calls are not traced and do not keep a preview awake.
+
+Arboveil never changes CORS headers. When a cross-origin request gets a 403 or 405, or a preflight gets no `Access-Control-Allow-Origin`, its `trace` entry adds `origin` and `cors_error_hint`. A preflight answered with a success status is not an error, so look for it without `--errors`.
+
 ## Redis isolation
 
 With `redis_isolate = true`, each linked worktree is kept apart on the server the main environment names with a Redis URL or `REDIS_HOST`. The main checkout is never rewritten. `redis_mode` picks how:

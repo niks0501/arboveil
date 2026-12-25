@@ -114,7 +114,9 @@ func (r *Runner) cmdDoctor(ctx context.Context, args []string) error {
 	} else {
 		proxyPort = port
 	}
+	servingPort := 0
 	if _, health, err := daemon.Connect(r.HomeDir); err == nil {
+		servingPort = health.ProxyPort
 		checks = append(checks, checkItem{Name: "daemon_proxy", Status: "ok", Message: fmt.Sprintf("daemon pid %d serving *.localhost on :%d", health.PID, health.ProxyPort)})
 	} else {
 		ln, lerr := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", proxyPort))
@@ -155,17 +157,9 @@ func (r *Runner) cmdDoctor(ctx context.Context, args []string) error {
 		check("database", e, errors.Is(e, os.ErrNotExist) && cfg.Database.GoldenPath == "", "database responded", "check database connection or golden file")
 	}
 	lookup, cancel := context.WithTimeout(ctx, time.Second)
-	ips, e := net.DefaultResolver.LookupIPAddr(lookup, "arboveil-probe.localhost")
+	e := probeLocalhost(lookup, net.DefaultResolver.LookupIPAddr, loopbackReach(servingPort, proxyPort))
 	cancel()
-	if len(ips) == 0 {
-		e = errors.New("unresolved")
-	}
-	for _, ip := range ips {
-		if !ip.IP.IsLoopback() {
-			e = errors.New("not loopback")
-		}
-	}
-	check("wildcard_localhost", e, true, "wildcard resolves to loopback", "use a browser with localhost support or configure wildcard DNS")
+	check("wildcard_localhost", e, true, "wildcard resolves to loopback", "use a browser with localhost support, configure wildcard DNS, or free the proxy port on 127.0.0.1 and ::1")
 	// Check live-key warnings (all values strictly masked!)
 	var liveWarnings []redact.LiveKeyFinding
 	if wt != nil {
