@@ -398,7 +398,7 @@ Run `arboveil doctor --parallel --json` in the affected checkout before starting
 
 Older binaries may silently ignore the flag. Look for `parallel_config`: absent means unsupported or unknown, `warn` means diagnosis unavailable, and `ok` means only that the static review ran. Check the rest of the report separately. Intentional sharing can trigger warnings. Opaque scripts (including those reading `process.env.PORT`), shell expansion, regex probes and filesystem links remain unverified. No result proves isolation or authorizes bypass.
 
-The port and directory checks read only settings already loaded, plus the root Compose file. The migration checks also ask Git which files each checkout changed and read Alembic revision files in those migration directories. None of them starts services, probes endpoints, writes files or applies fixes. Normal doctor still runs, including local tool, network and configured database probes and a temporary linked write. A passing run can reset open project breakers even with warnings. Existing failures still exit 1.
+The port and directory checks read only settings already loaded, and the Compose checks read only the root Compose file. The migration checks also ask Git which files each checkout changed and read Alembic revision files in those migration directories. None of them starts services, probes endpoints, writes files or applies fixes. Normal doctor still runs, including local tool, network and configured database probes and a temporary linked write. A passing run can reset open project breakers even with warnings. Existing failures still exit 1.
 
 ### Shared proxy settings
 
