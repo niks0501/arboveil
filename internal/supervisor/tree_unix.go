@@ -427,8 +427,10 @@ func (m *members) holds(all []procInfo) bool {
 // not. It replaces all when that listing missed what shows the group is ours.
 // The caller holds mu.
 func (m *members) claim(all *[]procInfo) (bool, error) {
+	// Whatever a listing shows: the leader may have forked and ended since.
 	if m.unreaped {
 		m.record(*all)
+		return true, nil
 	}
 	if m.holds(*all) {
 		return true, nil
@@ -440,9 +442,6 @@ func (m *members) claim(all *[]procInfo) (bool, error) {
 			return false, err
 		}
 		*all = now
-		if m.unreaped {
-			m.record(now)
-		}
 		if m.holds(now) {
 			return true, nil
 		}
@@ -450,12 +449,10 @@ func (m *members) claim(all *[]procInfo) (bool, error) {
 	if err := m.unreadable(); err != nil {
 		return false, err
 	}
-	if !m.unreaped {
-		if m.unlisted && m.group > 1 && syscall.Kill(-m.group, 0) == nil {
-			return false, fmt.Errorf("process group %d: what its command left there was never listed", m.group)
-		}
-		m.group = 0
+	if m.unlisted && m.group > 1 && syscall.Kill(-m.group, 0) == nil {
+		return false, fmt.Errorf("process group %d: what its command left there was never listed", m.group)
 	}
+	m.group = 0
 	return false, nil
 }
 
@@ -503,8 +500,8 @@ func (m *members) record(all []procInfo) {
 	}
 }
 
-// send signals the group by its number only when a member found to be ours is
-// read in it just before. The caller holds mu.
+// send signals the group by its number only while the leader is unreaped, or
+// when a member found to be ours is read in it just before. The caller holds mu.
 func (m *members) send(s syscall.Signal) (sent bool, err error) {
 	if m.group <= 1 {
 		return false, nil
@@ -518,7 +515,7 @@ func (m *members) send(s syscall.Signal) (sent bool, err error) {
 		}
 		return err == nil && identity != "" && p.identity == identity && p.pgid == m.group
 	}
-	ours := in(m.root.pid, m.root.identity)
+	ours := m.unreaped || in(m.root.pid, m.root.identity)
 	for pid, identity := range m.known {
 		if ours {
 			break

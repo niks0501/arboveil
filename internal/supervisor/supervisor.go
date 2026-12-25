@@ -740,8 +740,9 @@ func RunBackground(ctx context.Context, command, dir string, env []string) error
 // StillRunning is a migration whose tree could not be stopped. What it uses
 // must not be removed until Stop succeeds.
 type StillRunning struct {
-	job *WorktreeJob
-	err error
+	job    *WorktreeJob
+	exited <-chan struct{}
+	err    error
 }
 
 func (e *StillRunning) Error() string {
@@ -750,8 +751,18 @@ func (e *StillRunning) Error() string {
 
 func (e *StillRunning) Unwrap() error { return e.err }
 
-// Stop tries again to end the tree.
-func (e *StillRunning) Stop() error { return e.job.Terminate() }
+func (e *StillRunning) Stop() error {
+	if err := e.job.Terminate(); err != nil {
+		return err
+	}
+	// A job closed by an earlier try succeeds without showing anything exited.
+	select {
+	case <-e.exited:
+		return nil
+	case <-time.After(time.Second):
+		return errors.New("its shell did not exit")
+	}
+}
 
 // stopBackground ends a migration's tree, saying if some of it may still run.
 // It does not wait without limit: a stop that failed may have signalled nothing.
@@ -769,7 +780,7 @@ func stopBackground(job *WorktreeJob, proc *managedProcess) error {
 		err = errors.Join(err, errors.New("its shell did not exit"))
 	}
 	if err != nil {
-		return &StillRunning{job, err}
+		return &StillRunning{job, proc.Done(), err}
 	}
 	return nil
 }

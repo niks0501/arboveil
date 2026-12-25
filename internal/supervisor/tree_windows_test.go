@@ -7,9 +7,11 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -106,19 +108,64 @@ func TestStopReportsAMemberItCannotInspect(t *testing.T) {
 	}
 }
 
-// Task intent: a job that cannot be listed may hold a daemon, so it is not
-// ended atomically, and the stop is reported incomplete.
+// Task intent: a job that cannot be listed may hold a daemon, so cancelling
+// does not end what is in it atomically, and is reported incomplete.
 func TestStopSparesAJobItCannotList(t *testing.T) {
 	job, err := newWorktreeJob()
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = job.Terminate() })
+	member := exec.Command("ping", "-n", "60", "127.0.0.1")
+	if err := member.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	t.Cleanup(func() { _ = member.Process.Kill(); <-ended })
+	var assigned error
+	err = member.Process.WithHandle(func(h uintptr) {
+		assigned = windows.AssignProcessToJobObject(job.handle, windows.Handle(h))
+	})
+	go func() { _ = member.Wait(); close(ended) }()
+	if err != nil || assigned != nil {
+		t.Fatal(err, assigned)
+	}
 	unlisted := errors.New("the job cannot be listed")
 	listJob = func(windows.Handle) ([]uint32, error) { return nil, unlisted }
 	t.Cleanup(func() { listJob = jobPIDs })
-	spared, err := stopAllButDaemons(job, 0)
-	if !spared || !errors.Is(err, unlisted) {
-		t.Fatalf("spared %v, %v", spared, err)
+	if err := (&Tree{job: job}).Kill(); !errors.Is(err, unlisted) {
+		t.Fatalf("got %v", err)
+	}
+	select {
+	case <-ended:
+		t.Fatal("a member of a job that could not be listed was stopped")
+	case <-time.After(time.Second):
+	}
+}
+
+// Task intent: a standby migration that fails to launch leaves no job handle
+// open in the daemon.
+func TestRunBackgroundClosesTheJobOfAFailedLaunch(t *testing.T) {
+	count := windows.NewLazySystemDLL("kernel32.dll").NewProc("GetProcessHandleCount")
+	handles := func() int {
+		var n uint32
+		if ok, _, err := count.Call(uintptr(windows.CurrentProcess()), uintptr(unsafe.Pointer(&n))); ok == 0 {
+			t.Fatal(err)
+		}
+		return int(n)
+	}
+	missing := filepath.Join(t.TempDir(), "missing")
+	launch := func() {
+		if err := RunBackground(t.Context(), "exit 0", missing, os.Environ()); err == nil {
+			t.Fatal("launched in a missing directory")
+		}
+	}
+	launch()
+	before := handles()
+	for range 200 {
+		launch()
+	}
+	if grew := handles() - before; grew >= 100 {
+		t.Fatalf("200 failed launches left %d handles open", grew)
 	}
 }

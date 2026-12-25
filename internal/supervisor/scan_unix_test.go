@@ -5,7 +5,9 @@ package supervisor
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -112,6 +114,47 @@ func TestJobKeepsAGroupWhoseShellIsNotReaped(t *testing.T) {
 	}
 }
 
+// Task intent: a shell that forks and ends after it was listed does not hide
+// what it left, while its exit is yet to be recorded.
+func TestJobStopsWhatAListedShellLeftAsItEnded(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "child")
+	cmd := exec.Command("sh", "-c", `read go; sleep 30 >/dev/null 2>&1 & echo $! >"$CHILD"`)
+	cmd.Env = append(os.Environ(), "CHILD="+name)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stdin.Close(); _ = cmd.Wait() })
+	shell := cmd.Process.Pid
+	job := &WorktreeJob{}
+	job.addPGID(shell, ProcessIdentity(shell))
+	job.groups[shell].unreaped = true
+	listed, err := listProcesses()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(stdin, "\n"); err != nil {
+		t.Fatal(err)
+	}
+	awaitExit(shell)
+	b, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	if pid <= 1 {
+		t.Fatalf("child %q", b)
+	}
+	if sent, err := job.signalGroup(listed, shell, syscall.SIGKILL); !sent || err != nil {
+		t.Fatalf("signalled %v, %v", sent, err)
+	}
+	gone(t, pid)
+}
+
 // Task intent: a process forked while a listing was read, and so left out of
 // it, is still stopped.
 func TestJobStopsWhatAStaleListingMissed(t *testing.T) {
@@ -202,7 +245,6 @@ func TestRunBackgroundCancelsWithoutAListing(t *testing.T) {
 	}
 }
 
-// gone waits for pid to end.
 func gone(t *testing.T, pid int) {
 	t.Helper()
 	for deadline := time.Now().Add(5 * time.Second); ProcessIdentity(pid) != ""; time.Sleep(20 * time.Millisecond) {

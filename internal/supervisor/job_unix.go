@@ -124,7 +124,6 @@ func (j *WorktreeJob) Terminate() error {
 
 type managedProcess struct {
 	job      *WorktreeJob
-	cmd      *exec.Cmd
 	pid      int
 	identity string
 	stdoutR  io.ReadCloser
@@ -164,7 +163,6 @@ func startManagedProcess(job *WorktreeJob, command, dir string, env []string) (*
 
 	mp := &managedProcess{
 		job:      job,
-		cmd:      cmd,
 		pid:      pid,
 		identity: started.identity,
 		stdoutR:  stdoutR,

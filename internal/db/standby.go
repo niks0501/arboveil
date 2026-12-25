@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/supervisor"
 )
 
@@ -29,7 +30,17 @@ type Standbys struct {
 	active   map[*slot]struct{}
 	closed   bool
 	// unstopped keeps, by worktree, the migrations that could not be stopped.
-	unstopped map[string][]*supervisor.StillRunning
+	unstopped map[string][]*stuck
+}
+
+// stuck is a migration that could not be stopped, with what disposes of the
+// spare it was building.
+type stuck struct {
+	project project
+	stop    func() error
+	dispose func()
+	mu      sync.Mutex // one try at a time
+	stopped bool
 }
 type project struct{ root, name string }
 type slot struct {
@@ -128,7 +139,8 @@ func (p *Standbys) Refill(ctx context.Context, o Options) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.closed {
+	// A project keeps one spare, and an unstopped migration still holds one.
+	if p.closed || p.holdsUnstopped(key) {
 		return
 	}
 	if p.projects == nil {
@@ -155,28 +167,40 @@ func (p *Standbys) Refill(ctx context.Context, o Options) {
 			close(s.done)
 			p.mu.Unlock()
 		}()
-		if old != nil && old.ready != nil {
-			old.ready.drop()
+		if old != nil {
+			// The cancelled build says only as it ends whether it stopped.
+			<-old.done
+			if old.ready != nil {
+				old.ready.drop()
+			}
+			p.mu.Lock()
+			blocked := p.holdsUnstopped(key)
+			if blocked && p.projects[key] == s {
+				delete(p.projects, key)
+			}
+			p.mu.Unlock()
+			if blocked {
+				return
+			}
 		}
 		var id [12]byte
 		rand.Read(id[:])
 		o.Slug = "warm_" + hex.EncodeToString(id[:])
 		o.standby = true
+		name, _, _ := ResolveTarget(o)
 		res, err := provisionMySQL(build, o, false)
+		// What drops a spare outlives the request, without its environment.
+		kept := o
+		kept.WorktreeEnv = nil
+		kept.CallerEnv = nil
 		var running *supervisor.StillRunning
 		if errors.As(err, &running) {
-			p.mu.Lock()
-			if p.unstopped == nil {
-				p.unstopped = make(map[string][]*supervisor.StillRunning)
-			}
-			p.unstopped[s.root] = append(p.unstopped[s.root], running)
-			p.mu.Unlock()
+			left := &spare{opts: kept, name: name}
+			p.keep(s.root, &stuck{project: key, stop: running.Stop, dispose: left.drop})
 		}
 		var db *spare
 		if err == nil {
-			o.WorktreeEnv = nil
-			o.CallerEnv = nil
-			db = &spare{opts: o, name: res.DBName}
+			db = &spare{opts: kept, name: res.DBName}
 		}
 		final, e := schemaHash(o)
 		p.mu.Lock()
@@ -211,29 +235,67 @@ func (p *Standbys) CancelWorktree(root string) error {
 	for _, done := range wait {
 		<-done
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	return p.stopLeft(root)
 }
 
-// stopLeft tries again on the migrations of root that could not be stopped. The
-// caller holds mu.
+func (p *Standbys) keep(root string, s *stuck) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.unstopped == nil {
+		p.unstopped = make(map[string][]*stuck)
+	}
+	p.unstopped[root] = append(p.unstopped[root], s)
+}
+
+// holdsUnstopped is called with mu held.
+func (p *Standbys) holdsUnstopped(key project) bool {
+	for _, left := range p.unstopped {
+		if slices.ContainsFunc(left, func(s *stuck) bool { return s.project == key }) {
+			return true
+		}
+	}
+	return false
+}
+
+// stopLeft tries again on the migrations of root that could not be stopped. A
+// stop takes seconds, so mu, which every project shares, is not held over it.
 func (p *Standbys) stopLeft(root string) error {
-	if len(p.unstopped[root]) == 0 {
+	p.mu.Lock()
+	left := slices.Clone(p.unstopped[root])
+	p.mu.Unlock()
+	var errs []error
+	for _, s := range left {
+		if err := s.retry(); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		p.mu.Lock()
+		p.unstopped[root] = slices.DeleteFunc(p.unstopped[root], func(o *stuck) bool { return o == s })
+		if len(p.unstopped[root]) == 0 {
+			delete(p.unstopped, root)
+		}
+		p.mu.Unlock()
+	}
+	if len(errs) == 0 {
 		return nil
 	}
-	var errs []error
-	p.unstopped[root] = slices.DeleteFunc(p.unstopped[root], func(r *supervisor.StillRunning) bool {
-		err := r.Stop()
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%v: %w", r, err))
-		}
-		return err == nil
-	})
-	if len(p.unstopped[root]) == 0 {
-		delete(p.unstopped, root)
+	err := errors.Join(errs...)
+	// A safety stop: nothing may remove or replace what the migration still uses.
+	return aperr.Wrap(err, "MIGRATION_STILL_RUNNING", "a background migration may still be running: "+err.Error(), "retry once it has ended")
+}
+
+func (s *stuck) retry() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped {
+		return nil
 	}
-	return errors.Join(errs...)
+	if err := s.stop(); err != nil {
+		return err
+	}
+	s.dispose()
+	s.stopped = true
+	return nil
 }
 
 func (s *spare) drop() {
@@ -253,12 +315,13 @@ func (p *Standbys) Close() {
 	p.mu.Unlock()
 	p.workers.Wait()
 	p.mu.Lock()
-	for root := range p.unstopped {
+	roots := slices.Collect(maps.Keys(p.unstopped))
+	p.mu.Unlock()
+	for _, root := range roots {
 		if err := p.stopLeft(root); err != nil {
 			log.Printf("arboveil: %v", err)
 		}
 	}
-	p.mu.Unlock()
 	for _, s := range slots {
 		if s.ready != nil {
 			s.ready.drop()

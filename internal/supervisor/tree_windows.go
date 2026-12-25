@@ -118,7 +118,7 @@ func ProcessIdentity(int) string { return "" }
 func (t *Tree) Kill() error {
 	spared, err := stopAllButDaemons(t.job, t.root)
 	if !spared {
-		// The atomic stop covers whatever could not be listed.
+		// The atomic stop also ends what started since the job was listed.
 		return errors.Join(err, t.job.Terminate())
 	}
 	// Terminating or closing the job as it stands would take the daemon too.

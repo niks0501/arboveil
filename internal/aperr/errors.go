@@ -125,6 +125,13 @@ func Classify(code string) Classification {
 			RecommendedMode: "stop",
 			FallbackHint:    "run arboveil hydrate first, or drop --no-hydrate; running the command without isolation could use the main checkout's data",
 		}
+	case "MIGRATION_STILL_RUNNING":
+		return Classification{
+			Category:        "safety_guard",
+			FallbackSafe:    false,
+			RecommendedMode: "stop",
+			FallbackHint:    "a background migration may still use this worktree; do not remove or replace its files or database, and retry once it has ended",
+		}
 	case "DAEMON_OUTDATED":
 		return Classification{
 			Category:        "safety_guard",
