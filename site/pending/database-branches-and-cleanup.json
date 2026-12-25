@@ -6,7 +6,7 @@
   "example": "Run arboveil gc --db --dry-run --json to list what would be removed.",
   "guide": "troubleshooting/",
   "review": {
-    "limits": "Copying the main PostgreSQL database needs no other session on it. Databases made by earlier versions are never removed. Removing a left-behind MySQL spare needs the PROCESS privilege. Only listed migration locations and schema_paths change a template.",
+    "limits": "Copying the main PostgreSQL database needs no other session on it. gc --db never removes databases made by earlier versions. Removing a left-behind MySQL spare needs the PROCESS privilege. Only listed migration locations and schema_paths change a template.",
     "guideExemption": "The README's Database branches section documents the settings; the troubleshooting guide needs no new step."
   },
   "paths": [

@@ -58,7 +58,6 @@ func TestMigrateHelper(t *testing.T) {
 	}
 }
 
-// memoryLedger stands in for the daemon's record of the databases it created.
 type memoryLedger map[string]string
 
 func (l memoryLedger) Created(name, identity string) error { l[name] = identity; return nil }
@@ -69,7 +68,6 @@ func (l memoryLedger) Owns(name, identity string) (bool, error) {
 func (l memoryLedger) Built(string) error       { return nil }
 func (l memoryLedger) Forget(name string) error { delete(l, name); return nil }
 
-// withHelper points o's migrate_cmd at TestMigrateHelper.
 func withHelper(o Options, driver string) Options {
 	o.Config.MigrateCmd = `"` + os.Args[0] + `" -test.run=TestMigrateHelper`
 	o.CallerEnv = append(os.Environ(), "ARBOVEIL_HELPER_DRIVER="+driver)
@@ -340,6 +338,33 @@ func TestPostgresBranchMigrationsAndTemplateSource(t *testing.T) {
 	requireCode(t, err, "PG_BASE_MISSING")
 }
 
+// lockWatch notes a record retired while another session could take the database's lock.
+type lockWatch struct {
+	memoryLedger
+	t        *testing.T
+	admin    *sql.DB
+	unlocked *[]string
+}
+
+func (l lockWatch) Forget(name string) error {
+	conn, err := l.admin.Conn(context.Background())
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	defer conn.Close()
+	var free bool
+	if err := conn.QueryRowContext(context.Background(), `SELECT pg_try_advisory_lock($1)`, advisoryLockID(name)).Scan(&free); err != nil {
+		l.t.Fatal(err)
+	}
+	if free {
+		*l.unlocked = append(*l.unlocked, name)
+		if _, err := conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock($1)`, advisoryLockID(name)); err != nil {
+			l.t.Fatal(err)
+		}
+	}
+	return l.memoryLedger.Forget(name)
+}
+
 // Intent (database collection): only recorded templates and staging databases carrying base's _av_
 // marker are dropped, and nothing in use.
 func TestPostgresDerivedListAndDrop(t *testing.T) {
@@ -361,6 +386,8 @@ func TestPostgresDerivedListAndDrop(t *testing.T) {
 		t.Fatalf("derived = %+v", found)
 	}
 	stgFound, tplFound := found[0], found[1]
+	ledger, unlocked := o.Ledger.(memoryLedger), []string{}
+	o.Ledger = lockWatch{ledger, t, admin, &unlocked}
 	unused := func() (bool, error) { return true, nil }
 	exists := func(name string) bool {
 		var n int
@@ -394,6 +421,9 @@ func TestPostgresDerivedListAndDrop(t *testing.T) {
 	}
 	if busy, err := DropDerived(ctx, o, stgFound, unused, false); err != nil || busy != "" || exists(stg) {
 		t.Fatalf("drop: busy %q, err %v", busy, err)
+	}
+	if _, kept := ledger[stg]; kept || len(unlocked) != 0 || ledger[tpl] == "" {
+		t.Fatalf("records %v, retired without the lock %v", ledger, unlocked)
 	}
 	_, err = DropDerived(ctx, o, Derived{Name: base}, unused, false)
 	requireCode(t, err, "DB_NOT_OWNED")
@@ -619,8 +649,6 @@ func TestSQLiteShadowIsArboveilsOwnFile(t *testing.T) {
 	}
 }
 
-// lineageLedger notes each template it is told a database was made from, and whether that database was
-// there by then.
 type lineageLedger struct {
 	memoryLedger
 	built func(template string)

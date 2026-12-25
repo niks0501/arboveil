@@ -79,7 +79,8 @@ func ListDerived(ctx context.Context, o Options) ([]Derived, error) {
 }
 
 // DropDerived drops a recorded template or staging database nothing is using, and says why when it does
-// not. unused is asked again under the database's lock. With dryRun it only answers.
+// not. unused is asked again, and a dropped database's record retired, under the database's lock: a
+// hydrate waiting on it records what it creates next. With dryRun it only answers.
 func DropDerived(ctx context.Context, o Options, found Derived, unused func() (bool, error), dryRun bool) (busy string, err error) {
 	name := found.Name
 	if err := assertValidIdent(name); err != nil {
@@ -133,8 +134,10 @@ func DropDerived(ctx context.Context, o Options, found Derived, unused func() (b
 	if dryRun {
 		return "", nil
 	}
-	_, err = conn.ExecContext(ctx, fmt.Sprintf(`DROP DATABASE IF EXISTS "%s"`, name))
-	return "", err
+	if _, err = conn.ExecContext(ctx, fmt.Sprintf(`DROP DATABASE IF EXISTS "%s"`, name)); err != nil {
+		return "", err
+	}
+	return "", o.Ledger.Forget(name)
 }
 
 // SpareState lists what dropping a MySQL spare would remove, the spare and its shadow when arboveil

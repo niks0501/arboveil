@@ -27,7 +27,6 @@ import (
 	"github.com/niks0501/arboveil/internal/redact"
 )
 
-// gcFixture is a daemon with its own state.db and one tracked target on a disposable server.
 func gcFixture(t *testing.T, envName, driver, mode string, dsn func(addr string) string) (*Daemon, *sql.DB, state.DBTarget) {
 	t.Helper()
 	addr := os.Getenv(envName)
@@ -83,7 +82,6 @@ func create(t *testing.T, admin *sql.DB, quote, name string) {
 	t.Cleanup(func() { _, _ = admin.Exec("DROP DATABASE IF EXISTS " + quote + name + quote) })
 }
 
-// ownDatabase records a PostgreSQL database as one this daemon created.
 func ownDatabase(t *testing.T, d *Daemon, admin *sql.DB, target state.DBTarget, name string) {
 	t.Helper()
 	var oid string

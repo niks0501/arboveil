@@ -280,7 +280,7 @@ After 15 minutes without preview traffic the daemon stops the worktree's service
 | `migrate` | Built by `migrate_cmd` alone, empty without one. |
 | `base` | A copy of the main database, then `migrate_cmd` if set. A missing main database is an error. |
 
-PostgreSQL copies a database only while nothing else is connected to it. Arboveil never ends those sessions: it stops with `PG_BASE_BUSY`, so stop the app or set `template_source = "migrate"`. On PostgreSQL 18 with `file_copy_method = clone`, copies use `STRATEGY = FILE_COPY`. A `db reset` before the first hydrate migrates with the settings hydrate would write.
+PostgreSQL copies a database only while nothing else is connected to it. Arboveil never ends sessions on the main database to copy it: it stops with `PG_BASE_BUSY`, so stop the app or set `template_source = "migrate"`. On PostgreSQL 18 with `file_copy_method = clone`, copies use `STRATEGY = FILE_COPY`. A `db reset` before the first hydrate migrates with the settings hydrate would write.
 
 PostgreSQL templates are keyed by `migrate_cmd`, `env_key`, `template_source`, local script arguments, `database/{migrations,seeders,schema}`, `migrations`, `prisma`, `drizzle`, `alembic`, `db/migrate`, `db/schema.rb`, `db/structure.sql`, `supabase/migrations`, `schema.sql` and `schema_paths`.
 

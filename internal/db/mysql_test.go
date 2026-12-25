@@ -215,28 +215,26 @@ func TestMySQLSpareStateNeedsTheProcessPrivilege(t *testing.T) {
 	admin, o := disposableMySQL(t)
 	base := o.MainEnv["DB_DATABASE"]
 	user := "limited_" + base[len("shop_"):]
-	for _, q := range []string{
-		"CREATE USER '" + user + "'@'%'",
-		"CREATE USER '" + user + "'@'localhost'",
-		"GRANT ALL ON `" + base + "`.* TO '" + user + "'@'%'",
-		"GRANT ALL ON `" + base + "`.* TO '" + user + "'@'localhost'",
-	} {
-		if _, err := admin.Exec(q); err != nil {
+	password := rand.Text()
+	for _, host := range []string{"%", "localhost"} {
+		account := "'" + user + "'@'" + host + "'"
+		if _, err := admin.Exec("CREATE USER " + account + " IDENTIFIED BY '" + password + "'"); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if _, err := admin.Exec("DROP USER " + account); err != nil {
+				t.Error(err)
+			}
+		})
+		if _, err := admin.Exec("GRANT ALL ON `" + base + "`.* TO " + account); err != nil {
 			t.Fatal(err)
 		}
 	}
-	t.Cleanup(func() {
-		for _, host := range []string{"%", "localhost"} {
-			if _, err := admin.Exec("DROP USER '" + user + "'@'" + host + "'"); err != nil {
-				t.Error(err)
-			}
-		}
-	})
 	if drops, busy, err := SpareState(context.Background(), o, base); err != nil || !slices.Equal(drops, []string{base}) || busy {
 		t.Fatalf("with PROCESS: drops %v busy %v, %v", drops, busy, err)
 	}
 	o.MainEnv = maps.Clone(o.MainEnv)
-	o.MainEnv["DB_USERNAME"] = user
+	o.MainEnv["DB_USERNAME"], o.MainEnv["DB_PASSWORD"] = user, password
 	if _, _, err := SpareState(context.Background(), o, base); err == nil || !strings.Contains(err.Error(), "PROCESS") {
 		t.Fatalf("without PROCESS: %v", err)
 	}

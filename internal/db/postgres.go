@@ -342,7 +342,6 @@ func clonePostgresBase(ctx context.Context, conn *sql.Conn, opts Options, baseDB
 	return buildPostgres(ctx, conn, opts, baseDB, baseDB, wtDB, replace, false)
 }
 
-// ensurePostgresShadow creates the database the worktree's SHADOW_DATABASE_URL was pointed at.
 func ensurePostgresShadow(ctx context.Context, conn *sql.Conn, opts Options, wtDB string) error {
 	name := shadowFor(opts, wtDB)
 	if name == "" {

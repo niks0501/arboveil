@@ -133,7 +133,6 @@ func (l dbLedger) Forget(name string) error {
 	return l.d.store.ForgetOwned(ctx, l.endpoint, name)
 }
 
-// own lets o record and prove the server databases it creates.
 func (d *Daemon) own(o *db.Options) error {
 	endpoint, err := db.Endpoint(*o)
 	if err != nil || endpoint == "" {
@@ -147,7 +146,7 @@ func (d *Daemon) own(o *db.Options) error {
 	return nil
 }
 
-// trackTarget records the server and base a lease derives from. Only server databases leave others behind.
+// Only server databases leave others behind.
 func (d *Daemon) trackTarget(ctx context.Context, o db.Options, src state.CleanupSource, mainRepo string) error {
 	t, ok, err := targetFor(o, src, mainRepo)
 	if err != nil || !ok {
@@ -314,10 +313,7 @@ func (d *Daemon) collectTarget(ctx context.Context, t state.DBTarget, q DBGCRequ
 			return nil
 		}
 		out.Removed = append(out.Removed, c.found.Name)
-		if q.DryRun {
-			return nil
-		}
-		return d.store.ForgetOwned(ctx, t.Endpoint, c.found.Name)
+		return nil
 	}
 	derived, err := db.ListDerived(ctx, o)
 	if err != nil {

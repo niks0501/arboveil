@@ -102,7 +102,6 @@ func (s *Store) PinTemplate(ctx context.Context, worktreePath, endpoint, name st
 	return err
 }
 
-// PinnedTemplates lists the templates on one server that a current lease was made from.
 func (s *Store) PinnedTemplates(endpoint string) (map[string]bool, error) {
 	rows, err := s.db.Query(`SELECT name FROM db_lease_templates WHERE endpoint=?`, endpoint)
 	if err != nil {

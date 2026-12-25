@@ -55,7 +55,6 @@ func splitSQLiteURL(raw string) (prefix, path, query string, ok bool) {
 	return prefix, rest, query, true
 }
 
-// SQLitePath returns the file a SQLite URI names.
 func SQLitePath(raw string) (string, bool) {
 	_, path, _, ok := splitSQLiteURL(raw)
 	if !ok {
