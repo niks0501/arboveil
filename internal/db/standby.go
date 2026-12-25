@@ -219,6 +219,9 @@ func (p *Standbys) CancelWorktree(root string) error {
 // stopLeft tries again on the migrations of root that could not be stopped. The
 // caller holds mu.
 func (p *Standbys) stopLeft(root string) error {
+	if len(p.unstopped[root]) == 0 {
+		return nil
+	}
 	var errs []error
 	p.unstopped[root] = slices.DeleteFunc(p.unstopped[root], func(r *supervisor.StillRunning) bool {
 		err := r.Stop()
