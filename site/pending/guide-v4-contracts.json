@@ -12,6 +12,7 @@
   "paths": [
     "README.md",
     "site/src/agents.md",
+    "site/automation/review.json",
     "docs/schemas/hydrate.schema.json",
     "docs/schemas/wt-new.schema.json",
     "internal/cli/exec.go",
