@@ -4,7 +4,9 @@ package supervisor
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -126,6 +128,47 @@ func TestReapOrphansSharesOneGrace(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("orphan survived")
 		}
+	}
+}
+
+// Task intent: a new daemon stops an orphan with what it started, including
+// what it starts only once told to stop.
+func TestReapOrphansStopsWhatWasStartedDuringTheGrace(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "child")
+	cmd := exec.Command("sh", "-c", `trap 'trap "" TERM; sleep 60 >/dev/null 2>&1 & echo $! >"$CHILD"' TERM; echo ready; while :; do sleep 0.1; done`)
+	cmd.Env = append(os.Environ(), "CHILD="+name)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	ready, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := cmd.Process.Pid
+	identity := ProcessIdentity(pid)
+	t.Cleanup(func() {
+		if pid > 1 && identity != "" && ProcessIdentity(pid) == identity {
+			_ = syscall.Kill(-pid, syscall.SIGKILL)
+		}
+	})
+	if _, err := ready.Read(make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = cmd.Wait() }()
+	failed, reaped := ReapOrphans([]Orphan{{PID: pid, Identity: identity}})
+	raw, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || child <= 1 {
+		t.Fatalf("child PID %q: %v", raw, err)
+	}
+	// Left alive it expires by itself: nothing here could still show it is ours.
+	gone(t, child)
+	if reaped != nil || len(failed) != 0 {
+		t.Fatal(failed, reaped)
 	}
 }
 

@@ -50,15 +50,18 @@ func atTerminal(t *testing.T, how session, args ...string) (*exec.Cmd, *os.File,
 		out.Write(p)
 	})
 	run := append([]string{bin, "--cwd", worktree, "--home", home, "exec"}, args...)
+	// Interactive, as a person's shell is: the old bash of macOS does not notice
+	// a stopped job in a script.
+	person := []string{"bash", "--norc", "--noprofile", "-i", "-c"}
 	if how == shellJob {
-		run = append([]string{"bash", "-c", `set -m; "$0" "$@"; echo suspended; fg; echo "ended $?"`}, run...)
+		run = append(append(person, `"$0" "$@"; echo suspended; fg; echo "ended $?"`), run...)
 	}
 	switch how {
 	case shellPipeline:
 		// The other program of the job asks at the terminal once the command runs.
 		run = append([]string{"bash", "-c", `set -m; "$0" "$@" | sh -c 'trap "" INT; read line; echo "got-$line"; read answer </dev/tty; echo peer-$answer'; echo ended-${PIPESTATUS[0]}`}, run...)
 	case shellResumesBehind:
-		run = append([]string{"bash", "-c", `set -m; "$0" "$@"; echo suspended; bg; wait; read answer; echo shell-$answer`}, run...)
+		run = append(append(person, `"$0" "$@"; echo suspended; bg; wait; read answer; echo shell-$answer`), run...)
 	case scriptBackground:
 		run = append([]string{"bash", "-c", `"$0" "$@" & wait $!`}, run...)
 	}

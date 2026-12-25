@@ -684,7 +684,7 @@ func stopTrees(trees []*members) (left []*members, err error) {
 			return append(left, busy...), errors.Join(append(errs, errors.New("processes kept running"))...)
 		}
 		if trees = busy; len(busy) > 0 {
-			errs = append(errs, stopProcesses(found))
+			errs = append(errs, stopProcesses(found, func() []process { return findAll(busy) }))
 		}
 	}
 	return left, errors.Join(errs...)
@@ -697,9 +697,26 @@ func waitEnded(procs []process, limit time.Duration) {
 	}
 }
 
+// findAll is the members of every tree now. What it cannot tell is left for the
+// next pass to report.
+func findAll(trees []*members) []process {
+	all, err := listing()
+	if err != nil {
+		return nil
+	}
+	var found []process
+	for _, m := range trees {
+		of, _ := m.find(all)
+		found = append(found, of...)
+	}
+	return found
+}
+
 // stopProcesses checks each identity before each signal, as a number freed in
-// the meantime may already belong to another process.
-func stopProcesses(procs []process) error {
+// the meantime may already belong to another process. again is asked for the
+// members while the resistant ones still live: what they started during the grace
+// cannot be shown to be theirs once they are killed.
+func stopProcesses(procs []process, again func() []process) error {
 	var errs []error
 	signalAll := func(sig syscall.Signal) {
 		for _, p := range procs {
@@ -717,6 +734,7 @@ func stopProcesses(procs []process) error {
 	}
 	signalAll(syscall.SIGTERM)
 	waitEnded(procs, 2*time.Second)
+	procs = append(procs, again()...)
 	signalAll(syscall.SIGKILL)
 	waitEnded(procs, time.Second)
 	return errors.Join(errs...)
