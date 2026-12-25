@@ -1,0 +1,15 @@
+{
+  "id": "site-dependency-advisories",
+  "category": "Documentation",
+  "title": "Record why the site build dependency advisories are not reachable",
+  "impact": "No runtime, CLI, dependency or published guide behavior changes. The site maintainer README records each npm advisory in the site build dependencies and why neither visitors nor outside input can reach it.",
+  "example": "Run npm audit in site/ and compare the result with the Dependency advisories section of site/README.md.",
+  "guide": "guides/",
+  "review": {
+    "limits": "The assessment covers the advisories npm audit reported on 2026-12-25 and the inputs the build parses then. New advisories or new outside input need a new review.",
+    "guideExemption": "Only the internal site maintainer README changes."
+  },
+  "paths": [
+    "site/README.md"
+  ]
+}
