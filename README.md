@@ -242,7 +242,7 @@ Each service started by `up` also gets:
 
 Internal URLs exist only for the services of a running stack, not in `[env.rewrite]`, `.env` or `exec`. They reach a service directly, so such calls are not traced and do not keep a preview awake.
 
-Arboveil never changes CORS headers. When a cross-origin request gets a 403 or 405, or a preflight gets no `Access-Control-Allow-Origin`, its `trace` entry adds `origin` and `cors_error_hint`. A preflight answered with a success status is not an error, so look for it without `--errors`.
+Arboveil never changes CORS headers. When a cross-origin request gets a 403 or 405, or a preflight gets an `Access-Control-Allow-Origin` that is missing or is neither `*` nor exactly that origin, its `trace` entry adds `origin` and `cors_error_hint`. A preflight answered with a success status is not an error, so look for it without `--errors`.
 
 ## Redis isolation
 
