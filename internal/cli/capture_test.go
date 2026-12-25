@@ -67,7 +67,7 @@ func TestCaptureKeepsTailOfOrdinaryLongTokens(t *testing.T) {
 	if _, err := c.Write([]byte("task-" + strings.Repeat("a", 1000) + " TAIL")); err != nil {
 		t.Fatal(err)
 	}
-	if got, _, _ := c.result(redact.NewMasker()); !strings.HasSuffix(got, " TAIL") {
+	if got, _, _ := c.result(redact.NewMasker()); !strings.HasSuffix(got, "aaa TAIL") {
 		t.Fatalf("lost the end of the output: %q", got)
 	}
 	c = newCapture(64, 0)
