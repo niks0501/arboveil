@@ -239,6 +239,23 @@ func (d *Daemon) checkGit(ctx context.Context, it *Item, refresh bool) func() {
 	}
 }
 
+// stop cancels a background check of the checkout and waits until it has ended.
+// Its Git processes work inside the directory, which Windows then refuses to delete.
+func (snap *gitSnapshot) stop(ctx context.Context) {
+	snap.Lock()
+	checking := snap.checking
+	if snap.cancelBackground != nil {
+		snap.cancelBackground()
+	}
+	snap.Unlock()
+	if checking != nil {
+		select {
+		case <-checking:
+		case <-ctx.Done():
+		}
+	}
+}
+
 func (snap *gitSnapshot) update(ctx context.Context, it Item, parallel bool) (gitState, time.Time) {
 	var state gitState
 	var err error
@@ -386,6 +403,7 @@ func (d *Daemon) removeLease(ctx context.Context, wt state.WorktreeRecord, orpha
 	if e = d.standbys.CancelWorktree(wt.WorktreePath); e != nil {
 		return out, e
 	}
+	s.git.stop(ctx)
 	d.disarm(s)
 	s.forgetHydration()
 	s.running = [32]byte{}
