@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net"
 	"os"
 	"os/exec"
@@ -93,8 +94,9 @@ func parseExec(args []string) (execOptions, error) {
 				o.service = value
 			case "--timeout":
 				d, err := time.ParseDuration(value)
-				if n, e := strconv.Atoi(value); e == nil {
-					d, err = time.Duration(n)*time.Second, nil
+				// Seconds past what a Duration holds would wrap to another length.
+				if n, e := strconv.ParseInt(value, 10, 64); e == nil && n <= int64(math.MaxInt64/time.Second) {
+					d, err = time.Duration(max(n, 0))*time.Second, nil
 				}
 				if err != nil || d <= 0 {
 					return o, invalid("--timeout needs a positive duration such as 90s or 5m, not %q", value)
@@ -170,12 +172,12 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 	}
 	// An older daemon reports the profile without the variable.
 	if out.BrowserProfileDir != "" {
+		deleteVar(envMap, "ARBOVEIL_BROWSER_PROFILE_DIR")
 		envMap["ARBOVEIL_BROWSER_PROFILE_DIR"] = out.BrowserProfileDir
 	}
 	port := 0
 	if o.port {
-		// Windows reads any spelling of PORT as the same variable.
-		deletePort(envMap)
+		deleteVar(envMap, "PORT")
 		if port, err = freeLoopbackPort(); err != nil {
 			return aperr.Wrap(err, "EPHEMERAL_PORT_FAILED", err.Error(), "retry the command")
 		}
@@ -195,7 +197,7 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 		if o.port {
 			// --port wins over the service's own setting, also in what refers to it.
 			svc.Env = maps.Clone(svc.Env)
-			deletePort(svc.Env)
+			deleteVar(svc.Env, "PORT")
 		}
 		origins := map[string]string{}
 		for name := range out.Config.Services {
@@ -210,7 +212,11 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 
 	// The daemon stops the tree if this process dies before releasing the hold, so
 	// cancelling ctx must not drop it.
-	hold, err := daemon.HoldExec(context.WithoutCancel(ctx), r.HomeDir)
+	var leases []daemon.ExecLease
+	if out.RedisDB > 0 {
+		leases = append(leases, daemon.ExecLease{Worktree: out.Worktree.WorktreePath, Branch: out.Worktree.Branch, Endpoint: out.RedisEndpoint, DB: out.RedisDB})
+	}
+	hold, err := daemon.HoldExec(context.WithoutCancel(ctx), r.HomeDir, leases...)
 	if err != nil {
 		return err
 	}
@@ -230,7 +236,7 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = r.Stdin, r.Stdout, r.Stderr
 	}
 
-	res, err := runTree(cmd, o.timeout, hold.Guard)
+	res, err := runTree(cmd, o.timeout, hold.Guard, hold.Close)
 	// The error and the command line can carry credentials passed as arguments.
 	if errors.Is(err, supervisor.ErrStarted) {
 		return aperr.New("EXEC_FAILED", "the command started but its run could not be completed", "check what it changed before running it again")
@@ -252,13 +258,16 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 			outcome = "some of its processes could not be stopped"
 		}
 		reason = fmt.Sprintf("command exceeded --timeout %s; %s", o.timeout, outcome)
+	case res.unstarted:
+		errCode, fix = "EXEC_INTERRUPTED", "run the command again"
+		reason = "command was interrupted before it started"
 	case res.interrupted && code != 0:
 		errCode, fix = "EXEC_INTERRUPTED", "run the command again"
 		reason = fmt.Sprintf("command was interrupted and exited with code %d", code)
 	}
 
 	if !r.JSONOut {
-		if res.timedOut {
+		if res.timedOut || res.unstarted {
 			fmt.Fprintf(r.Stderr, "error [%s]: %s\n", errCode, reason)
 		}
 		if code != 0 {
@@ -290,9 +299,11 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 	return nil
 }
 
-func deletePort(env map[string]string) {
+// deleteVar removes name, in any spelling on Windows, which reads them all as
+// one variable.
+func deleteVar(env map[string]string, name string) {
 	maps.DeleteFunc(env, func(k, _ string) bool {
-		return k == "PORT" || runtime.GOOS == "windows" && strings.EqualFold(k, "PORT")
+		return k == name || runtime.GOOS == "windows" && strings.EqualFold(k, name)
 	})
 }
 
@@ -301,11 +312,45 @@ type execResult struct {
 	timedOut, interrupted bool
 	// incomplete means some process could not be stopped.
 	incomplete bool
+	// unstarted means a signal came first, so the command never ran.
+	unstarted bool
+}
+
+// errCancelled is a signal that arrived before the command was started.
+type errCancelled struct{ sig os.Signal }
+
+func (e errCancelled) Error() string { return "cancelled before start: " + e.sig.String() }
+
+// guardOrCancel is guard, giving up through abandon when a signal arrives before
+// the command is started.
+func guardOrCancel(guard func(supervisor.Owned) error, abandon func(), signals <-chan os.Signal) func(supervisor.Owned) error {
+	return func(o supervisor.Owned) error {
+		if o.PID != 0 {
+			return guard(o)
+		}
+		answered := make(chan error, 1)
+		go func() { answered <- guard(o) }()
+		var err error
+		select {
+		case sig := <-signals:
+			abandon()
+			<-answered
+			return errCancelled{sig}
+		case err = <-answered:
+		}
+		select {
+		case sig := <-signals:
+			return errCancelled{sig}
+		default:
+			return err
+		}
+	}
 }
 
 // runTree runs cmd to completion, stopping its whole process tree on a timeout
 // or a signal. An error means the command did not run, unless it is ErrStarted.
-func runTree(cmd *exec.Cmd, timeout time.Duration, guard func(supervisor.Owned) error) (execResult, error) {
+// abandon makes a guard that is still waiting give up.
+func runTree(cmd *exec.Cmd, timeout time.Duration, guard func(supervisor.Owned) error, abandon func()) (execResult, error) {
 	var res execResult
 	signals := make(chan os.Signal, 2)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
@@ -314,7 +359,15 @@ func runTree(cmd *exec.Cmd, timeout time.Duration, guard func(supervisor.Owned) 
 	// At a terminal Ctrl+C belongs to the program being typed at, while a signal
 	// sent to us is obeyed. Given the terminal, the program alone gets what is
 	// typed. --json has no stdin and is for callers that expect to be obeyed.
-	tree, err := supervisor.StartTree(cmd, guard)
+	tree, err := supervisor.StartTree(cmd, guardOrCancel(guard, abandon, signals))
+	var cancelled errCancelled
+	if errors.As(err, &cancelled) {
+		res.interrupted, res.unstarted, res.code = true, true, 1
+		if s, ok := cancelled.sig.(syscall.Signal); ok {
+			res.code = 128 + int(s)
+		}
+		return res, nil
+	}
 	if err != nil {
 		return res, err
 	}
@@ -323,7 +376,7 @@ func runTree(cmd *exec.Cmd, timeout time.Duration, guard func(supervisor.Owned) 
 	done := make(chan error, 1)
 	go func() { done <- tree.Wait(cmd) }()
 
-	var expired, grace, abandon <-chan time.Time
+	var expired, grace, drained <-chan time.Time
 	if timeout > 0 {
 		expired = time.After(timeout)
 	}
@@ -340,7 +393,7 @@ func runTree(cmd *exec.Cmd, timeout time.Duration, guard func(supervisor.Owned) 
 	kill := func() {
 		forced = true
 		stop()
-		expired, grace, abandon = nil, nil, time.After(drainGrace)
+		expired, grace, drained = nil, nil, time.After(drainGrace)
 	}
 wait:
 	for {
@@ -354,7 +407,7 @@ wait:
 			res.code = supervisor.ExitCode(cmd.ProcessState)
 			ended = supervisor.EndedByInterrupt(cmd.ProcessState)
 			break wait
-		case <-abandon:
+		case <-drained:
 			break wait
 		case <-expired:
 			res.timedOut = true
@@ -380,7 +433,11 @@ wait:
 	// The command can exit before its Ctrl+C is read.
 	select {
 	case sig := <-signals:
-		typed = typed || sig == os.Interrupt && tree.Typed()
+		if sig == os.Interrupt && tree.Typed() {
+			typed = true
+		} else {
+			res.interrupted, stopSignal = true, sig
+		}
 	default:
 	}
 	// Ctrl+C that ended the command reached none of its other groups. One that

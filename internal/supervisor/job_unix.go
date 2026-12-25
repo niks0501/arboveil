@@ -46,9 +46,8 @@ func (j *WorktreeJob) signalGroup(all []procInfo, pgid int, sig syscall.Signal) 
 	if m == nil || m.group != pgid {
 		return false, nil
 	}
-	if !m.holds(all) {
-		m.group = 0
-		return false, nil
+	if ours, err := m.claim(all); !ours {
+		return false, err
 	}
 	m.record(all)
 	if sig == 0 {
@@ -66,7 +65,7 @@ func (j *WorktreeJob) Terminate() error {
 	pgids := append([]int(nil), j.pgids...)
 	j.mu.Unlock()
 
-	all, err := listProcesses()
+	all, err := listing()
 	if err != nil {
 		return err
 	}
@@ -90,24 +89,25 @@ func (j *WorktreeJob) Terminate() error {
 		deadline := time.Now().Add(2 * time.Second)
 		for len(live) > 0 && time.Now().Before(deadline) {
 			time.Sleep(50 * time.Millisecond)
-			all, err := listProcesses()
+			all, err := listing()
 			if err != nil {
 				continue
 			}
 			// A vanished group's number can be reused, so it is never signalled again.
 			live = slices.DeleteFunc(live, func(pgid int) bool {
-				sent, _ := j.signalGroup(all, pgid, 0)
-				return !sent
+				sent, err := j.signalGroup(all, pgid, 0)
+				return !sent && err == nil
 			})
 		}
 		if len(live) > 0 {
-			all, err := listProcesses()
-			if err != nil {
+			// Without a listing nothing shows the groups gone, so they are kept.
+			if all, err := listing(); err != nil {
 				termErrs = append(termErrs, err)
-			}
-			for _, pgid := range live {
-				if _, err := j.signalGroup(all, pgid, syscall.SIGKILL); err != nil {
-					termErrs = append(termErrs, fmt.Errorf("SIGKILL process group %d: %w", pgid, err))
+			} else {
+				for _, pgid := range live {
+					if _, err := j.signalGroup(all, pgid, syscall.SIGKILL); err != nil {
+						termErrs = append(termErrs, fmt.Errorf("SIGKILL process group %d: %w", pgid, err))
+					}
 				}
 			}
 		}
@@ -158,6 +158,9 @@ func startManagedProcess(job *WorktreeJob, command, dir string, env []string) (*
 	// Empty when unreadable: such a process is never reaped by a later daemon.
 	started, _ := readProcess(pid)
 	job.addPGID(pid, started.identity)
+	job.mu.Lock()
+	job.groups[pid].unreaped = true
+	job.mu.Unlock()
 
 	mp := &managedProcess{
 		job:      job,
@@ -171,14 +174,10 @@ func startManagedProcess(job *WorktreeJob, command, dir string, env []string) (*
 
 	go func() {
 		defer close(mp.done)
-		// Before the shell is reaped its number can be no other group's, so what
-		// it left there is ours.
 		awaitExit(pid)
-		if all, err := listProcesses(); err == nil {
-			job.mu.Lock()
-			job.groups[pid].record(all)
-			job.mu.Unlock()
-		}
+		job.mu.Lock()
+		job.groups[pid].leaderEnded()
+		job.mu.Unlock()
 		err := cmd.Wait()
 		if err != nil {
 			if ee, ok := err.(*exec.ExitError); ok {
@@ -200,9 +199,10 @@ func (p *managedProcess) Done() <-chan struct{} { return p.done }
 func (p *managedProcess) ExitCode() int         { return p.exitCode }
 
 func (p *managedProcess) Kill() error {
-	all, err := listProcesses()
+	all, err := listing()
 	if err != nil {
-		return err
+		// The shell is still ours by its handle.
+		return errors.Join(err, p.cmd.Process.Kill())
 	}
 	_, err = p.job.signalGroup(all, p.pid, syscall.SIGKILL)
 	return err

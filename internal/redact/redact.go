@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -174,33 +175,51 @@ func (m *Masker) Scrub(text string) string {
 	return out
 }
 
-// Cover widens text[from:to] until no registered secret crosses either end, so
-// that a caller replacing that span leaves no part of one behind.
-func (m *Masker) Cover(text string, from, to int) (int, int) {
-	if m == nil {
-		return from, to
-	}
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	for grown := true; grown; {
-		grown = false
+// spans lists where text holds a registered secret or a live key, in order and
+// with overlapping finds joined, so that replacing one find cannot hide the rest
+// of another.
+func (m *Masker) spans(text string) [][]int {
+	var found [][]int
+	if m != nil {
+		m.mu.RLock()
 		for _, s := range m.sorted {
-			for _, edge := range []int{from, to} {
-				// Occurrences that could begin before edge and end after it.
-				low := max(0, edge-len(s)+1)
-				high := min(len(text), edge+len(s)-1)
-				if low >= high {
-					continue
+			for at := 0; ; {
+				i := strings.Index(text[at:], s)
+				if i < 0 {
+					break
 				}
-				if i := strings.Index(text[low:high], s); i >= 0 {
-					if at := low + i; at < from {
-						from, grown = at, true
-					}
-					if end := low + strings.LastIndex(text[low:high], s) + len(s); end > to {
-						to, grown = end, true
-					}
-				}
+				found = append(found, []int{at + i, at + i + len(s)})
+				at += i + 1
 			}
+		}
+		m.mu.RUnlock()
+	}
+	for _, p := range livePatterns {
+		if len(text) >= p.minLen && strings.Contains(text, p.hint) {
+			found = append(found, p.re.FindAllStringIndex(text, -1)...)
+		}
+	}
+	slices.SortFunc(found, func(a, b []int) int { return a[0] - b[0] })
+	joined := found[:0]
+	for _, s := range found {
+		if n := len(joined); n > 0 && s[0] < joined[n-1][1] {
+			joined[n-1][1] = max(joined[n-1][1], s[1])
+			continue
+		}
+		joined = append(joined, s)
+	}
+	return joined
+}
+
+// Cover widens text[from:to] until no secret crosses either end, so that a
+// caller replacing that span leaves no part of one behind.
+func (m *Masker) Cover(text string, from, to int) (int, int) {
+	for _, s := range m.spans(text) {
+		if s[0] < from && s[1] > from {
+			from = s[0]
+		}
+		if s[0] < to && s[1] > to {
+			to = s[1]
 		}
 	}
 	return from, to
@@ -235,22 +254,8 @@ func (m *Masker) ScrubCut(text string, cut int) (string, int) {
 		b.WriteString(out[last:])
 		out, cut = b.String(), moved
 	}
-	if m != nil {
-		m.mu.RLock()
-		for _, s := range m.sorted {
-			var spans [][]int
-			for at := 0; ; {
-				i := strings.Index(out[at:], s)
-				if i < 0 {
-					break
-				}
-				spans = append(spans, []int{at + i, at + i + len(s)})
-				at += i + len(s)
-			}
-			replace(spans)
-		}
-		m.mu.RUnlock()
-	}
+	replace(m.spans(text))
+	// A replacement can leave a new word boundary, and so a new match.
 	for _, p := range livePatterns {
 		if len(out) >= p.minLen && strings.Contains(out, p.hint) {
 			replace(p.re.FindAllStringIndex(out, -1))

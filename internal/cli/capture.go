@@ -87,7 +87,8 @@ func (c *capture) result(masker *redact.Masker) (string, bool, int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.limit == 0 || c.total <= int64(c.limit) {
-		return masker.Scrub(string(c.buf)), false, c.total
+		text, _ := masker.ScrubCut(string(c.buf), 0)
+		return text, false, c.total
 	}
 	// The head and tail are cut from the whole output while it is all held.
 	head, tail := c.buf, c.buf

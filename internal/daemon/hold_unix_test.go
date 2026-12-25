@@ -4,10 +4,11 @@ package daemon
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"net"
 	"os"
 	"os/exec"
-	"strings"
 	"testing"
 	"time"
 
@@ -40,7 +41,12 @@ func TestHoldStopsATreeOnlyWhenItsExecDrops(t *testing.T) {
 			}
 			defer d.Shutdown()
 
-			mark := supervisor.MarkPrefix + strings.Repeat("ab", 12) + "=1"
+			// Its own mark: the daemon stops every process on the computer that has it.
+			var token [12]byte
+			if _, e := rand.Read(token[:]); e != nil {
+				t.Fatal(e)
+			}
+			mark := supervisor.MarkPrefix + hex.EncodeToString(token[:]) + "=1"
 			worker := exec.Command("sleep", "60")
 			worker.Env = append(os.Environ(), mark)
 			if e := worker.Start(); e != nil {

@@ -294,7 +294,7 @@ func (d *Daemon) handleHydratedEnv(w http.ResponseWriter, r *http.Request) {
 // fingerprints of private files, so it lives only in the daemon's memory.
 type completion struct {
 	h        Hydration
-	lease    [5]string
+	lease    [8]string
 	env      *fileinput.Snapshot
 	checkout stamp
 	database os.FileInfo
@@ -354,12 +354,12 @@ func checkoutStamp(wt *gitwt.Info) stamp {
 	return v
 }
 
-func (d *Daemon) lease(path string) ([5]string, error) {
+func (d *Daemon) lease(path string) ([8]string, error) {
 	rec, err := d.store.GetWorktree(path)
 	if err != nil || rec == nil {
-		return [5]string{}, err
+		return [8]string{}, err
 	}
-	return [5]string{rec.Project, rec.Slug, rec.DBMode, rec.DBName, rec.DBPath}, nil
+	return [8]string{rec.Project, rec.Slug, rec.DBMode, rec.DBName, rec.DBPath, rec.RedisMode, rec.RedisEndpoint, strconv.Itoa(rec.RedisDB)}, nil
 }
 
 // complete keeps the environment exactly as provisioned, with the digests its

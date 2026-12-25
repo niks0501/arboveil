@@ -79,6 +79,26 @@ func TestCaptureKeepsTailOfOrdinaryLongTokens(t *testing.T) {
 	}
 }
 
+// Intent: a registered secret that ends inside a live key leaves none of the key
+// behind, whichever cut falls in it.
+func TestCaptureRedactsAKeyOverlappingASecret(t *testing.T) {
+	const secret = "correct horse sk_live_123456"
+	rest, gap := strings.Repeat("Z", 12), strings.Repeat(" ", 2000)
+	for name, output := range map[string]string{
+		"head":  secret + rest + " " + gap,
+		"tail":  gap + " " + secret + rest,
+		"whole": secret + rest,
+	} {
+		masker := redact.NewMasker()
+		masker.Add(secret)
+		c := newCapture(64, masker.LongestSecret())
+		_, _ = c.Write([]byte(output))
+		if got, _, _ := c.result(masker); strings.Contains(got, "ZZZZ") || strings.Contains(got, "horse") {
+			t.Errorf("%s: exposed part of the key: %q", name, got)
+		}
+	}
+}
+
 // Intent: a key cut by the end of the head, before what marks it as one, is not
 // exposed.
 func TestCaptureRedactsLongLiveKeysAtTheHeadCut(t *testing.T) {

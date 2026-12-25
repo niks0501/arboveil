@@ -154,9 +154,9 @@ func (t *Tree) followTerminal(changed, resumed, wanted chan os.Signal) {
 // HoldsTerminal reports whether the child was given the terminal.
 func (t *Tree) HoldsTerminal() bool { return t.tty != nil }
 
-// Typed reports whether the SIGINT just received was typed while another program
-// of our group held the terminal. It was meant for the foreground, so the child
-// is passed it as the terminal would have.
+// Typed reports whether the SIGINT just received is to be treated as typed: a
+// signal does not say who sent it, and another program of our group holds the
+// terminal. The child is then passed it as the terminal would have.
 func (t *Tree) Typed() bool {
 	if !t.borrowed.Load() {
 		return false
@@ -212,6 +212,9 @@ func (o Owned) Stop() error {
 	return m.stop()
 }
 
+// listing is listProcesses, replaced by tests of a listing that fails.
+var listing = listProcesses
+
 // ErrStarted marks a failure that came after the command had begun to run.
 var ErrStarted = errors.New("the command had started")
 
@@ -263,6 +266,7 @@ func StartTree(cmd *exec.Cmd, guard func(Owned) error) (*Tree, error) {
 		t.members.root.identity = p.identity
 	}
 	t.members.group = cmd.Process.Pid
+	t.members.unreaped = true
 	t.jobs.Add(1)
 	go t.reap(exited)
 	if t.tty != nil {
@@ -285,15 +289,11 @@ func StartTree(cmd *exec.Cmd, guard func(Owned) error) (*Tree, error) {
 	return t, nil
 }
 
-// Wait waits for the command. Its group is recorded once it has ended and
-// before it is reaped, while its number can be no other group's: later those
-// left may show nothing that makes them ours.
+// Wait waits for the command, recording what it leaves in its group.
 func (t *Tree) Wait(cmd *exec.Cmd) error {
 	awaitExit(cmd.Process.Pid)
 	t.members.mu.Lock()
-	if all, err := listProcesses(); err == nil {
-		t.members.record(all)
-	}
+	t.members.leaderEnded()
 	t.members.mu.Unlock()
 	return cmd.Wait()
 }
@@ -384,6 +384,12 @@ type members struct {
 	parent int    // whose children belong to the tree, when that is us
 	// known keeps what was found, for when the link that showed it is gone.
 	known map[int]string
+	// unreaped: the leader is yet to be waited for, so the number can be no
+	// other group's and everyone in it is ours.
+	unreaped bool
+	// unlisted: the listing made as the leader ended failed, so who it left in
+	// the group is not known.
+	unlisted bool
 }
 
 // independent reports a daemon arboveil itself started, which cancelling leaves
@@ -413,6 +419,35 @@ func (m *members) holds(all []procInfo) bool {
 	})
 }
 
+// claim reports that the group is still the tree's, forgetting it once it is
+// not. The caller holds mu.
+func (m *members) claim(all []procInfo) (bool, error) {
+	if m.unreaped {
+		m.record(all)
+	}
+	if m.holds(all) {
+		return true, nil
+	}
+	if !m.unreaped {
+		if m.unlisted && m.group > 1 && syscall.Kill(-m.group, 0) == nil {
+			return false, fmt.Errorf("process group %d: what its command left there was never listed", m.group)
+		}
+		m.group = 0
+	}
+	return false, nil
+}
+
+// leaderEnded records who is left in the group. It is called once the leader has
+// ended and before it is reaped: later they may show nothing that makes them
+// ours.
+func (m *members) leaderEnded() {
+	all, err := listing()
+	if err == nil {
+		m.record(all)
+	}
+	m.unreaped, m.unlisted = false, err != nil
+}
+
 // record remembers who is in the group.
 func (m *members) record(all []procInfo) {
 	if m.known == nil {
@@ -431,8 +466,13 @@ func (m *members) send(s syscall.Signal) (sent bool, err error) {
 	if m.group <= 1 {
 		return false, nil
 	}
+	// A member that cannot be read is not thereby gone.
+	var unread error
 	in := func(pid int, identity string) bool {
 		p, err := readProcess(pid)
+		if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, os.ErrPermission) {
+			unread = err
+		}
 		return err == nil && identity != "" && p.identity == identity && p.pgid == m.group
 	}
 	ours := in(m.root.pid, m.root.identity)
@@ -443,7 +483,7 @@ func (m *members) send(s syscall.Signal) (sent bool, err error) {
 		ours = in(pid, identity)
 	}
 	if !ours {
-		return false, nil
+		return false, unread
 	}
 	if err := syscall.Kill(-m.group, s); err != nil {
 		if errors.Is(err, syscall.ESRCH) {
@@ -466,14 +506,19 @@ func (m *members) find(all []procInfo) ([]process, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.group > 1 && !m.holds(all) {
-		m.group = 0
+	group := 0
+	var lost error
+	if m.group > 1 {
+		var ours bool
+		if ours, lost = m.claim(all); ours {
+			group = m.group
+		}
 	}
 	children := map[int][]procInfo{}
 	var queue []procInfo
 	for _, p := range all {
 		children[p.ppid] = append(children[p.ppid], p)
-		if m.group > 1 && p.pgid == m.group || p.pid == m.root.pid && p.identity == m.root.identity ||
+		if group > 1 && p.pgid == group || p.pid == m.root.pid && p.identity == m.root.identity ||
 			m.parent > 0 && p.ppid == m.parent || m.known[p.pid] != "" && m.known[p.pid] == p.identity {
 			queue = append(queue, p)
 		}
@@ -514,7 +559,11 @@ func (m *members) find(all []procInfo) ([]process, error) {
 	for _, p := range found {
 		m.known[p.pid] = p.identity
 	}
-	return found, nil
+	// What was found is stopped first; a later pass reports the rest.
+	if len(found) > 0 {
+		lost = nil
+	}
+	return found, lost
 }
 
 func (m *members) stop() error {

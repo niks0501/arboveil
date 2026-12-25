@@ -3,6 +3,7 @@ package supervisor
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -708,7 +709,6 @@ func RunBackground(ctx context.Context, command, dir string, env []string) error
 	if err != nil {
 		return err
 	}
-	defer job.Terminate()
 	proc, err := startManagedProcess(job, command, dir, env)
 	if err != nil {
 		return err
@@ -718,15 +718,38 @@ func RunBackground(ctx context.Context, command, dir string, env []string) error
 	}
 	select {
 	case <-ctx.Done():
-		_ = job.Terminate()
-		<-proc.Done()
+		if err := stopBackground(job, proc); err != nil {
+			return errors.Join(ctx.Err(), err)
+		}
 		return ctx.Err()
 	case <-proc.Done():
+		var failed error
 		if code := proc.ExitCode(); code != 0 {
-			return fmt.Errorf("standby migration exited with status %d", code)
+			failed = fmt.Errorf("standby migration exited with status %d", code)
 		}
-		return nil
+		return errors.Join(failed, stopBackground(job, proc))
 	}
+}
+
+// stopBackground ends a migration's tree, saying if some of it may still run.
+// It does not wait without limit: a stop that failed may have signalled nothing.
+func stopBackground(job *WorktreeJob, proc *managedProcess) error {
+	err := job.Terminate()
+	if err != nil {
+		err = job.Terminate()
+	}
+	if err != nil {
+		_ = proc.Kill()
+	}
+	select {
+	case <-proc.Done():
+	case <-time.After(5 * time.Second):
+		err = errors.Join(err, errors.New("its shell did not exit"))
+	}
+	if err != nil {
+		return fmt.Errorf("standby migration may still be running: %w", err)
+	}
+	return nil
 }
 
 // primaryHMRService returns the alphabetically first HMR-enabled service, or "" when none.

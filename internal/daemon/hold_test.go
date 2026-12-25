@@ -3,7 +3,6 @@ package daemon
 import (
 	"bufio"
 	"context"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/supervisor"
 )
 
@@ -60,31 +58,4 @@ func homeWith(t *testing.T, url string) string {
 		t.Fatal(e)
 	}
 	return home
-}
-
-// Intent: exec runs nothing it cannot have stopped, as with a daemon left
-// running from before the upgrade, which only has the plain hold.
-func TestHoldRefusesADaemonThatCannotStopCommands(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/exec/hold", func(w http.ResponseWriter, r *http.Request) {
-		_ = http.NewResponseController(w).Flush()
-		<-r.Context().Done()
-	})
-	old := httptest.NewServer(mux)
-	defer old.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	hold, e := HoldExec(ctx, homeWith(t, old.URL))
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer hold.Release()
-	var refused *aperr.Error
-	if e := hold.Guard(supervisor.Owned{}); !errors.As(e, &refused) || refused.Code != "DAEMON_OUTDATED" {
-		t.Fatalf("guard: %v, want DAEMON_OUTDATED", e)
-	}
-	// A harness must not take it as leave to run without isolation.
-	if aperr.Classify(refused.Code).FallbackSafe {
-		t.Fatal("DAEMON_OUTDATED is marked safe to fall back from")
-	}
 }

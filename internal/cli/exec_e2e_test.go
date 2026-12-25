@@ -4,6 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -357,6 +361,69 @@ func TestExecRefusesDriftAndKeepsArgumentsPrivate(t *testing.T) {
 	}
 }
 
+// Task intent: exec against a daemon left running from before an upgrade runs
+// nothing that daemon could not isolate, stop or confirm as hydrated.
+func TestExecAgainstAnOlderDaemon(t *testing.T) {
+	bin, _, worktree, home := execRepo(t)
+	if code, out, errOut := runCLI(t, bin, worktree, home, "exec", "--", "node", "-e", "0"); code != 0 {
+		t.Fatalf("hydrate: exit %d\n%s\n%s", code, out, errOut)
+	}
+	raw, err := os.ReadFile(daemon.MetaPath(home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta daemon.Meta
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		t.Fatal(err)
+	}
+	// Cleanups run last first: the daemon is stopped through its own address.
+	t.Cleanup(func() { _ = os.WriteFile(daemon.MetaPath(home), raw, 0o600) })
+	forward := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: meta.ControlAddr})
+	forward.FlushInterval = -1
+
+	stopsTrees := runtime.GOOS == "windows"
+	for _, tc := range []struct {
+		name, missing string
+		protocol      int
+		flags         []string
+		refusal       string
+	}{
+		{"before Redis isolation", "", 0, nil, "DAEMON_OUTDATED"},
+		{"cannot stop a tree", "/exec/guard", meta.Protocol, nil, "DAEMON_OUTDATED"},
+		{"cannot confirm a hydration", "/hydrate/env", meta.Protocol, []string{"--no-hydrate"}, "NOT_HYDRATED"},
+	} {
+		older := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == tc.missing {
+				http.NotFound(w, r)
+				return
+			}
+			forward.ServeHTTP(w, r)
+		}))
+		changed := meta
+		changed.ControlAddr, changed.Protocol = strings.TrimPrefix(older.URL, "http://"), tc.protocol
+		b, err := json.Marshal(changed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustWriteFile(t, daemon.MetaPath(home), string(b))
+		marker := filepath.Join(worktree, "ran")
+		_ = os.Remove(marker)
+		args := append(append([]string{"exec", "--json"}, tc.flags...), "--", "node", "-e", "require('fs').writeFileSync('ran', '')")
+		code, out, errOut := runCLI(t, bin, worktree, home, args...)
+		older.CloseClientConnections()
+		older.Close()
+		_, statErr := os.Stat(marker)
+		// Windows stops a tree by its job, so it asks nothing of the daemon.
+		if tc.missing == "/exec/guard" && stopsTrees {
+			if code != 0 || statErr != nil {
+				t.Errorf("%s: exit %d, %v\n%s\n%s", tc.name, code, statErr, out, errOut)
+			}
+		} else if code != 1 || !strings.Contains(out, `"`+tc.refusal+`"`) || !strings.Contains(out, `"fallback_safe": false`) || !os.IsNotExist(statErr) {
+			t.Errorf("%s: exit %d, command ran: %v\n%s\n%s", tc.name, code, statErr == nil, out, errOut)
+		}
+	}
+}
+
 // Task intent: exact child exit codes, the caller's subdirectory, --service,
 // --port, --no-hydrate and the browser profile variable.
 func TestExecDirectoryFlagsAndExitCode(t *testing.T) {
@@ -409,6 +476,22 @@ func TestExecDirectoryFlagsAndExitCode(t *testing.T) {
 	}
 	if n, err := strconv.Atoi(got.Port); err != nil || n <= 9 || got.Mode != "test-"+got.Port {
 		t.Fatalf("--port: %+v", got)
+	}
+
+	// A spelling of the profile variable that differs only in case is another one
+	// everywhere but Windows.
+	t.Setenv("arboveil_browser_profile_dir", "elsewhere")
+	for range 5 {
+		if got = run(filepath.Join(worktree, "web")); !same(got.Profile, filepath.Join(worktree, ".arboveil", "browser-profile")) {
+			t.Fatalf("a differently cased caller variable won: %+v", got)
+		}
+	}
+	// Seconds too large to hold would wrap to a short or a negative timeout.
+	for _, seconds := range []string{"18446744074", "-18446744073"} {
+		code, out, errOut = runCLI(t, bin, worktree, home, "exec", "--timeout", seconds, "--", "node", "-e", "0")
+		if code != 1 || !strings.Contains(out+errOut, "INVALID_FLAG") {
+			t.Fatalf("--timeout %s: exit %d\n%s\n%s", seconds, code, out, errOut)
+		}
 	}
 
 	for _, flags := range [][]string{{"--full-output=false"}, {"--port=false"}, {"--no-hydrate=false"}, {"--full-output", "--max-output-bytes", "10"}, {"--max-output-bytes=10", "--full-output"}} {
