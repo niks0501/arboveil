@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os/exec"
 	"slices"
 	"sync"
@@ -18,9 +17,9 @@ import (
 type WorktreeJob struct {
 	mu    sync.Mutex
 	pgids []int
-	// leaders holds each group's identity, to notice its number being reused.
-	leaders map[int]string
-	closed  bool
+	// groups holds what shows each group is still the one started.
+	groups map[int]*members
+	closed bool
 }
 
 func newWorktreeJob() (*WorktreeJob, error) {
@@ -30,11 +29,38 @@ func newWorktreeJob() (*WorktreeJob, error) {
 func (j *WorktreeJob) addPGID(pgid int, identity string) {
 	j.mu.Lock()
 	j.pgids = append(j.pgids, pgid)
-	if j.leaders == nil {
-		j.leaders = map[int]string{}
+	if j.groups == nil {
+		j.groups = map[int]*members{}
 	}
-	j.leaders[pgid] = identity
+	j.groups[pgid] = &members{root: process{pgid, identity}, group: pgid}
 	j.mu.Unlock()
+}
+
+// signalGroup signals a group only while a process shown to be ours is in it.
+// sent is false once there is none, or the group is gone.
+func (j *WorktreeJob) signalGroup(pgid int, sig syscall.Signal) (sent bool, err error) {
+	all, err := listProcesses()
+	if err != nil {
+		return false, err
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	m := j.groups[pgid]
+	if m == nil || m.group != pgid {
+		return false, nil
+	}
+	if !m.holds(all) {
+		m.group = 0
+		return false, nil
+	}
+	m.record(all)
+	if err := syscall.Kill(-pgid, sig); err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			err = nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 func (j *WorktreeJob) Terminate() error {
@@ -44,9 +70,7 @@ func (j *WorktreeJob) Terminate() error {
 		return nil
 	}
 	pgids := append([]int(nil), j.pgids...)
-	leaders := maps.Clone(j.leaders)
 	j.mu.Unlock()
-	replaced := func(pgid int) bool { return process{pgid, leaders[pgid]}.replaced() }
 
 	var termErrs []error
 	var live []int
@@ -55,16 +79,13 @@ func (j *WorktreeJob) Terminate() error {
 			termErrs = append(termErrs, fmt.Errorf("refusing to terminate invalid process group %d", pgid))
 			continue
 		}
-		if replaced(pgid) {
-			continue
+		sent, err := j.signalGroup(pgid, syscall.SIGTERM)
+		if err != nil {
+			termErrs = append(termErrs, fmt.Errorf("SIGTERM process group %d: %w", pgid, err))
 		}
-		if err := syscall.Kill(-pgid, syscall.SIGTERM); err != nil {
-			if !errors.Is(err, syscall.ESRCH) {
-				termErrs = append(termErrs, fmt.Errorf("SIGTERM process group %d: %w", pgid, err))
-			}
-			continue
+		if sent {
+			live = append(live, pgid)
 		}
-		live = append(live, pgid)
 	}
 
 	if len(live) > 0 {
@@ -73,11 +94,12 @@ func (j *WorktreeJob) Terminate() error {
 			time.Sleep(50 * time.Millisecond)
 			// A vanished group's number can be reused, so it is never signalled again.
 			live = slices.DeleteFunc(live, func(pgid int) bool {
-				return errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH) || replaced(pgid)
+				sent, err := j.signalGroup(pgid, 0)
+				return !sent && err == nil
 			})
 		}
 		for _, pgid := range live {
-			if err := syscall.Kill(-pgid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			if _, err := j.signalGroup(pgid, syscall.SIGKILL); err != nil {
 				termErrs = append(termErrs, fmt.Errorf("SIGKILL process group %d: %w", pgid, err))
 			}
 		}
@@ -93,6 +115,7 @@ func (j *WorktreeJob) Terminate() error {
 }
 
 type managedProcess struct {
+	job      *WorktreeJob
 	cmd      *exec.Cmd
 	pid      int
 	identity string
@@ -129,6 +152,7 @@ func startManagedProcess(job *WorktreeJob, command, dir string, env []string) (*
 	job.addPGID(pid, started.identity)
 
 	mp := &managedProcess{
+		job:      job,
 		cmd:      cmd,
 		pid:      pid,
 		identity: started.identity,
@@ -140,6 +164,13 @@ func startManagedProcess(job *WorktreeJob, command, dir string, env []string) (*
 	go func() {
 		defer close(mp.done)
 		err := cmd.Wait()
+		// The number cannot yet have gone to another group: what the service
+		// left in it is ours.
+		if all, listErr := listProcesses(); listErr == nil {
+			job.mu.Lock()
+			job.groups[pid].record(all)
+			job.mu.Unlock()
+		}
 		if err != nil {
 			if ee, ok := err.(*exec.ExitError); ok {
 				mp.exitCode = ee.ExitCode()
@@ -160,10 +191,8 @@ func (p *managedProcess) Done() <-chan struct{} { return p.done }
 func (p *managedProcess) ExitCode() int         { return p.exitCode }
 
 func (p *managedProcess) Kill() error {
-	if p.pid > 0 && !(process{p.pid, p.identity}).replaced() {
-		return syscall.Kill(-p.pid, syscall.SIGKILL)
-	}
-	return nil
+	_, err := p.job.signalGroup(p.pid, syscall.SIGKILL)
+	return err
 }
 
 // IsPIDAlive reports whether pid is running on POSIX.

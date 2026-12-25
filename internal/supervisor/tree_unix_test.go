@@ -3,7 +3,9 @@
 package supervisor
 
 import (
+	"bufio"
 	"fmt"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -125,6 +127,64 @@ func TestReapOrphansSharesOneGrace(t *testing.T) {
 		case <-exited:
 		case <-time.After(5 * time.Second):
 			t.Fatal("orphan survived")
+		}
+	}
+}
+
+// Task intent: a group is signalled only while something shown to be the one
+// started is in it, so a reused group number is left alone.
+func TestJobLeavesAGroupItCannotShowIsItsOwn(t *testing.T) {
+	cmd := exec.Command("sleep", "60")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := cmd.Process.Pid
+	identity := ProcessIdentity(pid)
+	exited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(exited) }()
+	t.Cleanup(func() { _ = cmd.Process.Kill(); <-exited })
+
+	job := &WorktreeJob{}
+	job.addPGID(pid, nearMiss(t, identity))
+	if err := job.Terminate(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-exited:
+		t.Fatal("a group led by another process was signalled")
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// Task intent: stopping a service also stops what its ended shell left behind.
+func TestJobStopsWhatAnEndedServiceShellLeft(t *testing.T) {
+	job := &WorktreeJob{}
+	mp, err := startManagedProcess(job, "sleep 60 >/dev/null 2>&1 & echo $!", t.TempDir(), os.Environ())
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(mp.Stdout()).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := ProcessIdentity(pid)
+	t.Cleanup(func() {
+		if pid > 1 && identity != "" && ProcessIdentity(pid) == identity {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+	<-mp.Done()
+	if err := job.Terminate(); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ProcessIdentity(pid) == identity; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("process %d survived", pid)
 		}
 	}
 }

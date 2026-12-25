@@ -104,3 +104,22 @@ func TestCaptureKeepsTailAfterRedaction(t *testing.T) {
 		t.Fatalf("lost the end of the output: %q", got)
 	}
 }
+
+// Task intent: a registered secret that contains the start of a live key stays
+// whole-redacted when the cap cuts that key.
+func TestCaptureRedactsSecretHoldingAKeyAtTheCuts(t *testing.T) {
+	const secret = "correct horse sk_live_123456"
+	masker := redact.NewMasker()
+	masker.Add(secret)
+	long := secret + strings.Repeat("Z", 1000)
+	for name, output := range map[string]string{
+		"head": long + strings.Repeat(" .", 2000),
+		"tail": strings.Repeat(". ", 2000) + long,
+	} {
+		c := newCapture(64, masker.LongestSecret())
+		_, _ = c.Write([]byte(output))
+		if got, cut, _ := c.result(masker); !cut || strings.Contains(got, "correct") || strings.Contains(got, "horse") {
+			t.Fatalf("%s: exposed the secret: %q", name, got)
+		}
+	}
+}

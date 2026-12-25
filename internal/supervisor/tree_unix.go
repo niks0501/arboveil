@@ -41,8 +41,8 @@ type Tree struct {
 // outlive every command, as arboveil's daemon is, must not inherit one.
 const MarkPrefix = "ARBOVEIL_EXEC_"
 
-// DeclareIndependent does nothing here: leaving MarkPrefix out of the daemon's
-// environment and giving it a session of its own is what keeps it.
+// DeclareIndependent does nothing here: cancelling spares a daemon for how it
+// was launched, which independent reads from the process itself.
 func DeclareIndependent() error { return nil }
 
 func foreground(f *os.File) bool {
@@ -118,7 +118,7 @@ func (t *Tree) followStops(changed, resumed chan os.Signal) {
 		if foreground(t.tty) {
 			setForeground(t.tty, pid)
 		}
-		if !t.members.root.replaced() {
+		if same, _ := t.members.root.check(); same {
 			_ = syscall.Kill(-pid, syscall.SIGCONT)
 		}
 	}
@@ -260,7 +260,7 @@ func StartTree(cmd *exec.Cmd, ownGroup bool) (*Tree, error) {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	}
 	t := &Tree{ownGroup: ownGroup, members: members{parent: os.Getpid(), mark: mark}, quit: make(chan struct{})}
-	// The guard is ready before the command can do anything.
+	// Started before the command, so that failing to start it runs nothing.
 	guard := exec.Command(self, guardArg)
 	guard.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if t.guardIn, err = guard.StdinPipe(); err != nil {
@@ -337,11 +337,18 @@ func (t *Tree) reap(exited chan os.Signal) {
 	defer t.jobs.Done()
 	defer signal.Stop(exited)
 	root, guard := t.members.root.pid, t.members.guard
+	ended := false
 	for {
 		select {
 		case <-t.quit:
 			return
 		case <-exited:
+			if !ended {
+				if same, err := t.members.root.check(); !same && err == nil {
+					ended = true
+					t.members.rootEnded()
+				}
+			}
 			reapAdopted(root, guard, int(t.members.sentinel.Load()))
 		}
 	}
@@ -355,17 +362,19 @@ func (t *Tree) Signal(sig os.Signal) {
 		return
 	}
 	// Found first: a worker is only traceable while its parents live.
-	if all, err := listProcesses(); err == nil {
-		_, _ = t.members.find(all)
-	}
-	if t.members.root.replaced() {
+	all, err := listProcesses()
+	if err != nil {
 		return
 	}
-	target := t.members.root.pid
+	_, _ = t.members.find(all)
 	if t.ownGroup {
-		target = -target
+		// find leaves the group set only while it is still the command's.
+		if group := t.members.current(); group > 1 {
+			_ = syscall.Kill(-group, s)
+		}
+	} else if same, _ := t.members.root.check(); same {
+		_ = syscall.Kill(t.members.root.pid, s)
 	}
-	_ = syscall.Kill(target, s)
 }
 
 // Kill sends SIGTERM to the whole tree, then SIGKILL two seconds later.
@@ -415,12 +424,6 @@ func (p process) alive() bool {
 	return same || err != nil
 }
 
-// replaced reports that the number is known to belong to another process now.
-func (p process) replaced() bool {
-	now, err := readProcess(p.pid)
-	return err == nil && p.identity != "" && now.identity != p.identity
-}
-
 // ProcessIdentity tells pid apart from a later process with the same number. It
 // is empty when there is no such process to inspect.
 func ProcessIdentity(pid int) string {
@@ -432,11 +435,13 @@ func ProcessIdentity(pid int) string {
 }
 
 // members says what belongs to one tree. Processes are signalled one by one,
-// each only while it is still the one that was found, never by a group number
-// that could since have been given to a stranger.
+// each only while it is still the one that was found, and by group number only
+// while holds says the group is still the tree's.
 type members struct {
+	// mu guards group and known once the command runs.
+	mu       sync.Mutex
 	root     process
-	group    int    // zero when the root shares our group, or once it is empty
+	group    int    // zero when the root shares our group, or once it is not ours
 	mark     string // environment entry everything in the tree inherits
 	parent   int    // whose children belong to the tree, when that is us
 	guard    int
@@ -460,6 +465,46 @@ func independent(pid int, self os.FileInfo) bool {
 	return err == nil && os.SameFile(self, other)
 }
 
+func (m *members) current() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.group
+}
+
+// holds reports that a process shown to be ours is in the group now: its
+// leader, one found in it before, or one carrying the tree's mark. Without one
+// the number may have been given to a stranger's group.
+func (m *members) holds(all []procInfo) bool {
+	in := func(p procInfo) bool { return p.pgid == m.group }
+	return slices.ContainsFunc(all, func(p procInfo) bool {
+		return in(p) && (p.pid == m.root.pid && p.identity == m.root.identity || m.known[p.pid] == p.identity)
+	}) || m.mark != "" && slices.ContainsFunc(all, func(p procInfo) bool {
+		return in(p) && slices.Contains(environment(p.pid), m.mark)
+	})
+}
+
+// record remembers who is in the group.
+func (m *members) record(all []procInfo) {
+	if m.known == nil {
+		m.known = map[int]string{}
+	}
+	for _, p := range all {
+		if m.group > 1 && p.pgid == m.group {
+			m.known[p.pid] = p.identity
+		}
+	}
+}
+
+// rootEnded records the group as the command ends, while its number cannot yet
+// have gone to another: later those left may show nothing that makes them ours.
+func (m *members) rootEnded() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if all, err := listProcesses(); err == nil {
+		m.record(all)
+	}
+}
+
 // find picks the tree's members out of a list of all processes.
 func (m *members) find(all []procInfo) ([]process, error) {
 	path, err := os.Executable()
@@ -470,26 +515,19 @@ func (m *members) find(all []procInfo) ([]process, error) {
 	if err != nil {
 		return nil, err
 	}
-	// A leader's number is only given out again once its group has emptied.
-	if m.group > 1 && slices.ContainsFunc(all, func(p procInfo) bool {
-		return p.pid == m.group && m.root.identity != "" && p.identity != m.root.identity
-	}) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.group > 1 && !m.holds(all) {
 		m.group = 0
 	}
 	children := map[int][]procInfo{}
 	var queue []procInfo
-	grouped := false
 	for _, p := range all {
 		children[p.ppid] = append(children[p.ppid], p)
-		inGroup := m.group > 1 && p.pgid == m.group
-		grouped = grouped || inGroup
-		if inGroup || p.pid == m.root.pid && p.identity == m.root.identity ||
+		if m.group > 1 && p.pgid == m.group || p.pid == m.root.pid && p.identity == m.root.identity ||
 			m.parent > 0 && p.ppid == m.parent || m.known[p.pid] != "" && m.known[p.pid] == p.identity {
 			queue = append(queue, p)
 		}
-	}
-	if !grouped {
-		m.group = 0
 	}
 	var found []process
 	seen := map[int]bool{os.Getpid(): true, m.guard: true, int(m.sentinel.Load()): true}

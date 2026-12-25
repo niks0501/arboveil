@@ -319,7 +319,9 @@ func runTree(cmd *exec.Cmd, timeout time.Duration) (execResult, error) {
 		expired = time.After(timeout)
 	}
 	var stopSignal os.Signal
-	forced, ctrlC := false, false
+	// typed: Ctrl+C was typed at a terminal the command shares. ended: SIGINT
+	// killed the command.
+	forced, typed, ended := false, false, false
 	stop := func() {
 		if err := tree.Kill(); err != nil {
 			res.incomplete = true
@@ -341,8 +343,7 @@ wait:
 				return res, fmt.Errorf("%w: %v", supervisor.ErrStarted, err)
 			}
 			res.code = supervisor.ExitCode(cmd.ProcessState)
-			// Ctrl+C that ended the command reached none of its other groups.
-			ctrlC = ctrlC || handoff && supervisor.EndedByInterrupt(cmd.ProcessState)
+			ended = supervisor.EndedByInterrupt(cmd.ProcessState)
 			break wait
 		case <-abandon:
 			break wait
@@ -352,7 +353,7 @@ wait:
 		case sig := <-signals:
 			// Typed, it has already reached the command.
 			if sig == os.Interrupt && tree.Typed() {
-				ctrlC = true
+				typed = true
 				continue
 			}
 			res.interrupted, stopSignal = true, sig
@@ -370,9 +371,13 @@ wait:
 	// The command can exit before its Ctrl+C is read.
 	select {
 	case sig := <-signals:
-		ctrlC = ctrlC || sig == os.Interrupt && tree.Typed()
+		typed = typed || sig == os.Interrupt && tree.Typed()
 	default:
 	}
+	// Ctrl+C that ended the command reached none of its other groups. A command
+	// that caught it keeps what it starts afterwards. Windows names no signal in
+	// an exit status, so any Ctrl+C counts there.
+	ctrlC := ended && (handoff || typed) || typed && runtime.GOOS == "windows"
 
 	switch {
 	case res.timedOut:

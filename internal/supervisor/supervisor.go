@@ -24,7 +24,6 @@ import (
 
 const maxLogLinesPerService = 1000
 
-// LogLine is one timestamped stdout or stderr line captured from a supervised service.
 // DetachedEnv tells a daemon that it was launched to run on its own.
 const DetachedEnv = "ARBOVEIL_DAEMON_DETACHED"
 
@@ -33,6 +32,7 @@ func withoutDetached(env []string) []string {
 	return slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, DetachedEnv+"=") })
 }
 
+// LogLine is one timestamped stdout or stderr line captured from a supervised service.
 type LogLine struct {
 	Timestamp time.Time `json:"timestamp"`
 	Stream    string    `json:"stream"` // "stdout" | "stderr"

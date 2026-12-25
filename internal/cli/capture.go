@@ -75,7 +75,7 @@ func (c *capture) result(masker *redact.Masker) (string, bool, int64) {
 		end = max(0, len(raw)-c.margin)
 		// A token longer than the margin may run on to what marks it as a key.
 		if k := redact.TrailingKey(c.head); k > 0 {
-			at := len(raw) - k
+			at, _ := masker.Cover(raw, len(raw)-k, len(raw))
 			raw = raw[:at] + "[REDACTED]"
 			if end > at {
 				end = len(raw)
@@ -99,6 +99,7 @@ func (c *capture) result(masker *redact.Masker) (string, bool, int64) {
 		run := c.dropped
 		run.Feed(c.tail[:start])
 		if k := run.Continue(c.tail[start:]); k > 0 {
+			_, k = masker.Cover(window, 0, k)
 			window = "[REDACTED]" + window[k:]
 			if lead = max(0, c.margin-k); lead > 0 {
 				lead += len("[REDACTED]")

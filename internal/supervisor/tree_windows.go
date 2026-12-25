@@ -254,6 +254,8 @@ func stopAllButDaemons(j *WorktreeJob, root uint32) (spared bool, err error) {
 			}
 			_ = windows.CloseHandle(proc)
 		}
+		// One that could not be inspected may be a daemon: no atomic stop then.
+		spared = spared || len(failed) > 0
 		if spared {
 			for _, proc := range others {
 				_ = windows.TerminateProcess(proc, 1)

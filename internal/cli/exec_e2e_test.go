@@ -2,10 +2,12 @@ package cli_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -26,9 +28,17 @@ const [pidFile, mode = ""] = process.argv.slice(2);
 const ignore = mode === "stubborn" ? "process.on('SIGTERM', () => {}); process.on('SIGINT', () => {});" : "";
 eval(ignore);
 if (mode === "catch") process.on("SIGINT", () => { require("fs").writeFileSync(pidFile + ".sigint", ""); process.exit(0); });
-const own = mode === "detached" || mode === "cleared";
-spawn(process.execPath, ["-e", ignore + "require('fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000)", pidFile],
-  { stdio: own ? "ignore" : "inherit", detached: own, env: mode === "cleared" ? {} : process.env }).unref();
+const own = mode !== "" && mode !== "stubborn" && mode !== "catch";
+const cleared = mode === "cleared" || mode === "orphaned";
+const record = "require('fs').writeFileSync(process.argv[1], String(process.pid));";
+let run = ["-e", ignore + record + "setInterval(() => {}, 1000)", pidFile];
+// "orphaned" starts the worker through a parent that ends at once, and the
+// worker names itself only once that parent is gone.
+if (mode === "orphaned") {
+  const worker = "const p = process.ppid; setInterval(() => { if (process.ppid !== p) { " + record + " } }, 50)";
+  run = ["-e", "require('child_process').spawn(process.execPath, ['-e', " + JSON.stringify(worker) + ", process.argv[1]], { stdio: 'ignore', detached: true, env: {} }).unref(); setTimeout(() => {}, 500)", pidFile];
+}
+spawn(process.execPath, run, { stdio: own ? "ignore" : "inherit", detached: own, env: cleared ? {} : process.env }).unref();
 setInterval(() => {}, 1000);
 `
 
@@ -67,20 +77,36 @@ env = { API_MODE = "test-${PORT}" }
 	return bin, main, worktree, home
 }
 
-func readPID(t *testing.T, path string) int {
+// awaitPID takes ownership of the process named in path as soon as it is named,
+// while it runs: afterwards its number could be another's. Call it before what
+// starts the process, and the result once that has run.
+func awaitPID(t *testing.T, path string) func() int {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for time.Now().Before(deadline) {
-		if b, err := os.ReadFile(path); err == nil {
-			if pid, err := strconv.Atoi(string(b)); err == nil && pid > 1 {
+	found := make(chan int, 1)
+	go func() {
+		for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			b, err := os.ReadFile(path)
+			if pid, bad := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && bad == nil && pid > 1 {
 				cleanUp(t, pid)
-				return pid
+				found <- pid
+				return
 			}
 		}
-		time.Sleep(20 * time.Millisecond)
+		found <- 0
+	}()
+	return func() int {
+		t.Helper()
+		pid := <-found
+		if pid == 0 {
+			t.Fatalf("no process ID in %s", path)
+		}
+		return pid
 	}
-	t.Fatalf("no process ID in %s", path)
-	return 0
+}
+
+func readPID(t *testing.T, path string) int {
+	t.Helper()
+	return awaitPID(t, path)()
 }
 
 // cleanUp kills pid after the test only while it is still the process seen
@@ -91,6 +117,10 @@ func cleanUp(t *testing.T, pid int) {
 		return
 	}
 	identity := supervisor.ProcessIdentity(pid)
+	// Only Windows keeps no identity: elsewhere an empty one proves nothing.
+	if identity == "" && runtime.GOOS != "windows" {
+		return
+	}
 	t.Cleanup(func() {
 		if supervisor.ProcessIdentity(pid) == identity {
 			_ = p.Kill()
@@ -114,6 +144,7 @@ func TestExecStopsGrandchildren(t *testing.T) {
 	bin, _, worktree, home := execRepo(t)
 
 	pidFile := filepath.Join(t.TempDir(), "timeout.pid")
+	grand := awaitPID(t, pidFile)
 	started := time.Now()
 	code, out, errOut := runCLI(t, bin, worktree, home, "exec", "--json", "--timeout", "5s", "--", "node", "tree.js", pidFile)
 	var doc struct {
@@ -126,14 +157,15 @@ func TestExecStopsGrandchildren(t *testing.T) {
 	if took := time.Since(started); took > 30*time.Second {
 		t.Fatalf("timeout took %s", took)
 	}
-	waitGone(t, readPID(t, pidFile))
+	waitGone(t, grand())
 
 	for _, mode := range []string{"detached", "cleared"} {
 		pidFile = filepath.Join(t.TempDir(), mode+".pid")
+		grand = awaitPID(t, pidFile)
 		if code, out, errOut := runCLI(t, bin, worktree, home, "exec", "--json", "--timeout", "5s", "--", "node", "tree.js", pidFile, mode); code != 124 {
 			t.Fatalf("%s: exit %d\n%s\n%s", mode, code, out, errOut)
 		}
-		waitGone(t, readPID(t, pidFile))
+		waitGone(t, grand())
 	}
 
 	// A harness that gives up kills exec itself, which then runs no cleanup.
@@ -160,12 +192,21 @@ func TestExecTimeoutSparesOwnDaemon(t *testing.T) {
 	other := t.TempDir()
 	t.Cleanup(func() { _, _, _ = runCLI(t, bin, main, other, "daemon", "stop", "--json") })
 	t.Setenv("ARBOVEIL_DAEMON_DETACHED", "1")
-	if code, out, errOut := runCLI(t, bin, worktree, home, "exec", "--json", "--timeout", "8s", "--", bin, "--home", other, "daemon", "--foreground", "--proxy-port", strconv.Itoa(pickFreePort(t))); code != 124 {
-		t.Fatalf("foreground daemon: exit %d\n%s\n%s", code, out, errOut)
+	timed := exec.Command(bin, "--cwd", worktree, "--home", home, "exec", "--json", "--timeout", "8s", "--", bin, "--home", other, "daemon", "--foreground", "--proxy-port", strconv.Itoa(pickFreePort(t)))
+	if err := timed.Start(); err != nil {
+		t.Fatal(err)
 	}
+	// Read while it runs: a daemon that is asked to stop removes its record.
 	foreground, err := daemon.ReadMeta(other)
+	for deadline := time.Now().Add(8 * time.Second); err != nil && time.Now().Before(deadline); foreground, err = daemon.ReadMeta(other) {
+		time.Sleep(20 * time.Millisecond)
+	}
 	if err != nil {
 		t.Fatal(err)
+	}
+	var exit *exec.ExitError
+	if err := timed.Wait(); !errors.As(err, &exit) || exit.ExitCode() != 124 {
+		t.Fatalf("foreground daemon: %v, want exit 124", err)
 	}
 	waitGone(t, foreground.PID)
 	script := `const { spawnSync } = require("node:child_process");
@@ -174,6 +215,7 @@ require("fs").writeFileSync(process.argv[4], String(r.status));
 require("child_process").spawn(process.execPath, ["-e", "require('fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000)", process.argv[5]], { stdio: "ignore", detached: true }).unref();
 setInterval(() => {}, 1000);`
 	status, worker := filepath.Join(t.TempDir(), "status"), filepath.Join(t.TempDir(), "worker.pid")
+	started := awaitPID(t, worker)
 	code, out, errOut := runCLI(t, bin, worktree, home, "exec", "--json", "--timeout", "20s", "--", "node", "-e", script, bin, nested, strconv.Itoa(pickFreePort(t)), status, worker)
 	if got, err := os.ReadFile(status); code != 124 || string(got) != "0" {
 		t.Fatalf("nested daemon start: exit %d, status %q %v\n%s\n%s", code, got, err, out, errOut)
@@ -185,7 +227,7 @@ setInterval(() => {}, 1000);`
 	if !supervisor.IsPIDAlive(meta.PID) {
 		t.Fatal("the daemon started inside the timed-out command was stopped")
 	}
-	waitGone(t, readPID(t, worker))
+	waitGone(t, started())
 }
 
 // Task intent: a harness can rely on NOT_HYDRATED, on flags never swallowing
@@ -283,6 +325,23 @@ func TestExecRefusesDriftAndKeepsArgumentsPrivate(t *testing.T) {
 	}
 	mustWriteFile(t, database, "")
 	refused("replaced database")
+
+	// Nor is one that a hook removed before hydration finished.
+	current, err := os.ReadFile(toml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{worktree, filepath.Join(filepath.Dir(worktree), "main")} {
+		mustWriteFile(t, filepath.Join(root, "arboveil.toml"), string(current)+"[hooks]\npost_hydrate = [\"node drop.js\"]\n")
+	}
+	mustWriteFile(t, filepath.Join(worktree, "drop.js"), fmt.Sprintf("require('fs').rmSync(%q, { force: true })", database))
+	if code, out := exec("--", "node", "-e", "0"); code != 0 {
+		t.Fatalf("hydrate with a hook removing the database: exit %d\n%s", code, out)
+	}
+	refused("database removed by a hook")
+	for _, root := range []string{worktree, filepath.Join(filepath.Dir(worktree), "main")} {
+		mustWriteFile(t, filepath.Join(root, "arboveil.toml"), string(current))
+	}
 
 	hydrate()
 	if code, out, errOut := runCLI(t, bin, worktree, home, "daemon", "stop", "--json"); code != 0 {

@@ -6,11 +6,14 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/niks0501/arboveil/internal/supervisor"
 )
 
 // session says how exec stands at its terminal: alone with all three streams on
@@ -125,7 +128,10 @@ var sessions = map[string]session{"terminal": ownTerminal, "piped output": piped
 func TestExecTerminalKeysStayWithTheCommand(t *testing.T) {
 	for name, how := range sessions {
 		t.Run(name, func(t *testing.T) {
-			cmd, master, see := atTerminal(t, how, "--", "sh", "-c", "trap 'echo caught' INT; echo ready; until read answer </dev/tty; do :; done; echo got-$answer")
+			// What the command starts after catching Ctrl+C is left running.
+			pidFile := filepath.Join(t.TempDir(), "worker.pid")
+			worker := awaitPID(t, pidFile)
+			cmd, master, see := atTerminal(t, how, "--", "sh", "-c", `trap 'echo caught' INT; echo ready; until read answer </dev/tty; do :; done; sleep 30 </dev/null >/dev/null 2>&1 & echo $! >"$0"; echo got-$answer`, pidFile)
 			see("ready")
 			typed(t, master, "\x03")
 			see("caught")
@@ -135,6 +141,9 @@ func TestExecTerminalKeysStayWithTheCommand(t *testing.T) {
 			see("got-yes")
 			if err := cmd.Wait(); err != nil {
 				t.Fatal(err)
+			}
+			if !supervisor.IsPIDAlive(worker()) {
+				t.Fatal("a normal exit stopped what the command left running")
 			}
 		})
 	}

@@ -49,6 +49,8 @@ type Hydration struct {
 	DurationMS        int64                      `json:"duration_ms"`
 	MergedEnv         map[string]string          `json:"merged_env"`
 	BrowserProfileDir string                     `json:"browser_profile_dir"`
+	// database identifies the database file as provisioned.
+	database os.FileInfo
 }
 
 func (d *Daemon) provision(ctx context.Context, wt *gitwt.Info, cfg *config.Config, cfgPath string, freshDeps bool, callerEnv []string) (*Hydration, error) {
@@ -201,6 +203,9 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		}
 		d.standbys.Refill(d.gitContext, opts)
 	}
+	// Identified before the hooks run, which could replace the file. One that
+	// cannot be identified is never reused.
+	database, _ := databaseFile(rec.DBPath)
 	overlayEnv(wtEnv, cfg, wt, rec, origin, inboxURL, webhookURL, dbRes.EnvValue)
 
 	for _, hook := range cfg.Hooks.PostHydrate {
@@ -214,6 +219,7 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		return nil, err
 	}
 	return &Hydration{
+		database:      database,
 		Worktree:      wt,
 		Config:        cfg,
 		ConfigPath:    cfgPath,
@@ -325,12 +331,12 @@ func (c *completion) current(wt *gitwt.Info) bool {
 	if checkoutStamp(wt) != c.checkout {
 		return false
 	}
-	file, err := databaseFile(c.lease[4])
-	if err != nil {
-		return false
+	if c.lease[4] == "" {
+		return true
 	}
-	if file == nil || c.database == nil {
-		return file == nil && c.database == nil
+	file, err := databaseFile(c.lease[4])
+	if err != nil || file == nil || c.database == nil {
+		return false
 	}
 	return os.SameFile(file, c.database)
 }
@@ -371,9 +377,7 @@ func (d *Daemon) complete(h *Hydration, inputs *fileinput.Snapshot) (*completion
 		}
 	}
 	kept := Hydration{Worktree: h.Worktree, Config: h.Config, ConfigPath: h.ConfigPath, ProxyPort: h.ProxyPort, Origin: h.Origin, SMTPPort: h.SMTPPort, RedisDB: h.RedisDB, RedisMode: h.RedisMode, RedisEndpoint: h.RedisEndpoint, WorktreeSlot: h.WorktreeSlot, Database: &db.Result{}, MergedEnv: maps.Clone(h.MergedEnv), BrowserProfileDir: h.BrowserProfileDir}
-	// One that cannot be identified is never reused: current fails on it too.
-	database, _ := databaseFile(lease[4])
-	return &completion{h: kept, lease: lease, env: inputs.Only(files), checkout: checkoutStamp(h.Worktree), database: database}, nil
+	return &completion{h: kept, lease: lease, env: inputs.Only(files), checkout: checkoutStamp(h.Worktree), database: h.database}, nil
 }
 
 func (d *Daemon) hydratedEnv(s *session, req hydrateRequest) (*Hydration, error) {

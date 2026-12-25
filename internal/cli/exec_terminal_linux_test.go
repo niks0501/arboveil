@@ -10,7 +10,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// openTerminal returns both ends of a new pseudo-terminal.
 func openTerminal(t *testing.T) (master, terminal *os.File) {
 	t.Helper()
 	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
@@ -33,14 +32,16 @@ func openTerminal(t *testing.T) (master, terminal *os.File) {
 	return master, terminal
 }
 
-// Task intent: a long session does not pile up the ended processes that exec
-// adopts from its command.
+// Task intent: exec adopts what its command orphans, and a long session does
+// not pile up those that ended.
 func TestExecReapsAdoptedProcesses(t *testing.T) {
 	bin, _, worktree, home := execRepo(t)
-	script := `for i in 1 2 3; do (sleep 0.1 &); done; sleep 1
-for stat in /proc/[0-9]*/stat; do awk -v parent=$PPID '$3 == "Z" && $4 == parent' "$stat" 2>/dev/null; done; echo checked`
+	// The sleeper's parent ends at once. $PPID is exec.
+	script := `(sleep 2 >/dev/null & echo $! >pid); read pid <pid; sleep 1
+awk -v parent=$PPID '{ print ($4 == parent ? "adopted" : "not adopted") }' /proc/$pid/stat; sleep 2
+test -e /proc/$pid && echo unreaped || echo reaped`
 	code, out, errOut := runCLI(t, bin, worktree, home, "exec", "--", "sh", "-c", script)
-	if code != 0 || strings.TrimSpace(out) != "checked" {
-		t.Fatalf("ended processes left unreaped: exit %d\n%s\n%s", code, out, errOut)
+	if code != 0 || strings.Join(strings.Fields(out), " ") != "adopted reaped" {
+		t.Fatalf("exit %d\n%s\n%s", code, out, errOut)
 	}
 }

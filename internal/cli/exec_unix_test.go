@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"testing"
 
@@ -36,8 +37,13 @@ func TestExecSignalsReachGrandchildren(t *testing.T) {
 		{"group killed, detached", "detached", syscall.SIGKILL, -1},
 		{"group killed, cleared", "cleared", syscall.SIGKILL, -1},
 		{"cleared", "cleared", syscall.SIGTERM, 143},
+		{"orphaned, cleared", "orphaned", syscall.SIGTERM, 143},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// macOS gives an orphan to launchd, a documented limit.
+			if tc.mode == "orphaned" && runtime.GOOS != "linux" {
+				t.Skip("only Linux adopts an orphan")
+			}
 			pidFile := filepath.Join(t.TempDir(), "grand.pid")
 			cmd := exec.Command(bin, "--cwd", worktree, "--home", home, "exec", "--", "node", "tree.js", pidFile, tc.mode)
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -71,6 +77,19 @@ func TestExecSignalsReachGrandchildren(t *testing.T) {
 			waitGone(t, grand)
 		})
 	}
+}
+
+// Task intent: a timeout stops what an ended command left holding its output,
+// even a program that cleared its environment.
+func TestExecTimeoutStopsWhatAnEndedCommandLeft(t *testing.T) {
+	bin, _, worktree, home := execRepo(t)
+	pidFile := filepath.Join(t.TempDir(), "left.pid")
+	left := awaitPID(t, pidFile)
+	code, out, errOut := runCLI(t, bin, worktree, home, "exec", "--json", "--timeout", "5s", "--", "sh", "-c", `env -i /bin/sleep 60 & echo $! >"$0"`, pidFile)
+	if code != 124 {
+		t.Fatalf("exit %d\n%s\n%s", code, out, errOut)
+	}
+	waitGone(t, left())
 }
 
 // Task intent: a new daemon stops the services a killed daemon left running.

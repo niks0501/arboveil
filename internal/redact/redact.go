@@ -155,11 +155,58 @@ func (m *Masker) LongestSecret() int {
 
 // Scrub replaces all registered secrets and recognized live-key patterns in text with [REDACTED].
 func (m *Masker) Scrub(text string) string {
-	out, _ := m.ScrubCut(text, 0)
+	if text == "" {
+		return text
+	}
+	out := text
+	if m != nil {
+		m.mu.RLock()
+		for _, s := range m.sorted {
+			out = strings.ReplaceAll(out, s, "[REDACTED]")
+		}
+		m.mu.RUnlock()
+	}
+	for _, p := range livePatterns {
+		if len(out) >= p.minLen && strings.Contains(out, p.hint) {
+			out = p.re.ReplaceAllString(out, "[REDACTED]")
+		}
+	}
 	return out
 }
 
-// ScrubCut is Scrub, also saying where position cut of text ends up, so that a
+// Cover widens text[from:to] until no registered secret crosses either end, so
+// that a caller replacing that span leaves no part of one behind.
+func (m *Masker) Cover(text string, from, to int) (int, int) {
+	if m == nil {
+		return from, to
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for grown := true; grown; {
+		grown = false
+		for _, s := range m.sorted {
+			for _, edge := range []int{from, to} {
+				// Occurrences that could begin before edge and end after it.
+				low := max(0, edge-len(s)+1)
+				high := min(len(text), edge+len(s)-1)
+				if low >= high {
+					continue
+				}
+				if i := strings.Index(text[low:high], s); i >= 0 {
+					if at := low + i; at < from {
+						from, grown = at, true
+					}
+					if end := low + strings.LastIndex(text[low:high], s) + len(s); end > to {
+						to, grown = end, true
+					}
+				}
+			}
+		}
+	}
+	return from, to
+}
+
+// ScrubCut is Scrub for a text that was cut, also saying where position cut of text ends up, so that a
 // caller can trim by the original bytes. A cut inside a redacted span moves to
 // its start.
 func (m *Masker) ScrubCut(text string, cut int) (string, int) {
