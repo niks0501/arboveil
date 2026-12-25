@@ -54,7 +54,11 @@ func (o Options) created(name, identity string) error {
 }
 
 func shadowTaken(name string) error {
-	return aperr.New("SHADOW_DB_NOT_OWNED",
+	return taken("SHADOW_DB_NOT_OWNED", name)
+}
+
+func taken(code, name string) error {
+	return aperr.New(code,
 		fmt.Sprintf("database %s already exists and arboveil has no record of creating it", name),
 		"rename or drop that database yourself, then run the command again")
 }
@@ -261,8 +265,7 @@ func Drop(ctx context.Context, opts Options, dbName, dbPath string) error {
 		if dbName == "" || !strings.Contains(dbName, "_av_") {
 			return nil
 		}
-		_, err := dropMySQL(ctx, opts, dbName)
-		return err
+		return dropMySQL(ctx, opts, dbName)
 	default:
 		return nil
 	}
@@ -315,6 +318,11 @@ func resolveSQLiteGoldenPath(opts Options) string {
 
 // SQLiteOnlineBackup copies srcPath to dstPath using SQLite's native Online Backup API (WAL-safe).
 func SQLiteOnlineBackup(ctx context.Context, srcPath, dstPath string) error {
+	return sqliteBackup(ctx, srcPath, dstPath, func() error { return nil })
+}
+
+// sqliteBackup calls ready once the copy is complete and dstPath is about to change.
+func sqliteBackup(ctx context.Context, srcPath, dstPath string, ready func() error) error {
 	if _, err := os.Stat(srcPath); err != nil {
 		return aperr.Wrap(err, "SQLITE_GOLDEN_MISSING",
 			fmt.Sprintf("golden SQLite database not found at %s", srcPath),
@@ -385,6 +393,10 @@ func SQLiteOnlineBackup(ctx context.Context, srcPath, dstPath string) error {
 	})
 	if err != nil {
 		return aperr.Wrap(err, "SQLITE_BACKUP_FAILED", fmt.Sprintf("SQLite Online Backup failed: %v", err), "check golden SQLite file permissions")
+	}
+
+	if err := ready(); err != nil {
+		return err
 	}
 
 	// Ensure no stale WAL/SHM sidecars remain beside dstPath before atomic swap.
@@ -485,15 +497,20 @@ func provisionSQLite(ctx context.Context, opts Options, forceReset bool) (*Resul
 	if !forceReset && !os.IsNotExist(destErr) && markerErr != nil {
 		return result, nil
 	}
-	if migrate {
-		// The marker goes down first: a file published without it would be reused unmigrated.
-		if err := placeMarker(opts.WorktreeRoot, dest+sqliteMigrating); err != nil {
-			return nil, err
+	// The marker goes down just before dest changes: a file published without it would be reused
+	// unmigrated, and one placed earlier would condemn the good copy a failed backup left alone.
+	mark := func() error {
+		if !migrate {
+			return nil
 		}
+		return placeMarker(opts.WorktreeRoot, dest+sqliteMigrating)
 	}
 	if bootstrap {
 		if err := removeSQLite(dest); err != nil {
 			return nil, aperr.Wrap(err, "SQLITE_SWAP_FAILED", fmt.Sprintf("cannot replace worktree SQLite DB %s (stop running services first): %v", dest, err), "arboveil down --json && arboveil db reset --json")
+		}
+		if err := mark(); err != nil {
+			return nil, err
 		}
 		f, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err != nil {
@@ -502,7 +519,7 @@ func provisionSQLite(ctx context.Context, opts Options, forceReset bool) (*Resul
 		if err := f.Close(); err != nil {
 			return nil, err
 		}
-	} else if err := SQLiteOnlineBackup(ctx, golden, dest); err != nil {
+	} else if err := sqliteBackup(ctx, golden, dest, mark); err != nil {
 		return nil, err
 	}
 	if migrate {
@@ -619,7 +636,10 @@ func provisionMySQL(ctx context.Context, opts Options, forceReset bool) (*Result
 	if existing != "" && opts.standby {
 		return nil, fmt.Errorf("standby name already in use")
 	}
-	shadow := shadowFor(opts, wtDB)
+	shadow, err := shadowFor(opts, wtDB)
+	if err != nil {
+		return nil, err
+	}
 	// A spare's shadow waits until the spare is on record, which is what a later cleanup goes by.
 	if shadow != "" && !opts.standby {
 		if err := ensureMySQLShadow(ctx, conn, opts, shadow); err != nil {
@@ -721,35 +741,43 @@ func ensureMySQLShadow(ctx context.Context, conn *sql.DB, opts Options, name str
 	return opts.created(name, "")
 }
 
-// dropMySQL returns the names whose DROP the server accepted, also when a later step fails.
-func dropMySQL(ctx context.Context, opts Options, dbName string) (dropped []string, err error) {
+func dropMySQL(ctx context.Context, opts Options, dbName string) error {
 	if err := assertValidIdent(dbName); err != nil {
-		return nil, err
+		return err
 	}
 	adminDSN, baseDB, err := mysqlAdminDSN(opts)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if strings.EqualFold(dbName, baseDB) {
-		return nil, nil
+		return nil
 	}
 	conn, err := sql.Open("mysql", adminDSN)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS `%s`", dbName)); err != nil {
-		return nil, err
+	names := []string{dbName}
+	// MySQL gives a database no identity, so a shadow is dropped only by the standby that just made it:
+	// later, the one under its recorded name may be someone else's.
+	if shadow := envfile.ShadowName(dbName); opts.standby {
+		if ok, err := opts.owns(shadow, ""); err != nil {
+			return err
+		} else if ok {
+			names = append(names, shadow)
+		}
 	}
-	dropped = []string{dbName}
-	shadow := envfile.ShadowName(dbName)
-	if ok, err := opts.owns(shadow, ""); err != nil || !ok {
-		return dropped, err
+	for _, name := range names {
+		if _, err := conn.ExecContext(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS `%s`", name)); err != nil {
+			return err
+		}
+		if opts.Ledger != nil {
+			if err := opts.Ledger.Forget(name); err != nil {
+				return err
+			}
+		}
 	}
-	if _, err := conn.ExecContext(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS `%s`", shadow)); err != nil {
-		return dropped, err
-	}
-	return append(dropped, shadow), opts.Ledger.Forget(shadow)
+	return nil
 }
 
 func migrateEnv(mode, envKey, dbName, server string, baseEnv map[string]string, caller []string) map[string]string {
@@ -783,29 +811,58 @@ func migrateEnv(mode, envKey, dbName, server string, baseEnv map[string]string, 
 	return envMap
 }
 
-// Inherited is what a worktree's processes can see: services inherit the daemon's environment beneath
-// the caller's, and the worktree's own files over both.
+// Inherited is what a worktree's processes can see: the caller's environment, or this process's when no
+// other was sent, and the worktree's files over it.
 func Inherited(caller []string, worktree map[string]string) map[string]string {
+	if caller == nil {
+		caller = os.Environ()
+	}
 	env := map[string]string{}
-	for _, list := range [][]string{os.Environ(), caller} {
-		for _, pair := range list {
-			if k, v, ok := strings.Cut(pair, "="); ok && k != "" {
-				env[k] = v
-			}
+	for _, pair := range caller {
+		if k, v, ok := strings.Cut(pair, "="); ok && k != "" {
+			env[k] = v
 		}
 	}
 	maps.Copy(env, worktree)
 	return env
 }
 
-// shadowFor names the shadow database a migration or the app is given, or nothing. It reads the same
-// variables they do, so what they are handed is what gets created and checked.
-func shadowFor(opts Options, dbName string) string {
+const shadowKey = "SHADOW_DATABASE_URL"
+
+// shadowFor names the shadow database a migration or the app is given, or nothing. Prisma empties that
+// database, so an address that cannot be shown to be the worktree's shadow stops the caller: one in a
+// file has to be the shadow already, one only inherited has to be rewritable to it.
+func shadowFor(opts Options, dbName string) (string, error) {
 	env := Inherited(opts.CallerEnv, opts.WorktreeEnv)
-	if _, ok := envfile.IsolatedDatabaseVars(env, Server(opts), opts.Config.EnvKey, opts.Config.Mode, dbName)["SHADOW_DATABASE_URL"]; ok {
-		return envfile.ShadowName(dbName)
+	value := env[shadowKey]
+	if strings.TrimSpace(value) == "" || opts.Config.EnvKey == shadowKey {
+		return "", nil
 	}
-	return ""
+	if _, ok := envfile.IsolatedDatabaseVars(env, Server(opts), opts.Config.EnvKey, opts.Config.Mode, dbName)[shadowKey]; !ok {
+		return "", shadowUnverified()
+	}
+	return envfile.ShadowName(dbName), nil
+}
+
+func shadowUnverified() error {
+	return aperr.New("SHADOW_DB_UNVERIFIED", shadowKey+" does not name a shadow database arboveil can check",
+		"point it at the worktree database's server, or remove it from the env files and [env.rewrite]")
+}
+
+// writtenShadow is shadowFor for the settings dbName's own tools are about to read, or already do: a
+// value in a file must be that shadow already. A build or a spare runs with another database's files,
+// and is given its own address in the environment instead.
+func writtenShadow(opts Options, dbName string) (string, error) {
+	name, err := shadowFor(opts, dbName)
+	value, inFile := opts.WorktreeEnv[shadowKey]
+	if name == "" || !inFile {
+		return name, err
+	}
+	env := Inherited(opts.CallerEnv, opts.WorktreeEnv)
+	if envfile.IsolatedDatabaseVars(env, Server(opts), opts.Config.EnvKey, opts.Config.Mode, dbName)[shadowKey] != value {
+		return "", shadowUnverified()
+	}
+	return name, nil
 }
 
 // Server is the host:port the worktree's database is on, the only place its shadow database can be.
@@ -835,8 +892,8 @@ func ClaimShadow(ctx context.Context, o Options) error {
 		return claimSQLiteShadow(o)
 	case "pg-template":
 		wtDB, _, _ := ResolveTarget(o)
-		if shadowFor(o, wtDB) == "" {
-			return nil
+		if name, err := writtenShadow(o, wtDB); name == "" {
+			return err
 		}
 		dsn, _, err := postgresAdminDSN(o)
 		if err != nil {
@@ -855,9 +912,9 @@ func ClaimShadow(ctx context.Context, o Options) error {
 		return ensurePostgresShadow(ctx, conn, o, wtDB)
 	case "mysql", "mysql-pool", "mysql-schema":
 		wtDB, _, _ := ResolveTarget(o)
-		name := shadowFor(o, wtDB)
+		name, err := writtenShadow(o, wtDB)
 		if name == "" {
-			return nil
+			return err
 		}
 		dsn, _, err := mysqlAdminDSN(o)
 		if err != nil {
@@ -877,9 +934,9 @@ func ClaimShadow(ctx context.Context, o Options) error {
 }
 
 func claimSQLiteShadow(o Options) error {
-	path := shadowFor(o, sqliteDestPath(o.WorktreeRoot, o.Slug))
+	path, err := writtenShadow(o, sqliteDestPath(o.WorktreeRoot, o.Slug))
 	if path == "" {
-		return nil
+		return err
 	}
 	_, statErr := os.Lstat(path)
 	if statErr != nil && !os.IsNotExist(statErr) {
@@ -956,6 +1013,9 @@ func scrubOutput(env map[string]string, out string) string {
 // ResetEnv is the environment a reset migrates with: what hydrate would write, beneath what the
 // worktree's files already hold. A worktree never hydrated has only the former.
 func ResetEnv(o Options, cfg *config.Config, masker *redact.Masker) (map[string]string, error) {
+	if guard := unsetGuard(o, cfg); guard != "" {
+		return nil, aperr.New("DB_RESET_NEEDS_HYDRATE", fmt.Sprintf("this worktree has no isolated %s settings yet, so migrate_cmd could reach the main checkout's", guard), "arboveil hydrate --json")
+	}
 	_, _, value := ResolveTarget(o)
 	env, err := envfile.Isolated(o.MainRepoRoot, o.WorktreeRoot, cfg, envfile.RewriteContext{WorktreeSlug: o.Slug, DBDatabase: value, MainEnv: o.MainEnv, DBServer: Server(o)}, masker)
 	if err != nil {
@@ -963,6 +1023,27 @@ func ResetEnv(o Options, cfg *config.Config, masker *redact.Masker) (map[string]
 	}
 	maps.Copy(env, o.WorktreeEnv)
 	return env, nil
+}
+
+// unsetGuard names an enabled guard whose lease values only a hydrate writes and the worktree's files
+// still lack, or nothing.
+func unsetGuard(o Options, cfg *config.Config) string {
+	main := Inherited(o.CallerEnv, o.MainEnv)
+	wt, prefix := o.WorktreeEnv, envfile.RedisPrefix(o.Slug)
+	if cfg.Guard.RedisIsolate && envfile.ReadRedis(main).Present && wt["CACHE_PREFIX"] != prefix && wt["REDIS_PREFIX"] != prefix {
+		return "Redis"
+	}
+	if cfg.Guard.MailSink && (main["MAIL_HOST"] != "" || main["MAIL_MAILER"] != "") && (wt["MAIL_PORT"] == "" || wt["MAIL_PORT"] == main["MAIL_PORT"]) {
+		return "mail"
+	}
+	if cfg.Guard.WebhookSink && wt["ARBOVEIL_WEBHOOK_URL"] == "" {
+		for key := range main {
+			if strings.Contains(key, "WEBHOOK") && !strings.HasPrefix(key, "ARBOVEIL_") {
+				return "webhook"
+			}
+		}
+	}
+	return ""
 }
 
 // runMigrateCmd runs migrate_cmd in the worktree, so it applies that branch's migrations.
@@ -973,6 +1054,9 @@ func runMigrateCmd(o Options, dbName string) error {
 	}
 	cmd := shell.Command(o.Config.MigrateCmd)
 	cmd.Dir = o.WorktreeRoot
+	if _, err := shadowFor(o, dbName); err != nil {
+		return err
+	}
 	env := migrateEnv(o.Config.Mode, o.Config.EnvKey, dbName, Server(o), o.WorktreeEnv, caller)
 	// A staging build is given the worktree's shadow database, which exists; one named after the staging
 	// database would not, and nothing would drop it.

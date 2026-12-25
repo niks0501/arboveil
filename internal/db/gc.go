@@ -6,11 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/niks0501/arboveil/internal/aperr"
-	"github.com/niks0501/arboveil/internal/envfile"
 )
 
 // BaseName is the main database whose name every derived database of o starts from.
@@ -145,54 +143,16 @@ func DropDerived(ctx context.Context, o Options, found Derived, unused func() (b
 	return "", nil
 }
 
-// DropSpare drops a MySQL spare and its shadow, returning the names whose DROP the server accepted.
-func DropSpare(ctx context.Context, o Options, name string) ([]string, error) {
-	if !strings.Contains(name, "_av_") {
-		return nil, nil
-	}
-	return dropMySQL(ctx, o, name)
-}
-
-// SpareState lists what dropping a MySQL spare would remove, the spare and its shadow when arboveil
-// made it, and reports whether either has sessions. An error means that cannot be told, so the caller
-// leaves both.
-func SpareState(ctx context.Context, o Options, name string) (drops []string, busy bool, err error) {
+// Present reports whether the MySQL server has a database of this name.
+func Present(ctx context.Context, o Options, name string) (bool, error) {
 	dsn, _, err := mysqlAdminDSN(o)
 	if err != nil {
-		return nil, false, err
+		return false, err
 	}
 	conn, err := sql.Open("mysql", dsn)
 	if err != nil {
-		return nil, false, err
+		return false, err
 	}
 	defer conn.Close()
-	// A name without the marker is its own shadow name.
-	for _, candidate := range slices.Compact([]string{name, envfile.ShadowName(name)}) {
-		found, err := mysqlExists(ctx, conn, candidate)
-		if err != nil {
-			return nil, false, err
-		}
-		if found && candidate != name {
-			if found, err = o.owns(candidate, ""); err != nil {
-				return nil, false, err
-			}
-		}
-		if found {
-			drops = append(drops, candidate)
-		}
-	}
-	if len(drops) == 0 {
-		return nil, false, nil
-	}
-	// Without PROCESS the list silently leaves out other accounts' sessions.
-	var visible int
-	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM INFORMATION_SCHEMA.USER_PRIVILEGES WHERE PRIVILEGE_TYPE = 'PROCESS' AND GRANTEE = CONCAT(QUOTE(SUBSTRING_INDEX(CURRENT_USER(), '@', 1)), '@', QUOTE(SUBSTRING_INDEX(CURRENT_USER(), '@', -1)))`).Scan(&visible); err != nil {
-		return drops, false, err
-	}
-	if visible == 0 {
-		return drops, false, errors.New("the account lacks the PROCESS privilege")
-	}
-	var sessions int
-	err = conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM INFORMATION_SCHEMA.PROCESSLIST WHERE DB IN (?,?) AND ID <> CONNECTION_ID()`, name, envfile.ShadowName(name)).Scan(&sessions)
-	return drops, sessions > 0, err
+	return mysqlExists(ctx, conn, name)
 }

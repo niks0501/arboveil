@@ -100,7 +100,7 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		if err != nil {
 			return nil, err
 		}
-		if err := d.own(&opts); err != nil {
+		if err := d.own(&opts, cfg.Env.Files, cfgPath); err != nil {
 			return nil, err
 		}
 	}
@@ -155,12 +155,6 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 				defer cancel()
 				return nil, errors.Join(err, db.Drop(cleanup, opts, plannedName, plannedPath))
 			}
-			// The lease now accounts for a claimed spare.
-			if claimed {
-				if err := d.retireSpare(opts, plannedName); err != nil {
-					return nil, err
-				}
-			}
 		}
 	}
 	rctx := envfile.RewriteContext{
@@ -214,12 +208,6 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		return nil, fmt.Errorf("read worktree environment: %w", err)
 	}
 	opts.WorktreeEnv = wtEnv
-	// Recorded first, so what an interrupted build leaves behind can be found.
-	if !wt.IsMain {
-		if err := d.trackTarget(ctx, opts, *rec.Source, wt.MainRepoPath); err != nil {
-			return nil, err
-		}
-	}
 	dbRes, err := d.provisionDB(ctx, opts, false)
 	if err != nil {
 		return nil, err
@@ -593,4 +581,25 @@ func (d *Daemon) dependencies(wt *gitwt.Info, cfg *config.Config, freshDeps bool
 		return nil, e
 	}
 	return depRes, nil
+}
+
+// checkShadow asks again, before a saved environment is handed out, whether its shadow database is
+// still the one arboveil made: Prisma empties it, and it can be replaced after setup.
+func (d *Daemon) checkShadow(ctx context.Context, h *Hydration) error {
+	wt, cfg := h.Worktree, h.Config
+	if wt.IsMain || h.MergedEnv["SHADOW_DATABASE_URL"] == "" {
+		return nil
+	}
+	// An empty caller keeps the daemon's own environment out: the saved one is complete.
+	o := db.Options{
+		MainRepoRoot: wt.MainRepoPath, WorktreeRoot: wt.WorktreePath, Project: cfg.Project, Slug: wt.Slug, Config: cfg.Database,
+		MainEnv: envfile.Load(wt.MainRepoPath, cfg.Env.Files, d.masker), WorktreeEnv: h.MergedEnv, CallerEnv: []string{},
+	}
+	if src, err := d.store.Source(wt.WorktreePath); err == nil && src.StandbySlug != "" {
+		o.Slug = src.StandbySlug
+	}
+	if err := d.own(&o, cfg.Env.Files, h.ConfigPath); err != nil {
+		return err
+	}
+	return db.ClaimShadow(ctx, o)
 }

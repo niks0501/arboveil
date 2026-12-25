@@ -399,8 +399,14 @@ func (m *Manager) launchAndProbe(
 
 	// Build child environment: inherit current OS env, then overlay worktree .env + service vars.
 	envMap := make(map[string]string)
+	// The daemon's database variables came from whichever shell started it, so a service of a project
+	// with a database gets only what this worktree's settings give it.
+	var private []string
+	if db := opts.Config.Database; db.Mode != "" && db.Mode != "none" {
+		private = append(slices.Clone(envfile.DatabaseKeys), db.EnvKey, "DB_DATABASE")
+	}
 	for _, kv := range os.Environ() {
-		if idx := strings.IndexByte(kv, '='); idx > 0 {
+		if idx := strings.IndexByte(kv, '='); idx > 0 && !slices.ContainsFunc(private, func(k string) bool { return strings.EqualFold(k, kv[:idx]) }) {
 			envMap[kv[:idx]] = kv[idx+1:]
 		}
 	}

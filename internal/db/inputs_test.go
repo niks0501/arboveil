@@ -23,7 +23,7 @@ func writeFile(t *testing.T, root, rel, body string) {
 // and nothing else does.
 func TestInputHashFollowsWorktreeSchema(t *testing.T) {
 	main, wt := t.TempDir(), t.TempDir()
-	o := Options{MainRepoRoot: main, WorktreeRoot: wt, Config: config.DatabaseConfig{MigrateCmd: `node scripts/migrate.js && sh scripts/apply "my scripts/run.js"`, SchemaPaths: []string{"sql"}}}
+	o := Options{MainRepoRoot: main, WorktreeRoot: wt, Config: config.DatabaseConfig{MigrateCmd: `node scripts/migrate.js && sh scripts/apply "my scripts/run.js" >> migrate.log`, SchemaPaths: []string{"sql"}}}
 	hash := func() [32]byte {
 		t.Helper()
 		h, err := inputHash(o)
@@ -44,7 +44,7 @@ func TestInputHashFollowsWorktreeSchema(t *testing.T) {
 			last = next
 		}
 	}
-	for _, rel := range []string{"alembic/__pycache__/a.cpython-312.pyc", "prisma/dev.db", "prisma/dev.db-wal", "src/app.js"} {
+	for _, rel := range []string{"alembic/__pycache__/a.cpython-312.pyc", "prisma/dev.db", "prisma/dev.db-wal", "src/app.js", "migrate.log"} {
 		writeFile(t, wt, rel, "noise")
 		if hash() != last {
 			t.Errorf("%s changed the template hash", rel)

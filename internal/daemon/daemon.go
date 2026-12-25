@@ -285,9 +285,6 @@ func Start(opts Options) (*Daemon, error) {
 		return nil, err
 	}
 
-	// Set before serving: the first hydrate may refill a spare.
-	d.standbys.Record = d.recordSpare
-	d.standbys.Retire = d.retireSpare
 	go func() {
 		_ = d.controlSrv.Serve(controlLn)
 	}()

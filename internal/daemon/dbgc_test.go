@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/config"
 	"github.com/niks0501/arboveil/internal/daemon/internal/state"
 	"github.com/niks0501/arboveil/internal/db"
@@ -68,9 +70,6 @@ func gcFixture(t *testing.T, envName, driver, mode string, dsn func(addr string)
 		t.Fatal(err)
 	}
 	target := state.DBTarget{Endpoint: endpoint, Base: base, Mode: mode, Project: "shop", MainRepoPath: repo, Key: "DB_DATABASE", Files: []string{".env"}}
-	if err := store.TrackDBTarget(t.Context(), target); err != nil {
-		t.Fatal(err)
-	}
 	return d, admin, target
 }
 
@@ -88,7 +87,7 @@ func ownDatabase(t *testing.T, d *Daemon, admin *sql.DB, target state.DBTarget, 
 	if err := admin.QueryRow(`SELECT oid::text FROM pg_database WHERE datname = $1`, name).Scan(&oid); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.store.RecordOwned(t.Context(), target.Endpoint, target.Base, name, oid); err != nil {
+	if err := d.store.RecordOwned(t.Context(), target, name, oid, d.dbOwner()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -193,133 +192,34 @@ func TestCollectPostgresDatabases(t *testing.T) {
 	}
 }
 
-// Intent (database collection): only a stopped daemon's spares are abandoned, and one somebody is
-// connected to stays.
-func TestCollectAbandonedMySQLSpares(t *testing.T) {
+// Intent (database collection, and skipping what cannot be proved): MySQL gives a database no identity,
+// so a stopped daemon's spare is reported and never dropped.
+func TestCollectReportsAbandonedMySQLSpares(t *testing.T) {
 	d, admin, target := gcFixture(t, "ARBOVEIL_TEST_MYSQL", "mysql", "mysql", func(addr string) string { return "root@tcp(" + addr + ")/" })
 	ctx := t.Context()
 	dead := db.SanitizeDBName(target.Base, "warm_aaaa")
 	mine := db.SanitizeDBName(target.Base, "warm_bbbb")
-	unrecorded := db.SanitizeDBName(target.Base, "warm_cccc")
-	busy := db.SanitizeDBName(target.Base, "warm_dddd")
-	for _, name := range []string{dead, mine, unrecorded, busy} {
-		create(t, admin, "`", name)
-	}
-	for name, owner := range map[string]string{dead: "1@earlier", mine: d.dbOwner(), busy: "1@earlier"} {
-		if err := d.store.RecordWarm(ctx, target.Endpoint, target.Base, name, owner); err != nil {
+	gone := db.SanitizeDBName(target.Base, "warm_cccc")
+	create(t, admin, "`", dead)
+	create(t, admin, "`", mine)
+	for name, holder := range map[string]string{dead: "1@earlier", mine: d.dbOwner(), gone: "1@earlier"} {
+		if err := d.store.RecordOwned(ctx, target, name, "", holder); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// A spare that is gone can leave the shadow arboveil made for it.
-	gone := db.SanitizeDBName(target.Base, "warm_eeee")
-	shadow := envfile.ShadowName(gone)
-	create(t, admin, "`", shadow)
-	if err := d.store.RecordWarm(ctx, target.Endpoint, target.Base, gone, "1@earlier"); err != nil {
-		t.Fatal(err)
-	}
-	if err := d.store.RecordOwned(ctx, target.Endpoint, target.Base, shadow, ""); err != nil {
-		t.Fatal(err)
-	}
-	conn, err := admin.Conn(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, "USE `"+busy+"`"); err != nil {
-		t.Fatal(err)
-	}
-	want := []string{shadow, dead}
-	slices.Sort(want)
 	for _, q := range []DBGCRequest{{DryRun: true}, {}} {
 		out, err := d.collectDatabases(ctx, q, true)
-		slices.Sort(out.Removed)
-		if err != nil || !slices.Equal(out.Removed, want) || len(out.Skipped) != 1 || out.Skipped[0].Name != busy {
+		if err != nil || len(out.Removed) != 0 || len(out.Skipped) != 1 || out.Skipped[0].Name != dead {
 			t.Fatalf("collect %+v = %+v, %v", q, out, err)
+		}
+		// Only a real pass forgets a spare that is no longer there.
+		if _, kept, err := d.store.Owned(ctx, target.Endpoint, target.Base, gone, ""); err != nil || kept != q.DryRun {
+			t.Fatalf("record of the absent spare after %+v: %v, %v", q, kept, err)
 		}
 	}
 	var left int
-	if err := admin.QueryRow(`SELECT COUNT(*) FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME IN (?,?,?,?)`, dead, mine, unrecorded, busy).Scan(&left); err != nil || left != 3 {
+	if err := admin.QueryRow(`SELECT COUNT(*) FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME IN (?,?)`, dead, mine).Scan(&left); err != nil || left != 2 {
 		t.Fatalf("databases left = %d, %v", left, err)
-	}
-
-	// A dropped database is listed as removed, never as skipped, whatever fails after its drop.
-	stuck := db.SanitizeDBName(target.Base, "warm_gggg")
-	stuckShadow := envfile.ShadowName(stuck)
-	create(t, admin, "`", stuck)
-	create(t, admin, "`", stuckShadow)
-	if err := d.store.RecordWarm(ctx, target.Endpoint, target.Base, stuck, "1@earlier"); err != nil {
-		t.Fatal(err)
-	}
-	if err := d.store.RecordOwned(ctx, target.Endpoint, target.Base, stuckShadow, ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := admin.Exec("CREATE TABLE `" + stuckShadow + "`.held (id int) ENGINE=InnoDB"); err != nil {
-		t.Fatal(err)
-	}
-	// Only the collector's connections give up quickly on a lock.
-	dsn := "root@tcp(" + strings.TrimPrefix(target.Endpoint, "tcp:") + ")/" + target.Base + "?lock_wait_timeout=1"
-	if err := os.WriteFile(filepath.Join(target.MainRepoPath, "arboveil.toml"), []byte("project = \"shop\"\n[database]\nmode = \"mysql\"\nenv_key = \"DB_DATABASE\"\ndsn = \""+dsn+"\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	explicit := target
-	explicit.ExplicitDSN = true
-	if err := d.store.TrackDBTarget(ctx, explicit); err != nil {
-		t.Fatal(err)
-	}
-	// An open transaction that has read the table makes the shadow's DROP give up.
-	holder, err := admin.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = holder.Rollback() }()
-	if _, err := holder.ExecContext(ctx, "SELECT * FROM `"+stuckShadow+"`.held"); err != nil {
-		t.Fatal(err)
-	}
-	skipped := func(out DBGCResult) (names []string) {
-		for _, s := range out.Skipped {
-			names = append(names, s.Name)
-		}
-		slices.Sort(names)
-		return names
-	}
-	out, err := d.collectDatabases(ctx, DBGCRequest{}, true)
-	held := []string{busy, stuckShadow}
-	slices.Sort(held)
-	if err != nil || !slices.Equal(out.Removed, []string{stuck}) || !slices.Equal(skipped(out), held) {
-		t.Fatalf("shadow drop refused = %+v, %v", out, err)
-	}
-	if err := holder.Rollback(); err != nil {
-		t.Fatal(err)
-	}
-	out, err = d.collectDatabases(ctx, DBGCRequest{}, true)
-	if err != nil || !slices.Equal(out.Removed, []string{stuckShadow}) || !slices.Equal(skipped(out), []string{busy}) {
-		t.Fatalf("retried = %+v, %v", out, err)
-	}
-
-	late := db.SanitizeDBName(target.Base, "warm_ffff")
-	lateShadow := envfile.ShadowName(late)
-	create(t, admin, "`", late)
-	create(t, admin, "`", lateShadow)
-	if err := d.store.RecordWarm(ctx, target.Endpoint, target.Base, late, "1@earlier"); err != nil {
-		t.Fatal(err)
-	}
-	if err := d.store.RecordOwned(ctx, target.Endpoint, target.Base, lateShadow, ""); err != nil {
-		t.Fatal(err)
-	}
-	raw, err := sql.Open("sqlite", d.store.Path())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer raw.Close()
-	keepRecords(t, raw)
-	out, err = d.collectDatabases(ctx, DBGCRequest{}, true)
-	want = []string{late, lateShadow}
-	slices.Sort(want)
-	slices.Sort(out.Removed)
-	held = []string{busy, target.Base}
-	slices.Sort(held)
-	if err != nil || !slices.Equal(out.Removed, want) || !slices.Equal(skipped(out), held) {
-		t.Fatalf("record kept = %+v, %v", out, err)
 	}
 }
 
@@ -490,32 +390,6 @@ func TestHydrateIsolatesInheritedDatabaseVars(t *testing.T) {
 	}
 }
 
-// Intent (verified targets): settings that no longer derive a lease's database name another base, which
-// collection must not adopt.
-func TestSyncTargetsSkipsAChangedBase(t *testing.T) {
-	store, err := state.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { store.Close() })
-	d := &Daemon{store: store, masker: redact.NewMasker()}
-	repo := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repo, ".env"), []byte("DB_DATABASE=other\nDB_HOST=127.0.0.1\nDB_PORT=5432\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	lease, err := store.UpsertWorktree(t.Context(), state.WorktreeRecord{
-		WorktreePath: t.TempDir(), MainRepoPath: repo, Project: "shop", Slug: "feat", DBMode: "pg-template", DBName: db.SanitizeDBName("shop", "feat"),
-		Source: &state.CleanupSource{Files: []string{".env"}, Key: "DB_DATABASE", Endpoint: "127.0.0.1:5432"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	targets, err := d.syncTargets(t.Context(), []state.WorktreeRecord{lease}, false)
-	if err != nil || len(targets) != 0 {
-		t.Fatalf("adopted %+v, %v", targets, err)
-	}
-}
-
 // Intent (template collection): a template is pinned to the lease as it is used, and a use is told from
 // one a moment earlier.
 func TestUsingATemplatePinsItToTheLease(t *testing.T) {
@@ -524,7 +398,7 @@ func TestUsingATemplatePinsItToTheLease(t *testing.T) {
 	if _, err := d.register(t.Context(), wt, &config.Config{Project: "shop"}); err != nil {
 		t.Fatal(err)
 	}
-	ledger := dbLedger{d, "127.0.0.1:5432", "shop", wt.WorktreePath}
+	ledger := dbLedger{d, state.DBTarget{Endpoint: "127.0.0.1:5432", Base: "shop"}, wt.WorktreePath}
 	// Two uses a nanosecond apart, inside one second.
 	at := time.Unix(1_800_000_000, 1)
 	d.store.Now = func() time.Time { return at }
@@ -535,12 +409,59 @@ func TestUsingATemplatePinsItToTheLease(t *testing.T) {
 	if err := ledger.Built("shop_av_tpl_1"); err != nil {
 		t.Fatal(err)
 	}
-	used, _, err := d.store.Owned(t.Context(), ledger.endpoint, ledger.base, "shop_av_tpl_1", "7")
+	used, _, err := d.store.Owned(t.Context(), ledger.t.Endpoint, ledger.t.Base, "shop_av_tpl_1", "7")
 	if err != nil || !used.Equal(at) {
 		t.Fatalf("use recorded at %v, want %v (%v)", used, at, err)
 	}
-	if pins, err := d.store.PinnedTemplates(ledger.endpoint); err != nil || !pins["shop_av_tpl_1"] {
+	if pins, err := d.store.PinnedTemplates(ledger.t.Endpoint); err != nil || !pins["shop_av_tpl_1"] {
 		t.Fatalf("pins = %v, %v", pins, err)
+	}
+}
+
+// Intent (shadow reuse): a saved environment is handed out again, to a command or a waking preview, only
+// while its shadow is still the file arboveil made.
+func TestReplacedShadowIsNotReused(t *testing.T) {
+	d, checkout := hydrationWorktrees(t)
+	wt := checkout("orders")
+	writeSeedDB(t, filepath.Join(wt.MainRepoPath, "dev.db"))
+	if err := os.WriteFile(filepath.Join(wt.MainRepoPath, ".env"), []byte("SHADOW_DATABASE_URL=file:./shadow.db\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{Project: "shop", Env: config.EnvConfig{Files: []string{".env"}}, Database: config.DatabaseConfig{Mode: "sqlite-backup", EnvKey: "DATABASE_URL"}}
+	body, err := json.Marshal(hydrateRequest{Worktree: wt, Config: cfg, CallerEnv: []string{}, HydrateOptions: HydrateOptions{Exec: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hydrate := func() *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		d.handleHydrate(w, httptest.NewRequest(http.MethodPost, "/hydrate", bytes.NewReader(body)))
+		return w
+	}
+	if w := hydrate(); w.Code != http.StatusOK {
+		t.Fatalf("hydrate: %d %s", w.Code, w.Body)
+	}
+	s := d.session(wt.WorktreePath)
+	saved := s.cached
+	if saved == nil {
+		t.Fatal("the hydration was not saved for reuse")
+	}
+	shadow := envfile.ShadowName(saved.Database.DBPath)
+	if err := os.Remove(shadow); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(shadow, []byte("someone else's"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if w := hydrate(); w.Code == http.StatusOK || !strings.Contains(w.Body.String(), "SHADOW_DB_NOT_OWNED") {
+		t.Fatalf("reused over a replaced shadow: %d %s", w.Code, w.Body)
+	}
+	p := &preview{d: d, session: s, h: saved}
+	s.preview = p
+	flight := &wakeFlight{done: make(chan struct{})}
+	p.wake(flight)
+	var coded *aperr.Error
+	if !errors.As(flight.err, &coded) || coded.Code != "SHADOW_DB_NOT_OWNED" {
+		t.Fatalf("woke over a replaced shadow: %v", flight.err)
 	}
 }
 
@@ -565,8 +486,8 @@ func TestCachedHydrationFollowsCallerDatabaseVars(t *testing.T) {
 	}
 }
 
-// Intent (normal shutdown): spares dropped after the daemon's work is canceled still prove their shadow
-// and are retired.
+// Intent (normal shutdown): a spare dropped after the daemon's work is canceled is still proved and
+// retired.
 func TestSpareCleanupOutlivesShutdownsCancel(t *testing.T) {
 	store, err := state.Open(t.TempDir())
 	if err != nil {
@@ -576,26 +497,18 @@ func TestSpareCleanupOutlivesShutdownsCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	d := &Daemon{store: store, masker: redact.NewMasker(), gitContext: ctx}
-	o := db.Options{Project: "shop", Config: config.DatabaseConfig{Mode: "mysql", EnvKey: "DB_DATABASE"}, MainEnv: map[string]string{"DB_DATABASE": "shop"}}
-	endpoint, err := db.Endpoint(o)
-	if err != nil {
+	ledger := dbLedger{d, state.DBTarget{Endpoint: "tcp:127.0.0.1:3306", Base: "shop"}, t.TempDir()}
+	if err := ledger.Created("shop_av_warm", ""); err != nil {
 		t.Fatal(err)
 	}
-	ledger := dbLedger{d, endpoint, "shop", t.TempDir()}
-	if err := ledger.Created("shop_av__sh_warm", ""); err != nil {
-		t.Fatal(err)
-	}
-	if ours, err := ledger.Owns("shop_av__sh_warm", ""); err != nil || !ours {
+	if ours, err := ledger.Owns("shop_av_warm", ""); err != nil || !ours {
 		t.Fatalf("owns = %v, %v", ours, err)
 	}
-	if err := store.RecordWarm(t.Context(), endpoint, "shop", "shop_av_warm", "1@now"); err != nil {
+	if err := ledger.Forget("shop_av_warm"); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.retireSpare(o, "shop_av_warm"); err != nil {
-		t.Fatal(err)
-	}
-	if left, err := store.WarmSpares(endpoint, "shop"); err != nil || len(left) != 0 {
-		t.Fatalf("spares left = %v, %v", left, err)
+	if ours, err := ledger.Owns("shop_av_warm", ""); err != nil || ours {
+		t.Fatalf("owns after retiring = %v, %v", ours, err)
 	}
 }
 
@@ -650,9 +563,9 @@ func TestPostgresFirstResetShadowAndLeaseServer(t *testing.T) {
 		}
 	}
 	writeEnv("DATABASE_URL=" + url + "\nDIRECT_URL=" + url + "\n")
-	record := `echo "$DIRECT_URL" > direct.txt`
+	record := `echo "$DIRECT_URL" >direct.txt`
 	if runtime.GOOS == "windows" {
-		record = `echo %DIRECT_URL%> direct.txt`
+		record = `echo %DIRECT_URL% > direct.txt`
 	}
 	cfg := &config.Config{Project: "shop", Env: config.EnvConfig{Files: []string{".env"}}, Database: config.DatabaseConfig{Mode: "pg-template", EnvKey: "DATABASE_URL", MigrateCmd: record}}
 	body, err := json.Marshal(hydrateRequest{Worktree: fresh, Config: cfg})
@@ -667,6 +580,32 @@ func TestPostgresFirstResetShadowAndLeaseServer(t *testing.T) {
 	seen, err := os.ReadFile(filepath.Join(fresh.WorktreePath, "direct.txt"))
 	if err != nil || !strings.HasPrefix(string(seen), "postgres://") || !strings.Contains(string(seen), base+"_av_") {
 		t.Fatalf("the first reset migrated with DIRECT_URL %q, %v", seen, err)
+	}
+
+	// A database that only has the name a branch would be given is someone else's: neither reset nor
+	// hydrate takes it, and removing the lease they planned leaves it.
+	writeEnv("DATABASE_URL=" + url + "\n")
+	other := checkout("search")
+	planned := db.SanitizeDBName(base, other.Slug)
+	create(t, admin, `"`, planned)
+	body, err = json.Marshal(hydrateRequest{Worktree: other, Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w = httptest.NewRecorder()
+	d.handleReset(w, httptest.NewRequest(http.MethodPost, "/db/reset", bytes.NewReader(body)))
+	if w.Code == http.StatusOK || !strings.Contains(w.Body.String(), "DB_NOT_OWNED") {
+		t.Fatalf("reset over another's database: %d %s", w.Code, w.Body)
+	}
+	if _, err := d.provision(t.Context(), other, cfg, "", false, nil); err == nil || !strings.Contains(err.Error(), planned) {
+		t.Fatalf("hydrate over another's database: %v", err)
+	}
+	if _, err := d.remove(t.Context(), *mustLease(t, d, other.WorktreePath), false); err != nil {
+		t.Fatal(err)
+	}
+	var kept int
+	if err := admin.QueryRow(`SELECT count(*) FROM pg_database WHERE datname = $1`, planned).Scan(&kept); err != nil || kept != 1 {
+		t.Fatalf("another's database after removal = %d, %v", kept, err)
 	}
 
 	writeEnv("DATABASE_URL=" + url + "\nSHADOW_DATABASE_URL=postgres://postgres@" + addr + "/shadow?sslmode=disable\n")

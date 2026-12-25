@@ -174,7 +174,8 @@ func (d *Daemon) handleHydrate(w http.ResponseWriter, r *http.Request) {
 		s.forgetHydration()
 	}
 	h := s.cached
-	if !s.valid(req) {
+	// A shadow replaced since setup sends the request through hydration again, which refuses it.
+	if !s.valid(req) || d.checkShadow(r.Context(), h) != nil {
 		s.forgetHydration()
 		var e error
 

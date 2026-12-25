@@ -22,11 +22,6 @@ import (
 // One spare per project. Claims transfer the actual database name, not its
 // tables: MySQL cannot atomically rename databases with views and triggers.
 type Standbys struct {
-	// Record stores a spare once it is created, so a later daemon can collect it after a crash. A name
-	// that only was planned proves nothing: the database under it may be someone else's.
-	Record func(o Options, name string) error
-	// Retire removes that record once the spare is dropped.
-	Retire   func(o Options, name string) error
 	mu       sync.Mutex
 	projects map[project]*slot
 	workers  sync.WaitGroup
@@ -54,9 +49,8 @@ type slot struct {
 	ready  *spare
 }
 type spare struct {
-	opts   Options
-	name   string
-	retire func(o Options, name string) error
+	opts Options
+	name string
 }
 
 func schemaHash(o Options) ([32]byte, error) {
@@ -155,10 +149,9 @@ func (p *Standbys) Refill(ctx context.Context, o Options) {
 		o.standby = true
 		var created string
 		o.onCreate = func(name string) error {
-			if p.Record != nil {
-				if err := p.Record(o, name); err != nil {
-					return err
-				}
+			// A name only planned proves nothing: the database under it may be someone else's.
+			if err := o.created(name, ""); err != nil {
+				return err
 			}
 			created = name
 			return nil
@@ -171,7 +164,7 @@ func (p *Standbys) Refill(ctx context.Context, o Options) {
 		// A failed build still drops through the spare, which removes its shadow and record too.
 		var db *spare
 		if created != "" {
-			db = &spare{opts: kept, name: created, retire: p.Retire}
+			db = &spare{opts: kept, name: created}
 		}
 		// A migration runs only in a database already created.
 		var running *supervisor.StillRunning
@@ -278,10 +271,8 @@ func (s *stuck) retry() error {
 func (s *spare) drop() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	// A record kept by a failed drop or retirement is what a later cleanup goes by.
-	if Drop(ctx, s.opts, s.name, "") == nil && s.retire != nil {
-		_ = s.retire(s.opts, s.name)
-	}
+	// A failed drop keeps its record, which is what gc reports it by.
+	_ = Drop(ctx, s.opts, s.name, "")
 }
 
 func (p *Standbys) Close() {

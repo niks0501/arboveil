@@ -7,11 +7,10 @@ import (
 	"time"
 )
 
+// One inventory of what arboveil created on a server, and the lease each used template is linked to.
 const databaseSchemaSQL = `
-CREATE TABLE IF NOT EXISTS db_targets(endpoint TEXT NOT NULL,base TEXT NOT NULL,target TEXT NOT NULL,PRIMARY KEY(endpoint,base));
-CREATE TABLE IF NOT EXISTS db_owned(endpoint TEXT NOT NULL,name TEXT NOT NULL,base TEXT NOT NULL,identity TEXT NOT NULL,last_used INTEGER NOT NULL,PRIMARY KEY(endpoint,name));
+CREATE TABLE IF NOT EXISTS db_owned(endpoint TEXT NOT NULL,name TEXT NOT NULL,base TEXT NOT NULL,identity TEXT NOT NULL,last_used INTEGER NOT NULL,holder TEXT NOT NULL,target TEXT NOT NULL,PRIMARY KEY(endpoint,name));
 CREATE TABLE IF NOT EXISTS db_lease_templates(worktree_path TEXT PRIMARY KEY REFERENCES worktrees(worktree_path) ON DELETE CASCADE,endpoint TEXT NOT NULL,name TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS db_warm(endpoint TEXT NOT NULL,base TEXT NOT NULL,name TEXT NOT NULL,owner TEXT NOT NULL,PRIMARY KEY(endpoint,name));
 `
 
 // DBTarget is a base database arboveil has derived others from, with what it takes to reach it again
@@ -28,17 +27,10 @@ type DBTarget struct {
 	ExplicitDSN  bool     `json:"explicit_dsn"`
 }
 
-func (s *Store) TrackDBTarget(ctx context.Context, t DBTarget) error {
-	raw, err := json.Marshal(t)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO db_targets(endpoint,base,target) VALUES(?,?,?) ON CONFLICT(endpoint,base) DO UPDATE SET target=excluded.target`, t.Endpoint, t.Base, string(raw))
-	return err
-}
-
+// DBTargets returns how to reach each server and base that still has something in the inventory.
 func (s *Store) DBTargets() ([]DBTarget, error) {
-	rows, err := s.db.Query(`SELECT target FROM db_targets ORDER BY endpoint,base`)
+	// SQLite takes a bare column from the row MAX picks, so the newest settings win.
+	rows, err := s.db.Query(`SELECT target,MAX(last_used) FROM db_owned GROUP BY endpoint,base ORDER BY endpoint,base`)
 	if err != nil {
 		return nil, err
 	}
@@ -46,8 +38,9 @@ func (s *Store) DBTargets() ([]DBTarget, error) {
 	var out []DBTarget
 	for rows.Next() {
 		var raw string
+		var at int64
 		var t DBTarget
-		if err := rows.Scan(&raw); err != nil {
+		if err := rows.Scan(&raw, &at); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(raw), &t); err != nil {
@@ -66,9 +59,13 @@ func (s *Store) now() time.Time {
 }
 
 // RecordOwned keeps the evidence that arboveil created a database: its server, base, name and the
-// server's own identifier for it. A name alone never shows that.
-func (s *Store) RecordOwned(ctx context.Context, endpoint, base, name, identity string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO db_owned(endpoint,name,base,identity,last_used) VALUES(?,?,?,?,?)`, endpoint, name, base, identity, s.now().UnixNano())
+// server's own identifier for it. A name alone never shows that. holder is the daemon that made it.
+func (s *Store) RecordOwned(ctx context.Context, t DBTarget, name, identity, holder string) error {
+	raw, err := json.Marshal(t)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT OR REPLACE INTO db_owned(endpoint,name,base,identity,last_used,holder,target) VALUES(?,?,?,?,?,?,?)`, t.Endpoint, name, t.Base, identity, s.now().UnixNano(), holder, string(raw))
 	return err
 }
 
@@ -119,31 +116,20 @@ func (s *Store) PinnedTemplates(endpoint string) (map[string]bool, error) {
 	return out, rows.Err()
 }
 
-// RecordWarm notes a spare database just created, with the daemon that holds it.
-func (s *Store) RecordWarm(ctx context.Context, endpoint, base, name, owner string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO db_warm(endpoint,base,name,owner) VALUES(?,?,?,?)`, endpoint, base, name, owner)
-	return err
-}
-
-// WarmSpares maps the spares recorded for a base to the daemon that made each.
-func (s *Store) WarmSpares(endpoint, base string) (map[string]string, error) {
-	rows, err := s.db.Query(`SELECT name,owner FROM db_warm WHERE endpoint=? AND base=?`, endpoint, base)
+// HeldElsewhere lists what a base's inventory holds that another daemon than holder made.
+func (s *Store) HeldElsewhere(endpoint, base, holder string) ([]string, error) {
+	rows, err := s.db.Query(`SELECT name FROM db_owned WHERE endpoint=? AND base=? AND holder<>? ORDER BY name`, endpoint, base, holder)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string]string{}
+	var out []string
 	for rows.Next() {
-		var name, owner string
-		if err := rows.Scan(&name, &owner); err != nil {
+		var name string
+		if err := rows.Scan(&name); err != nil {
 			return nil, err
 		}
-		out[name] = owner
+		out = append(out, name)
 	}
 	return out, rows.Err()
-}
-
-func (s *Store) ForgetWarm(ctx context.Context, endpoint, name string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM db_warm WHERE endpoint=? AND name=?`, endpoint, name)
-	return err
 }

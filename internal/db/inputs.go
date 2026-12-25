@@ -67,7 +67,12 @@ func inputHash(o Options) ([32]byte, error) {
 	h := sha256.New()
 	fmt.Fprintf(h, "%q %q %q", o.Config.MigrateCmd, o.Config.EnvKey, o.Config.TemplateSource)
 	sources := append(append([]string{}, schemaSources...), o.Config.SchemaPaths...)
-	for _, path := range commandWords(o.Config.MigrateCmd) {
+	words := commandWords(o.Config.MigrateCmd)
+	for i, path := range words {
+		// A redirect's target is the command's own output, which would differ after every build.
+		if i > 0 && strings.HasSuffix(words[i-1], ">") {
+			continue
+		}
 		if filepath.IsLocal(path) && !strings.HasPrefix(path, "-") && !generated(path) {
 			if info, e := os.Lstat(filepath.Join(o.WorktreeRoot, path)); e == nil && !info.IsDir() {
 				sources = append(sources, path)

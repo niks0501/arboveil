@@ -52,7 +52,7 @@ func ResetDatabase(ctx context.Context, home string, wt *gitwt.Info, cfg *config
 	return &res, e
 }
 
-// leaseReset records the lease and cleanup target of a worktree reset before it was ever hydrated.
+// leaseReset records the lease of a worktree reset before it was ever hydrated.
 func (d *Daemon) leaseReset(ctx context.Context, o db.Options, wt *gitwt.Info, cfg *config.Config, cfgPath string) error {
 	rec, err := d.register(ctx, wt, cfg, o.MainEnv)
 	if err != nil {
@@ -65,10 +65,8 @@ func (d *Daemon) leaseReset(ctx context.Context, o db.Options, wt *gitwt.Info, c
 	rec.DBMode = cfg.Database.Mode
 	rec.DBName, rec.DBPath, _ = db.ResolveTarget(o)
 	rec.Source = &state.CleanupSource{Files: cfg.Env.Files, Key: cfg.Database.EnvKey, Endpoint: endpoint, ConfigPath: cfgPath, ExplicitDSN: cfg.Database.DSN != ""}
-	if _, err := d.store.UpsertWorktree(ctx, *rec); err != nil {
-		return err
-	}
-	return d.trackTarget(ctx, o, *rec.Source, wt.MainRepoPath)
+	_, err = d.store.UpsertWorktree(ctx, *rec)
+	return err
 }
 
 func (d *Daemon) handleReset(w http.ResponseWriter, r *http.Request) {
@@ -111,7 +109,13 @@ func (d *Daemon) handleReset(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if e = d.own(&o); e != nil {
+	if e = d.own(&o, cfg.Env.Files, req.Path); e != nil {
+		d.failure(w, e)
+		return
+	}
+	// Settings that cannot be isolated refuse the reset before it leaves a lease.
+	env, e := db.ResetEnv(o, cfg, d.masker)
+	if e != nil {
 		d.failure(w, e)
 		return
 	}
@@ -122,10 +126,7 @@ func (d *Daemon) handleReset(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if o.WorktreeEnv, e = db.ResetEnv(o, cfg, d.masker); e != nil {
-		d.failure(w, e)
-		return
-	}
+	o.WorktreeEnv = env
 	res, e := db.Provision(r.Context(), o, true)
 	if e != nil {
 		d.failure(w, e)

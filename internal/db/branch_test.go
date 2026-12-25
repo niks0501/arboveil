@@ -17,6 +17,7 @@ import (
 	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/config"
 	"github.com/niks0501/arboveil/internal/envfile"
+	"github.com/niks0501/arboveil/internal/redact"
 )
 
 // TestMigrateHelper is the migrate_cmd of these tests, so one command works in cmd.exe and sh. It applies
@@ -196,6 +197,82 @@ func TestSQLiteMigrateInWorktree(t *testing.T) {
 	}
 	if _, err := os.Stat(res.DBPath); !os.IsNotExist(err) {
 		t.Fatalf("half-migrated clone left behind: %v", err)
+	}
+}
+
+// Intent (a failed reset keeps the good copy): the unfinished marker goes down only once a new copy is
+// ready, so a golden file that cannot be copied leaves the old clone to be reused.
+func TestSQLiteFailedBackupKeepsTheClone(t *testing.T) {
+	ctx := context.Background()
+	main, wt := t.TempDir(), t.TempDir()
+	o := withHelper(Options{MainRepoRoot: main, WorktreeRoot: wt, Project: "shop", Slug: "feat",
+		Config: config.DatabaseConfig{Mode: "sqlite-backup", EnvKey: "DB_DATABASE", TemplateSource: "base"}, MainEnv: map[string]string{}}, "sqlite")
+	writeFile(t, wt, "database/migrations/1.sql", "CREATE TABLE widgets (id int)")
+	golden := openDB(t, "sqlite", filepath.Join(main, "dev.db"))
+	execSQL(t, golden, "CREATE TABLE seed (id int)")
+	golden.Close()
+	res, err := Provision(ctx, o, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(main, "dev.db")); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Provision(ctx, o, true)
+	requireCode(t, err, "SQLITE_GOLDEN_MISSING")
+	if _, err := os.Stat(res.DBPath + sqliteMigrating); !os.IsNotExist(err) {
+		t.Fatalf("the untouched clone is marked unfinished: %v", err)
+	}
+	if _, err := Provision(ctx, o, false); err != nil {
+		t.Fatalf("the clone was not reused: %v", err)
+	}
+	clone := openDB(t, "sqlite", res.DBPath)
+	defer clone.Close()
+	if !queries(clone, "SELECT id FROM seed") || !queries(clone, "SELECT id FROM widgets") {
+		t.Fatal("the reused clone lost its data")
+	}
+}
+
+// Intent (guarded resets): a worktree with no lease values yet cannot run migrate_cmd against the main
+// checkout's mail, webhook or Redis service; one that has them, or a project without them, can.
+func TestResetEnvRequiresLeaseValues(t *testing.T) {
+	cfg := &config.Config{Database: config.DatabaseConfig{Mode: "sqlite-backup", EnvKey: "DB_DATABASE"},
+		Guard: config.GuardConfig{RedisIsolate: true, MailSink: true, WebhookSink: true}}
+	for _, tc := range []struct {
+		name           string
+		main, worktree map[string]string
+		refused        bool
+	}{
+		{name: "nothing to isolate", main: map[string]string{"APP_NAME": "shop"}},
+		{name: "mail", main: map[string]string{"MAIL_HOST": "smtp.internal", "MAIL_PORT": "587"}, worktree: map[string]string{"MAIL_PORT": "587"}, refused: true},
+		{name: "leased mail", main: map[string]string{"MAIL_HOST": "smtp.internal", "MAIL_PORT": "587"}, worktree: map[string]string{"MAIL_PORT": "2501"}},
+		{name: "webhook", main: map[string]string{"STRIPE_WEBHOOK_SECRET": "x"}, refused: true},
+		{name: "leased webhook", main: map[string]string{"STRIPE_WEBHOOK_SECRET": "x"}, worktree: map[string]string{"ARBOVEIL_WEBHOOK_URL": "http://127.0.0.1:1355/w"}},
+		{name: "redis", main: map[string]string{"REDIS_HOST": "127.0.0.1"}, refused: true},
+		{name: "leased redis", main: map[string]string{"REDIS_HOST": "127.0.0.1"}, worktree: map[string]string{"CACHE_PREFIX": envfile.RedisPrefix("feat")}},
+	} {
+		o := Options{MainRepoRoot: t.TempDir(), WorktreeRoot: t.TempDir(), Slug: "feat", Config: cfg.Database, MainEnv: tc.main, WorktreeEnv: tc.worktree, CallerEnv: []string{}}
+		_, err := ResetEnv(o, cfg, redact.NewMasker())
+		var coded *aperr.Error
+		if tc.refused != (errors.As(err, &coded) && coded.Code == "DB_RESET_NEEDS_HYDRATE") || !tc.refused && err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+}
+
+// Intent (moving migrations): a migration edited while its template is being built is not cached under
+// the inputs it was hashed from.
+func TestPostgresChangedMigrationsAreNotShared(t *testing.T) {
+	admin, o := disposablePostgres(t)
+	o.Ledger, o.Slug, o.CallerEnv = memoryLedger{}, "feat", []string{}
+	writeFile(t, o.WorktreeRoot, "database/migrations/1.sql", "one")
+	o.Config.MigrateCmd = "echo two>>database/migrations/1.sql"
+	_, err := Provision(context.Background(), o, false)
+	requireCode(t, err, "PG_SCHEMA_CHANGED")
+	var left int
+	base := o.MainEnv["DB_DATABASE"]
+	if err := admin.QueryRow(`SELECT count(*) FROM pg_database WHERE datname LIKE $1`, base+"%").Scan(&left); err != nil || left != 0 {
+		t.Fatalf("databases left = %d, %v", left, err)
 	}
 }
 
@@ -558,189 +635,35 @@ func TestScrubOutputRemovesQueryPasswords(t *testing.T) {
 	}
 }
 
-// Intent (shadow databases): the shadow is named from the variables a migration and the app are given,
-// and only on the worktree's own server.
-func TestShadowIsNamedOnlyOnTheWorktreesServer(t *testing.T) {
+// Intent (shadow databases): Prisma empties the shadow, so an address that cannot be shown to be the
+// worktree's own stops the caller, and the daemon's variables never stand in for the caller's.
+func TestShadowIsNamedOnlyWhenVerified(t *testing.T) {
 	o := Options{Config: config.DatabaseConfig{Mode: "pg-template", EnvKey: "DATABASE_URL", DSN: "postgres://u@db.internal:6000/shop"}, CallerEnv: []string{}}
-	if got := shadowFor(o, "shop_av_feat"); got != "" {
-		t.Fatalf("shadow without a variable = %q", got)
+	at := func(address string) string { return "postgres://u@" + address }
+	named := func() (string, error) { return writtenShadow(o, "shop_av_feat") }
+	t.Setenv("SHADOW_DATABASE_URL", at("db.internal:6000/shadow"))
+	if got, err := named(); got != "" || err != nil {
+		t.Fatalf("shadow from this process's own variable = %q, %v", got, err)
 	}
-	o.CallerEnv = []string{"SHADOW_DATABASE_URL=postgres://u@db.internal:6000/shadow"}
-	if got := shadowFor(o, "shop_av_feat"); got != "shop_av__sh_feat" {
-		t.Fatalf("shadow from the caller = %q", got)
+	o.CallerEnv = []string{"SHADOW_DATABASE_URL=" + at("db.internal:6000/shadow")}
+	if got, err := named(); got != "shop_av__sh_feat" || err != nil {
+		t.Fatalf("shadow from the caller = %q, %v", got, err)
 	}
-	// The env file wins over the caller, and here it names another server.
-	o.WorktreeEnv = map[string]string{"SHADOW_DATABASE_URL": "postgres://u@db.internal:5432/shadow"}
-	if got := shadowFor(o, "shop_av_feat"); got != "" {
-		t.Fatalf("shadow on another server = %q", got)
-	}
-	// Services inherit the daemon's environment beneath the caller's.
-	t.Setenv("SHADOW_DATABASE_URL", "postgres://u@db.internal:6000/shadow")
-	o.CallerEnv, o.WorktreeEnv = []string{}, nil
-	if got := shadowFor(o, "shop_av_feat"); got != "shop_av__sh_feat" {
-		t.Fatalf("shadow from the daemon = %q", got)
-	}
-}
-
-// Intent (SQLite shadow): Prisma empties the shadow file, so only one arboveil made is ever handed out
-// or removed.
-func TestSQLiteShadowIsArboveilsOwnFile(t *testing.T) {
-	ctx := context.Background()
-	wt := t.TempDir()
-	o := withHelper(Options{MainRepoRoot: t.TempDir(), WorktreeRoot: wt, Project: "shop", Slug: "feat",
-		Config: config.DatabaseConfig{Mode: "sqlite-backup", EnvKey: "DB_DATABASE"}, MainEnv: map[string]string{}}, "sqlite")
-	o.WorktreeEnv = map[string]string{"SHADOW_DATABASE_URL": "file:./shadow.db"}
-	writeFile(t, wt, "database/migrations/1.sql", "CREATE TABLE widgets (id int)")
-	shadow := ".arboveil/db/feat.shadow.sqlite"
-	writeFile(t, wt, shadow, "someone's rows")
-
-	_, err := Provision(ctx, o, false)
-	requireCode(t, err, "SHADOW_DB_NOT_OWNED")
-	path := filepath.Join(wt, filepath.FromSlash(shadow))
-	if kept, err := os.ReadFile(path); err != nil || string(kept) != "someone's rows" {
-		t.Fatalf("the unrecorded file was changed: %q, %v", kept, err)
-	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-
-	res, err := Provision(ctx, o, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("no shadow file was made: %v", err)
-	}
-	// Made once, it is used again.
-	if _, err := Provision(ctx, o, false); err != nil {
-		t.Fatal(err)
-	}
-	if err := Drop(ctx, o, res.DBName, res.DBPath); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("arboveil's shadow file stayed: %v", err)
-	}
-	writeFile(t, wt, shadow, "someone's rows")
-	if err := Drop(ctx, o, res.DBName, res.DBPath); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("a file arboveil did not make was removed: %v", err)
-	}
-	// A file put where arboveil's was is not arboveil's, whatever the marker beside it says.
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Provision(ctx, o, false); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, wt, shadow, "another database")
-	_, err = Provision(ctx, o, true)
-	requireCode(t, err, "SHADOW_DB_NOT_OWNED")
-	if err := Drop(ctx, o, res.DBName, res.DBPath); err != nil {
-		t.Fatal(err)
-	}
-	if kept, err := os.ReadFile(path); err != nil || string(kept) != "another database" {
-		t.Fatalf("the replacement was changed: %q, %v", kept, err)
-	}
-}
-
-type lineageLedger struct {
-	memoryLedger
-	built func(template string)
-}
-
-func (l lineageLedger) Built(template string) error { l.built(template); return nil }
-
-// Intent (verified templates and lineage): a database that only has a template's name is neither copied
-// nor disconnected, lineage is recorded for a database that exists, and a failed build leaves no record.
-func TestPostgresTemplateProofAndRecords(t *testing.T) {
-	admin, o := disposablePostgres(t)
-	ctx := context.Background()
-	exists := func(name string) bool {
-		var found bool
-		if err := admin.QueryRow(`SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname = $1)`, name).Scan(&found); err != nil {
-			t.Error(err)
+	// An env file wins over the caller, and what it holds is what tools will read.
+	for _, address := range []string{"db.internal:5432/shop_av__sh_feat", "db.internal:6000/shop"} {
+		o.WorktreeEnv = map[string]string{"SHADOW_DATABASE_URL": at(address)}
+		got, err := named()
+		var coded *aperr.Error
+		if got != "" || !errors.As(err, &coded) || coded.Code != "SHADOW_DB_UNVERIFIED" {
+			t.Fatalf("shadow at %s = %q, %v", address, got, err)
 		}
-		return found
 	}
-	owned := memoryLedger{}
-	var lineage []string
-	o.Ledger = lineageLedger{owned, func(template string) {
-		lineage = append(lineage, fmt.Sprintf("%s %v", template, exists(SanitizeDBName(o.MainEnv["DB_DATABASE"], o.Slug))))
-	}}
-	t.Cleanup(func() {
-		rows, err := admin.Query(`SELECT datname FROM pg_database WHERE datname LIKE $1`, o.MainEnv["DB_DATABASE"]+"_av_%")
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		var names []string
-		for rows.Next() {
-			var name string
-			if err := rows.Scan(&name); err != nil {
-				t.Error(err)
-			}
-			names = append(names, name)
-		}
-		rows.Close()
-		for _, name := range names {
-			if _, err := admin.Exec(fmt.Sprintf(`DROP DATABASE IF EXISTS "%s" WITH (FORCE)`, name)); err != nil {
-				t.Error(err)
-			}
-		}
-	})
-	first, err := Provision(ctx, o, false)
-	if err != nil {
-		t.Fatal(err)
+	// A build runs with the worktree's files and is given its own shadow in the environment.
+	if got, err := shadowFor(o, "shop_av_stg_1"); got != "shop_av__sh_stg_1" || err != nil {
+		t.Fatalf("shadow of a build = %q, %v", got, err)
 	}
-	if want := []string{first.TemplateDB + " true"}; first.TemplateDB == "" || !slices.Equal(lineage, want) {
-		t.Fatalf("lineage = %q, want %q", lineage, want)
-	}
-
-	// The same name, but no longer a database arboveil has a record of.
-	delete(owned, first.TemplateDB)
-	other, err := sql.Open("pgx", fmt.Sprintf("postgres://postgres@%s:%s/%s?sslmode=disable", o.MainEnv["DB_HOST"], o.MainEnv["DB_PORT"], first.TemplateDB))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer other.Close()
-	session, err := other.Conn(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer session.Close()
-	if _, err := session.ExecContext(ctx, `CREATE TABLE theirs (id int)`); err != nil {
-		t.Fatal(err)
-	}
-	again, err := Provision(ctx, o, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := session.PingContext(ctx); err != nil {
-		t.Fatalf("the other app's session was ended: %v", err)
-	}
-	clone, err := sql.Open("pgx", fmt.Sprintf("postgres://postgres@%s:%s/%s?sslmode=disable", o.MainEnv["DB_HOST"], o.MainEnv["DB_PORT"], again.DBName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var copied bool
-	err = clone.QueryRow(`SELECT to_regclass('theirs') IS NOT NULL`).Scan(&copied)
-	clone.Close()
-	if err != nil || copied || again.TemplateDB != "" {
-		t.Fatalf("copied their data %v, template %q, %v", copied, again.TemplateDB, err)
-	}
-
-	recorded, published := len(owned), len(lineage)
-	o.Config.MigrateCmd = "exit 1"
-	if _, err := Provision(ctx, o, true); err == nil {
-		t.Fatal("a failing migration was accepted")
-	}
-	if len(owned) != recorded || len(lineage) != published {
-		t.Fatalf("after a failed build: records %v, lineage %q", owned, lineage)
+	o.WorktreeEnv = map[string]string{"SHADOW_DATABASE_URL": at("db.internal:6000/shop_av__sh_feat")}
+	if got, err := named(); got != "shop_av__sh_feat" || err != nil {
+		t.Fatalf("isolated shadow = %q, %v", got, err)
 	}
 }

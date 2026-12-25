@@ -7,11 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"github.com/niks0501/arboveil/internal/envfile"
-	"maps"
 	"net"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -210,45 +208,11 @@ func TestMySQLStandbyCancellation(t *testing.T) {
 	}
 }
 
-// Intent (spare collection): an account that cannot see other accounts' sessions cannot call a spare idle.
-func TestMySQLSpareStateNeedsTheProcessPrivilege(t *testing.T) {
-	admin, o := disposableMySQL(t)
-	base := o.MainEnv["DB_DATABASE"]
-	user := "limited_" + base[len("shop_"):]
-	password := rand.Text()
-	for _, host := range []string{"%", "localhost"} {
-		account := "'" + user + "'@'" + host + "'"
-		if _, err := admin.Exec("CREATE USER " + account + " IDENTIFIED BY '" + password + "'"); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			if _, err := admin.Exec("DROP USER " + account); err != nil {
-				t.Error(err)
-			}
-		})
-		if _, err := admin.Exec("GRANT ALL ON `" + base + "`.* TO " + account); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if drops, busy, err := SpareState(context.Background(), o, base); err != nil || !slices.Equal(drops, []string{base}) || busy {
-		t.Fatalf("with PROCESS: drops %v busy %v, %v", drops, busy, err)
-	}
-	o.MainEnv = maps.Clone(o.MainEnv)
-	o.MainEnv["DB_USERNAME"], o.MainEnv["DB_PASSWORD"] = user, password
-	if _, _, err := SpareState(context.Background(), o, base); err == nil || !strings.Contains(err.Error(), "PROCESS") {
-		t.Fatalf("without PROCESS: %v", err)
-	}
-}
-
 // Intent (spare collection): a spare is recorded only once arboveil has created it, and a failed build
 // removes the spare, its shadow and the record.
 func TestMySQLFailedSpareLeavesNothing(t *testing.T) {
 	admin, o := disposableMySQL(t)
 	base, port := o.MainEnv["DB_DATABASE"], o.MainEnv["DB_PORT"]
-	o.Ledger = memoryLedger{}
-	o.Config.MigrateCmd = "exit 1"
-	o.CallerEnv = []string{}
-	o.WorktreeEnv = map[string]string{"SHADOW_DATABASE_URL": "mysql://root@127.0.0.1:" + port + "/shadow"}
 	there := func(name string) bool {
 		var n int
 		if err := admin.QueryRow("SELECT COUNT(*) FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = ?", name).Scan(&n); err != nil {
@@ -256,27 +220,79 @@ func TestMySQLFailedSpareLeavesNothing(t *testing.T) {
 		}
 		return n == 1
 	}
-	var recorded string
-	var existed bool
-	retired := make(chan string, 1)
-	p := &Standbys{
-		Record: func(_ Options, name string) error {
-			recorded, existed = name, there(name)
-			return nil
-		},
-		Retire: func(_ Options, name string) error {
-			retired <- name
-			return nil
-		},
-	}
+	ledger := &spareLedger{memoryLedger: memoryLedger{}, there: there, retired: make(chan string, 2)}
+	o.Ledger = ledger
+	o.Config.MigrateCmd = "exit 1"
+	o.CallerEnv = []string{}
+	o.WorktreeEnv = map[string]string{"SHADOW_DATABASE_URL": "mysql://root@127.0.0.1:" + port + "/shadow"}
+	p := &Standbys{}
 	defer p.Close()
 	p.Refill(context.Background(), o)
-	select {
-	case name := <-retired:
-		if name != recorded || !existed || there(name) || there(envfile.ShadowName(name)) {
-			t.Fatalf("recorded %q (existed %v), retired %q, spare left %v, shadow left %v", recorded, existed, name, there(name), there(envfile.ShadowName(name)))
+	for range 2 {
+		select {
+		case <-ledger.retired:
+		case <-time.After(time.Minute):
+			t.Fatalf("the failed spare of %s was not retired", base)
 		}
-	case <-time.After(time.Minute):
-		t.Fatalf("the failed spare %q of %s was not retired", recorded, base)
 	}
+	spare := ledger.spare
+	if spare == "" || !ledger.existed || there(spare) || there(envfile.ShadowName(spare)) {
+		t.Fatalf("recorded %q (existed %v), spare left %v, shadow left %v", spare, ledger.existed, there(spare), there(envfile.ShadowName(spare)))
+	}
+}
+
+// Intent (uncertain ownership): MySQL gives a database no identity, so removing a worktree takes its
+// database and leaves the shadow, which may by then be someone else's.
+func TestMySQLDropLeavesTheShadow(t *testing.T) {
+	admin, o := disposableMySQL(t)
+	ctx, ledger := context.Background(), memoryLedger{}
+	o.Ledger, o.CallerEnv = ledger, []string{}
+	wtDB := SanitizeDBName(o.MainEnv["DB_DATABASE"], o.Slug)
+	shadow := envfile.ShadowName(wtDB)
+	o.WorktreeEnv = map[string]string{"SHADOW_DATABASE_URL": "mysql://root@127.0.0.1:" + o.MainEnv["DB_PORT"] + "/" + shadow}
+	t.Cleanup(func() { _, _ = admin.Exec("DROP DATABASE IF EXISTS `" + shadow + "`") })
+	if _, err := Provision(ctx, o, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := Drop(ctx, o, wtDB, ""); err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	rows, err := admin.Query("SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME IN (?,?)", wtDB, shadow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		left = append(left, name)
+	}
+	if err := rows.Err(); err != nil || len(left) != 1 || left[0] != shadow {
+		t.Fatalf("databases left = %v, %v", left, err)
+	}
+}
+
+// spareLedger notes whether the spare existed when it was recorded, and each record retired.
+type spareLedger struct {
+	memoryLedger
+	there   func(string) bool
+	spare   string
+	existed bool
+	retired chan string
+}
+
+func (l *spareLedger) Created(name, identity string) error {
+	if strings.Contains(name, "_av_warm_") {
+		l.spare, l.existed = name, l.there(name)
+	}
+	return l.memoryLedger.Created(name, identity)
+}
+
+func (l *spareLedger) Forget(name string) error {
+	err := l.memoryLedger.Forget(name)
+	l.retired <- name
+	return err
 }

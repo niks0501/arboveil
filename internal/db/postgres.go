@@ -147,7 +147,7 @@ func createDatabase(ctx context.Context, conn *sql.Conn, name, from string) erro
 
 // buildPostgres makes target from a copy of from (empty for none) and migrate_cmd. It works under a
 // staging name and renames at the end, so a crashed migration never leaves a half-built target.
-func buildPostgres(ctx context.Context, conn *sql.Conn, opts Options, baseDB, from, target string, replace, template bool) error {
+func buildPostgres(ctx context.Context, conn *sql.Conn, opts Options, baseDB, from, target string, replace bool, hash *[32]byte) error {
 	var rb [4]byte
 	_, _ = rand.Read(rb[:])
 	stage := SanitizeDBName(baseDB, "stg_"+hex.EncodeToString(rb[:]))
@@ -191,6 +191,12 @@ func buildPostgres(ctx context.Context, conn *sql.Conn, opts Options, baseDB, fr
 	if err := terminateBackends(ctx, conn, stage); err != nil {
 		return err
 	}
+	// An edit during the build would leave the newer schema cached under the older inputs.
+	if hash != nil {
+		if now, err := inputHash(opts); err != nil || now != *hash {
+			return errors.Join(aperr.New("PG_SCHEMA_CHANGED", "the worktree's migrations changed while the template was being built", "run the command again"), err)
+		}
+	}
 	if replace {
 		if err := terminateAndDropPGConn(ctx, conn, target); err != nil {
 			return err
@@ -205,10 +211,7 @@ func buildPostgres(ctx context.Context, conn *sql.Conn, opts Options, baseDB, fr
 			return err
 		}
 	}
-	if template {
-		return recordCreated(ctx, conn, opts, target)
-	}
-	return nil
+	return recordCreated(ctx, conn, opts, target)
 }
 
 func provisionPostgres(ctx context.Context, opts Options, forceReset bool) (*Result, error) {
@@ -257,11 +260,17 @@ func provisionPostgres(ctx context.Context, opts Options, forceReset bool) (*Res
 	}()
 
 	res := &Result{Mode: "pg-template", DBName: wtDB, EnvValue: wtDB}
-	if err := ensurePostgresShadow(ctx, lockConn, opts, wtDB); err != nil {
+	oid, wtExists, err := pgIdentity(ctx, lockConn, wtDB)
+	if err != nil {
 		return nil, err
 	}
-	wtExists, err := pgExists(ctx, lockConn, wtDB)
-	if err != nil {
+	// The name is computed from the branch, so whatever already has it may be anyone's.
+	if wtExists {
+		if ok, err := opts.owns(wtDB, oid); err != nil || !ok {
+			return nil, errors.Join(taken("DB_NOT_OWNED", wtDB), err)
+		}
+	}
+	if err := ensurePostgresShadow(ctx, lockConn, opts, wtDB); err != nil {
 		return nil, err
 	}
 	// An existing clone is reused as it is, so nothing is built for it.
@@ -306,7 +315,7 @@ func provisionPostgres(ctx context.Context, opts Options, forceReset bool) (*Res
 		return nil, err
 	}
 	if !tplExists {
-		if err := buildPostgres(ctx, lockConn, opts, baseDB, "", tplDB, false, true); err != nil {
+		if err := buildPostgres(ctx, lockConn, opts, baseDB, "", tplDB, false, &hash); err != nil {
 			return nil, err
 		}
 	} else if ours, err := opts.owns(tplDB, identity); err != nil {
@@ -314,7 +323,7 @@ func provisionPostgres(ctx context.Context, opts Options, forceReset bool) (*Res
 	} else if !ours {
 		// A database that only has the template's name is someone else's: it is neither copied nor
 		// disconnected, and this worktree's database is built by itself.
-		if err := buildPostgres(ctx, lockConn, opts, baseDB, "", wtDB, wtExists, false); err != nil {
+		if err := buildPostgres(ctx, lockConn, opts, baseDB, "", wtDB, wtExists, nil); err != nil {
 			return nil, err
 		}
 		return built("")
@@ -332,6 +341,9 @@ func provisionPostgres(ctx context.Context, opts Options, forceReset bool) (*Res
 	if err := createDatabase(ctx, lockConn, wtDB, tplDB); err != nil {
 		return nil, aperr.Wrap(err, "PG_CLONE_FAILED", fmt.Sprintf("CREATE DATABASE %s WITH TEMPLATE %s failed: %v", wtDB, tplDB, err), "arboveil db reset --json")
 	}
+	if err := recordCreated(ctx, lockConn, opts, wtDB); err != nil {
+		return nil, err
+	}
 	return built(tplDB)
 }
 
@@ -339,13 +351,13 @@ func provisionPostgres(ctx context.Context, opts Options, forceReset bool) (*Res
 // The old clone is replaced only once that has worked. Sessions on the main database belong to the
 // developer's running app, so they are never ended.
 func clonePostgresBase(ctx context.Context, conn *sql.Conn, opts Options, baseDB, wtDB string, replace bool) error {
-	return buildPostgres(ctx, conn, opts, baseDB, baseDB, wtDB, replace, false)
+	return buildPostgres(ctx, conn, opts, baseDB, baseDB, wtDB, replace, nil)
 }
 
 func ensurePostgresShadow(ctx context.Context, conn *sql.Conn, opts Options, wtDB string) error {
-	name := shadowFor(opts, wtDB)
+	name, err := shadowFor(opts, wtDB)
 	if name == "" {
-		return nil
+		return err
 	}
 	oid, found, err := pgIdentity(ctx, conn, name)
 	if err != nil {
@@ -423,19 +435,26 @@ func dropPostgres(ctx context.Context, opts Options, dbName string) error {
 		return err
 	}
 	defer conn.Close()
-	if err := terminateAndDropPGConn(ctx, conn, dbName); err != nil {
-		return err
+	// What arboveil cannot show it made stays, whatever a lease calls it.
+	for _, name := range []string{dbName, envfile.ShadowName(dbName)} {
+		oid, found, err := pgIdentity(ctx, conn, name)
+		if err != nil {
+			return err
+		}
+		if !found {
+			continue
+		}
+		if ok, err := opts.owns(name, oid); err != nil {
+			return err
+		} else if !ok {
+			continue
+		}
+		if err := terminateAndDropPGConn(ctx, conn, name); err != nil {
+			return err
+		}
+		if err := opts.Ledger.Forget(name); err != nil {
+			return err
+		}
 	}
-	shadow := envfile.ShadowName(dbName)
-	oid, found, err := pgIdentity(ctx, conn, shadow)
-	if err != nil || !found {
-		return err
-	}
-	if ok, err := opts.owns(shadow, oid); err != nil || !ok {
-		return err
-	}
-	if err := terminateAndDropPGConn(ctx, conn, shadow); err != nil {
-		return err
-	}
-	return opts.Ledger.Forget(shadow)
+	return nil
 }
