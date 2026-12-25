@@ -114,8 +114,8 @@ func TestCORSTraceHints(t *testing.T) {
 	masker := redact.NewMasker()
 	masker.Add("tenant-secret-42")
 	srv, send := preview(t, masker, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/allowed" {
-			w.Header().Set("Access-Control-Allow-Origin", "http://app.example.test")
+		for _, v := range r.URL.Query()["allow"] {
+			w.Header().Add("Access-Control-Allow-Origin", v)
 		}
 		status, _ := strconv.Atoi(r.URL.Query().Get("status"))
 		w.WriteHeader(status)
@@ -131,7 +131,14 @@ func TestCORSTraceHints(t *testing.T) {
 		{"forbidden", "POST", "/?status=403", map[string]string{"Origin": other}, other, "answered 403", ""},
 		{"method not allowed", "DELETE", "/?status=405", map[string]string{"Origin": "null"}, "null", "answered 405", ""},
 		{"preflight without the header", "OPTIONS", "/?status=204", preflight(other), other, "preflight answered 204 without", ""},
-		{"preflight with the header", "OPTIONS", "/allowed?status=204", preflight(other), "", "", "http://app.example.test"},
+		{"preflight allows the origin", "OPTIONS", "/?status=204&allow=" + other, preflight(other), "", "", other},
+		{"preflight allows any origin", "OPTIONS", "/?status=204&allow=*", preflight(other), "", "", "*"},
+		{"preflight allows the null origin", "OPTIONS", "/?status=204&allow=null", preflight("null"), "", "", "null"},
+		{"preflight allows another port", "OPTIONS", "/?status=204&allow=http://cart.shop.localhost:3000", preflight(other), other, "does not allow this origin", "http://cart.shop.localhost:3000"},
+		{"preflight allows another worktree", "OPTIONS", "/?status=200&allow=http://main.shop.localhost:1355", preflight(other), other, "does not allow this origin", "http://main.shop.localhost:1355"},
+		// Browsers compare byte for byte and reject a repeated header.
+		{"preflight allows a trailing slash", "OPTIONS", "/?status=204&allow=" + other + "/", preflight(other), other, "does not allow this origin", other + "/"},
+		{"preflight repeats the header", "OPTIONS", "/?status=204&allow=" + other + "&allow=" + other, preflight(other), other, "does not allow this origin", other},
 		{"plain OPTIONS", "OPTIONS", "/?status=200", map[string]string{"Origin": other}, "", "", ""},
 		{"same origin", "POST", "/?status=403", map[string]string{"Origin": "http://feature.shop.localhost:1355"}, "", "", ""},
 		{"no origin", "POST", "/?status=403", nil, "", "", ""},

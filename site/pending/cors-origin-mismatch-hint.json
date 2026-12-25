@@ -1,0 +1,16 @@
+{
+  "id": "cors-origin-mismatch-hint",
+  "category": "Changed",
+  "title": "CORS hint for a preflight that allows a different origin",
+  "impact": "trace now adds origin and cors_error_hint when a preflight's Access-Control-Allow-Origin is neither * nor exactly the request's origin, such as a fixed origin with another port or worktree host.",
+  "example": "Run arboveil trace --json after a blocked request and read cors_error_hint on the OPTIONS entry.",
+  "guide": "reference/",
+  "review": {
+    "limits": "A successful preflight with a hint is still not listed by trace --errors. A request sent without a preflight gets no hint for a different allowed origin. A * answer gets no hint, although a browser rejects it for a request with credentials. CORS headers are never changed.",
+    "guideExemption": "The repository README documents the hint; the shipped guides and catalog cover earlier binaries until the first edition with this change."
+  },
+  "paths": [
+    "README.md",
+    "internal/proxy/"
+  ]
+}
