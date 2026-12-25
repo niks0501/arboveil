@@ -1,0 +1,15 @@
+{
+  "id": "windows-daemon-git-interrupted",
+  "category": "Fixed",
+  "title": "Stop background git commands failing with 0xc000013a on Windows",
+  "impact": "On Windows, commands the background daemon runs no longer end at random with exit status 0xc000013a, which showed up as COPY_FILES_FAILED from wt new and hydrate.",
+  "example": "arboveil wt new feature-x, in a repository with [env] copy_files.",
+  "guide": "reference/",
+  "review": {
+    "limits": "A daemon that is already running keeps the old behavior until it is restarted with arboveil daemon stop.",
+    "guideExemption": "No command, setting or output changes."
+  },
+  "paths": [
+    "internal/daemon/"
+  ]
+}
