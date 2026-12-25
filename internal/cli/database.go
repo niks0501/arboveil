@@ -46,14 +46,32 @@ func (r *Runner) cmdDB(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	flush := r.flushWorktreeRedis(ctx, wt, cfg)
 	if r.JSONOut {
-		r.emitJSON(map[string]any{
+		r.emitJSON(withRedisFlush(map[string]any{
 			"ok":       true,
 			"worktree": wt.Slug,
 			"database": res,
-		})
+		}, flush))
 		return nil
 	}
 	fmt.Fprintf(r.Stdout, "Reset database %s (%s) in %dms\n", res.DBName, res.Mode, res.DurationMS)
+	r.printRedisFlush(flush)
 	return nil
+}
+
+// flushWorktreeRedis asks the daemon, which owns the leases, to empty this
+// worktree's Redis database. The database reset has already succeeded.
+func (r *Runner) flushWorktreeRedis(ctx context.Context, wt *gitwt.Info, cfg *config.Config) string {
+	if wt.IsMain || !cfg.Guard.RedisIsolate || !envfile.ReadRedis(envfile.Load(wt.MainRepoPath, cfg.Env.Files, r.Masker)).Present {
+		return ""
+	}
+	port, err := config.MachinePort(r.HomeDir, cfg.Proxy.Port)
+	if err == nil {
+		var status string
+		if status, err = daemon.FlushRedis(ctx, r.HomeDir, port, wt.WorktreePath); err == nil {
+			return status
+		}
+	}
+	return "failed: " + r.Masker.Scrub(err.Error())
 }

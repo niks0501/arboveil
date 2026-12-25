@@ -38,17 +38,31 @@ func (r *Runner) cmdClean(ctx context.Context, args []string) error {
 	}
 	dbName, unlinked := result.DBName, result.Unlinked
 	if r.JSONOut {
-		r.emitJSON(map[string]any{
+		r.emitJSON(withRedisFlush(map[string]any{
 			"ok":             true,
 			"worktree":       wt.WorktreePath,
 			"slug":           wt.Slug,
 			"db_dropped":     dbName,
 			"unlinked_paths": unlinked,
-		})
+		}, result.RedisFlush))
 		return nil
 	}
 	fmt.Fprintf(r.Stdout, "Cleaned worktree %s\n", wt.Slug)
+	r.printRedisFlush(result.RedisFlush)
 	return nil
+}
+
+func withRedisFlush(out map[string]any, status string) map[string]any {
+	if status != "" {
+		out["redis_flush"] = status
+	}
+	return out
+}
+
+func (r *Runner) printRedisFlush(status string) {
+	if status != "" {
+		fmt.Fprintf(r.Stdout, "Redis flush %s\n", status)
+	}
 }
 
 func runPreCleanHooks(worktreePath string, cfg *config.Config, masker *redact.Masker) {

@@ -35,6 +35,8 @@ type Hydration struct {
 	WebhookURL        string                     `json:"webhook_url"`
 	SMTPPort          int                        `json:"smtp_port"`
 	RedisDB           int                        `json:"redis_db"`
+	RedisMode         string                     `json:"redis_mode"`
+	WorktreeSlot      int                        `json:"worktree_slot"`
 	StoragePath       string                     `json:"storage_path,omitempty"`
 	Database          *db.Result                 `json:"database"`
 	Deps              *deps.ProvisionResult      `json:"deps"`
@@ -146,6 +148,8 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		InboxURL:       inboxURL,
 		WebhookURL:     webhookURL,
 		RedisDB:        rec.RedisDB,
+		RedisMode:      rec.RedisMode,
+		WorktreeSlot:   rec.WorktreeSlot,
 		StoragePath:    storagePath,
 	}
 	var envResults []*envfile.RewriteResult
@@ -194,7 +198,7 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		wtEnv["MAIL_HOST"] = "127.0.0.1"
 		wtEnv["MAIL_PORT"] = strconv.Itoa(rec.SMTPPort)
 	}
-	if rec.RedisDB > 0 {
+	if cfg.Guard.RedisIsolate && rec.RedisDB > 0 {
 		wtEnv["REDIS_DB"] = strconv.Itoa(rec.RedisDB)
 	}
 	if dbRes.EnvValue != "" && cfg.Database.EnvKey != "" {
@@ -212,19 +216,21 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		return nil, err
 	}
 	return &Hydration{
-		Worktree:    wt,
-		Config:      cfg,
-		ConfigPath:  cfgPath,
-		ProxyPort:   proxyPort,
-		Origin:      origin,
-		InboxURL:    inboxURL,
-		WebhookURL:  webhookURL,
-		SMTPPort:    rec.SMTPPort,
-		RedisDB:     rec.RedisDB,
-		StoragePath: storagePath,
-		Database:    dbRes,
-		Deps:        depRes,
-		EnvFiles:    envResults,
+		Worktree:     wt,
+		Config:       cfg,
+		ConfigPath:   cfgPath,
+		ProxyPort:    proxyPort,
+		Origin:       origin,
+		InboxURL:     inboxURL,
+		WebhookURL:   webhookURL,
+		SMTPPort:     rec.SMTPPort,
+		RedisDB:      rec.RedisDB,
+		RedisMode:    rec.RedisMode,
+		WorktreeSlot: rec.WorktreeSlot,
+		StoragePath:  storagePath,
+		Database:     dbRes,
+		Deps:         depRes,
+		EnvFiles:     envResults,
 
 		MergedEnv:         wtEnv,
 		BrowserProfileDir: profile,
@@ -269,6 +275,14 @@ func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Confi
 			return nil, aperr.New("SLUG_COLLISION", "another worktree already uses host "+wt.Slug+"."+cfg.Project, "rename the branch or directory of one worktree and retry hydrate")
 		}
 	}
+	var mainEnv map[string]string
+	if cfg.Guard.RedisIsolate && !wt.IsMain {
+		mainEnv = envfile.Load(wt.MainRepoPath, cfg.Env.Files, d.masker)
+	}
+	lease, err := d.redisLease(ctx, wt, cfg, mainEnv, old)
+	if err != nil {
+		return nil, err
+	}
 	smtpPort, err := d.sinkMgr.EnsureSMTP(wtKey)
 	if err != nil {
 		return nil, err
@@ -278,14 +292,14 @@ func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Confi
 	inboxURL := fmt.Sprintf("http://inbox.%s.%s.localhost:%d", wt.Slug, cfg.Project, d.meta.ProxyPort)
 	d.proxySrv.RegisterWorktree(wtKey, cfg.Project, wt.Slug)
 
-	if sameLease && old.SMTPPort == smtpPort && old.Origin == origin {
+	if sameLease && old.SMTPPort == smtpPort && old.Origin == origin && old.WorktreeSlot > 0 && lease.Satisfied(*old) {
 		return old, nil
 	}
 	if sameLease {
 		old.SMTPPort = smtpPort
 		old.Origin = origin
 		old.InboxURL = inboxURL
-		saved, e := d.store.UpsertWorktree(ctx, *old)
+		saved, e := d.store.UpsertWorktree(ctx, *old, state.AllocateRedis(lease))
 		return &saved, e
 	}
 	rec, err := d.store.UpsertWorktree(ctx, state.WorktreeRecord{
@@ -298,7 +312,7 @@ func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Confi
 		InboxURL:     inboxURL,
 		SMTPPort:     smtpPort,
 		DBMode:       cfg.Database.Mode,
-	})
+	}, state.AllocateRedis(lease))
 	if err != nil {
 		return nil, err
 	}

@@ -75,11 +75,13 @@ type DatabaseConfig struct {
 }
 
 type GuardConfig struct {
-	MailSink       bool `toml:"mail_sink" json:"mail_sink"`
-	WebhookSink    bool `toml:"webhook_sink" json:"webhook_sink"`
-	RedisIsolate   bool `toml:"redis_isolate" json:"redis_isolate"`
-	StorageIsolate bool `toml:"storage_isolate" json:"storage_isolate"`
-	BlockLiveKeys  bool `toml:"block_live_keys" json:"block_live_keys"`
+	MailSink     bool `toml:"mail_sink" json:"mail_sink"`
+	WebhookSink  bool `toml:"webhook_sink" json:"webhook_sink"`
+	RedisIsolate bool `toml:"redis_isolate" json:"redis_isolate"`
+	// RedisMode is auto (numbered databases, then key prefixes), db or prefix.
+	RedisMode      string `toml:"redis_mode,omitempty" json:"redis_mode,omitempty"`
+	StorageIsolate bool   `toml:"storage_isolate" json:"storage_isolate"`
+	BlockLiveKeys  bool   `toml:"block_live_keys" json:"block_live_keys"`
 }
 
 type HooksConfig struct {
@@ -184,6 +186,9 @@ func (c *Config) ApplyDefaults(defaultProject string) {
 	if c.Services == nil {
 		c.Services = map[string]ServiceConfig{}
 	}
+	if c.Guard.RedisMode == "" {
+		c.Guard.RedisMode = "auto"
+	}
 }
 
 // Validate checks schema invariants and returns a self-healing error on misconfiguration.
@@ -214,6 +219,13 @@ func (c *Config) Validate() error {
 		return aperr.New("CONFIG_INVALID_DEPS_STRATEGY",
 			fmt.Sprintf("invalid deps.strategy %q (must be auto, store, cow, hash-pool, install, or none)", c.Deps.Strategy),
 			"set strategy = \"auto\" in arboveil.toml")
+	}
+	switch c.Guard.RedisMode {
+	case "", "auto", "db", "prefix":
+	default:
+		return aperr.New("CONFIG_INVALID_REDIS_MODE",
+			fmt.Sprintf("invalid guard.redis_mode %q (must be auto, db, or prefix)", c.Guard.RedisMode),
+			"set redis_mode = \"auto\" under [guard] in arboveil.toml")
 	}
 	switch c.Database.Mode {
 	case "none", "sqlite-backup", "pg-template", "mysql", "mysql-pool", "mysql-schema":

@@ -351,8 +351,11 @@ type RewriteContext struct {
 	MailPort       int
 	InboxURL       string
 	WebhookURL     string
-	RedisDB        int
-	StoragePath    string
+	// RedisDB is the leased database; zero in prefix mode and without isolation.
+	RedisDB      int
+	RedisMode    string // "db", "prefix", or empty without isolation
+	WorktreeSlot int
+	StoragePath  string
 }
 
 // RewriteResult summarizes what happened while isolating a single .env file.
@@ -538,7 +541,10 @@ func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Conf
 	if rctx.MailPort > 0 {
 		vars["MAIL_PORT"] = fmt.Sprintf("%d", rctx.MailPort)
 	}
-	if rctx.RedisDB > 0 {
+	if rctx.WorktreeSlot > 0 {
+		vars["WORKTREE_SLOT"] = fmt.Sprintf("%d", rctx.WorktreeSlot)
+	}
+	if cfg.Guard.RedisIsolate && rctx.RedisDB > 0 {
 		vars["REDIS_DB"] = fmt.Sprintf("%d", rctx.RedisDB)
 	}
 	for name, origin := range rctx.ServiceOrigins {
@@ -593,14 +599,40 @@ func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Conf
 		doc.Set("ARBOVEIL_INBOX_URL", rctx.InboxURL)
 		doc.Set("ARBOVEIL_WEBHOOK_URL", rctx.WebhookURL)
 	}
-	if cfg.Guard.RedisIsolate && rctx.RedisDB > 0 {
-		doc.Set("REDIS_DB", fmt.Sprintf("%d", rctx.RedisDB))
-		doc.Set("REDIS_CACHE_DB", fmt.Sprintf("%d", rctx.RedisDB))
-		if _, hasPrefix := suffixSet["CACHE_PREFIX"]; !hasPrefix {
-			prefix := "av_" + strings.ReplaceAll(rctx.WorktreeSlug, "-", "_") + "_"
+	redis := ReadRedis(doc.Map())
+	isolateRedis := cfg.Guard.RedisIsolate && (rctx.RedisDB > 0 || rctx.RedisMode == "prefix")
+	if isolateRedis {
+		prefix := RedisPrefix(rctx.WorktreeSlug)
+		if rctx.RedisDB > 0 {
+			db := fmt.Sprintf("%d", rctx.RedisDB)
+			doc.Set("REDIS_DB", db)
+			doc.Set("REDIS_CACHE_DB", db)
+			res.RewrittenKeys = append(res.RewrittenKeys, "REDIS_DB")
+		}
+		if _, suffixed := suffixSet["CACHE_PREFIX"]; !suffixed {
 			doc.Set("CACHE_PREFIX", prefix)
 		}
-		res.RewrittenKeys = append(res.RewrittenKeys, "REDIS_DB")
+		for _, k := range redisURLKeys {
+			v, ok := doc.Get(k)
+			if !ok {
+				continue
+			}
+			if rewritten, ok := RewriteRedisURL(v, rctx.RedisDB); ok {
+				doc.Set(k, rewritten)
+				res.RewrittenKeys = append(res.RewrittenKeys, k)
+			}
+		}
+		for _, k := range redisPrefixKeys {
+			_, present := doc.Get(k)
+			// A worktree sharing a database has only the prefix to separate it, so add one.
+			if k == "REDIS_PREFIX" && rctx.RedisMode == "prefix" && redis.Present {
+				present = true
+			}
+			if _, suffixed := suffixSet[k]; present && !suffixed {
+				doc.Set(k, prefix)
+				res.RewrittenKeys = append(res.RewrittenKeys, k)
+			}
+		}
 	}
 	if cfg.Guard.StorageIsolate && rctx.StoragePath != "" {
 		doc.Set("ARBOVEIL_STORAGE_PATH", rctx.StoragePath)
@@ -612,6 +644,14 @@ func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Conf
 	}
 	sort.Strings(rewriteKeys)
 	currentMap := doc.Map()
+	if isolateRedis {
+		// Only fill what the file lacks, so a reference to a present key still reads it.
+		for k, v := range map[string]string{"REDIS_URL": redisURL(redis, rctx.RedisDB), "REDIS_PREFIX": RedisPrefix(rctx.WorktreeSlug)} {
+			if _, ok := currentMap[k]; !ok {
+				vars[k] = v
+			}
+		}
+	}
 	for _, k := range rewriteKeys {
 		rendered := Interpolate(cfg.Env.Rewrite[k], vars, currentMap)
 		doc.Set(k, rendered)

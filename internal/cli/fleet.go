@@ -90,6 +90,7 @@ func (r *Runner) cmdStatus(ctx context.Context) error {
 		r.emitJSON(map[string]any{"ok": true, "daemon_pid": fleet.PID, "proxy_port": fleet.ProxyPort,
 			"worktree": wt, "origin": item.Origin, "project": item.Project,
 			"inbox_url": item.InboxURL, "smtp_port": item.SMTPPort, "redis_db": item.RedisDB,
+			"redis_mode": item.RedisMode, "worktree_slot": item.WorktreeSlot,
 			"recent_5xx": fleet.Recent5xx, "inbox_unread": fleet.InboxUnread,
 			"preview_state": item.PreviewState,
 			"services":      item.Services, "browser_profile_dir": item.BrowserProfileDir,

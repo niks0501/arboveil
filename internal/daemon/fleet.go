@@ -11,12 +11,12 @@ import (
 	"time"
 
 	"github.com/niks0501/arboveil/internal/config"
+	"github.com/niks0501/arboveil/internal/daemon/internal/state"
 	"github.com/niks0501/arboveil/internal/db"
 	"github.com/niks0501/arboveil/internal/deps"
 	"github.com/niks0501/arboveil/internal/envfile"
 	"github.com/niks0501/arboveil/internal/gitwt"
 	"github.com/niks0501/arboveil/internal/proxy"
-	"github.com/niks0501/arboveil/internal/daemon/internal/state"
 	"github.com/niks0501/arboveil/internal/supervisor"
 )
 
@@ -300,22 +300,28 @@ func (d *Daemon) drop(ctx context.Context, wt state.WorktreeRecord) error {
 }
 
 func (d *Daemon) remove(ctx context.Context, wt state.WorktreeRecord, orphan bool) ([]string, error) {
+	out, e := d.removeLease(ctx, wt, orphan)
+	return out.Unlinked, e
+}
+
+func (d *Daemon) removeLease(ctx context.Context, wt state.WorktreeRecord, orphan bool) (CleanResult, error) {
+	var out CleanResult
 	s := d.session(wt.WorktreePath)
 	s.Lock()
 	defer s.Unlock()
 	current, e := d.store.GetWorktree(wt.WorktreePath)
 	if e != nil || current == nil {
-		return nil, e
+		return out, e
 	}
 	if current.UpdatedAt != wt.UpdatedAt {
-		return nil, fmt.Errorf("lease changed during cleanup")
+		return out, fmt.Errorf("lease changed during cleanup")
 	}
 	if orphan {
 		if _, e := os.Stat(wt.WorktreePath); e != nil && !os.IsNotExist(e) {
-			return nil, e
+			return out, e
 		} else if e == nil {
 			if !gitwt.MissingAdmin(wt.WorktreePath, wt.MainRepoPath) {
-				return nil, fmt.Errorf("worktree still present")
+				return out, fmt.Errorf("worktree still present")
 			}
 		}
 	}
@@ -324,23 +330,25 @@ func (d *Daemon) remove(ctx context.Context, wt state.WorktreeRecord, orphan boo
 	s.forgetHydration()
 	s.running = [32]byte{}
 	if e = d.supMgr.StopWorktree(wt.WorktreePath); e != nil {
-		return nil, e
+		return out, e
 	}
 	d.proxySrv.RemoveWorktree(wt.WorktreePath)
 	if e = d.drop(ctx, wt); e != nil {
-		return nil, e
+		return out, e
 	}
-	var unlinked []string
 	if !orphan || gitwt.MissingAdmin(wt.WorktreePath, wt.MainRepoPath) {
 		cfg, _, _ := config.Load(wt.WorktreePath, wt.MainRepoPath, "")
 		if cfg == nil {
 			cfg = &config.Config{}
 		}
-		unlinked, e = deps.CleanWorktree(wt.WorktreePath, wt.MainRepoPath, cfg)
+		out.Unlinked, e = deps.CleanWorktree(wt.WorktreePath, wt.MainRepoPath, cfg)
 		if e != nil {
-			return nil, e
+			return out, e
 		}
 	}
+	// The lease still holds the database here, so no other worktree can be given it mid-flush.
+	out.RedisFlush = d.flushRedis(ctx, *current)
 	d.sinkMgr.RemoveWorktree(wt.WorktreePath)
-	return unlinked, d.store.DeleteWorktree(wt.WorktreePath)
+	out.DBName = wt.DBName
+	return out, d.store.DeleteWorktree(wt.WorktreePath)
 }

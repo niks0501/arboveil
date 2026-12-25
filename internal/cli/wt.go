@@ -115,6 +115,8 @@ func (r *Runner) cmdWTNew(ctx context.Context, args []string) error {
 					"webhook_url":         out.WebhookURL,
 					"smtp_port":           out.SMTPPort,
 					"redis_db":            out.RedisDB,
+					"redis_mode":          out.RedisMode,
+					"worktree_slot":       out.WorktreeSlot,
 					"storage_path":        out.StoragePath,
 					"browser_profile_dir": out.BrowserProfileDir,
 					"database":            out.Database,
@@ -245,7 +247,7 @@ func (r *Runner) cmdWTRemove(ctx context.Context, args []string) error {
 	}
 
 	if r.JSONOut {
-		r.emitJSON(map[string]any{
+		r.emitJSON(withRedisFlush(map[string]any{
 			"ok":             true,
 			"removed":        true,
 			"branch":         target.Branch,
@@ -253,9 +255,10 @@ func (r *Runner) cmdWTRemove(ctx context.Context, args []string) error {
 			"slug":           target.Slug,
 			"db_dropped":     cleanRes.DBName,
 			"unlinked_paths": cleanRes.Unlinked,
-		})
+		}, cleanRes.RedisFlush))
 		return nil
 	}
 	fmt.Fprintf(r.Stdout, "Removed worktree %s (%s)\n", target.Branch, target.WorktreePath)
+	r.printRedisFlush(cleanRes.RedisFlush)
 	return nil
 }

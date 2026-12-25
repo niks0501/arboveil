@@ -231,8 +231,9 @@ func (c *Client) Down(ctx context.Context, worktreePath string) error {
 }
 
 type CleanResult struct {
-	DBName   string
-	Unlinked []string
+	DBName     string
+	Unlinked   []string
+	RedisFlush string // empty when the worktree held no database
 }
 
 func Clean(ctx context.Context, home string, port int, path string) (CleanResult, error) {

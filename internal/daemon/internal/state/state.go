@@ -32,12 +32,16 @@ type WorktreeRecord struct {
 	InboxURL     string         `json:"inbox_url"`
 	SMTPPort     int            `json:"smtp_port"`
 	RedisDB      int            `json:"redis_db"`
-	DBMode       string         `json:"db_mode"`
-	DBName       string         `json:"db_name"`
-	DBPath       string         `json:"db_path"`
-	GoldenPath   string         `json:"golden_path"`
-	HydratedAt   string         `json:"hydrated_at"`
-	UpdatedAt    string         `json:"updated_at"`
+	// RedisEndpoint is the host:port that scopes RedisDB; empty on leases older than it.
+	RedisEndpoint string `json:"redis_endpoint"`
+	RedisMode     string `json:"redis_mode"` // "db", "prefix", or empty without isolation
+	WorktreeSlot  int    `json:"worktree_slot"`
+	DBMode        string `json:"db_mode"`
+	DBName        string `json:"db_name"`
+	DBPath        string `json:"db_path"`
+	GoldenPath    string `json:"golden_path"`
+	HydratedAt    string `json:"hydrated_at"`
+	UpdatedAt     string `json:"updated_at"`
 }
 
 // ServiceRecord tracks a supervised service inside a worktree.
@@ -118,6 +122,14 @@ func Open(homeDir string) (*Store, error) {
 		_ = db.Close()
 		return nil, aperr.Wrap(err, "STATE_DB_MIGRATE_FAILED", fmt.Sprintf("failed to initialize state schema: %v", err), "arboveil doctor --json")
 	}
+	if err := addColumns(context.Background(), db, "worktrees", [][2]string{
+		{"redis_endpoint", "TEXT NOT NULL DEFAULT ''"},
+		{"redis_mode", "TEXT NOT NULL DEFAULT ''"},
+		{"worktree_slot", "INTEGER NOT NULL DEFAULT 0"},
+	}); err != nil {
+		_ = db.Close()
+		return nil, aperr.Wrap(err, "STATE_DB_MIGRATE_FAILED", fmt.Sprintf("failed to upgrade state schema: %v", err), "arboveil doctor --json")
+	}
 
 	return &Store{db: db, path: dbPath}, nil
 }
@@ -142,8 +154,107 @@ func (s *Store) JournalMode() (string, error) {
 	return mode, err
 }
 
-// UpsertWorktree idempotently registers or updates a worktree lease, atomically assigning an isolated REDIS_DB slot (1..15).
-func (s *Store) UpsertWorktree(ctx context.Context, rec WorktreeRecord) (WorktreeRecord, error) {
+// addColumns adds whichever columns table lacks. The write lock keeps a second
+// process from adding one between the read and the ALTER.
+func addColumns(ctx context.Context, db *sql.DB, table string, columns [][2]string) error {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+		}
+	}()
+	rows, err := conn.QueryContext(ctx, "SELECT name FROM pragma_table_info(?)", table)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	have := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		have[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	for _, c := range columns {
+		if have[c[0]] {
+			continue
+		}
+		if _, err := conn.ExecContext(ctx, "ALTER TABLE "+table+" ADD COLUMN "+c[0]+" "+c[1]); err != nil {
+			return err
+		}
+	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return err
+	}
+	committed = true
+	return nil
+}
+
+// RedisLease is what a worktree's configuration asks of Redis isolation.
+type RedisLease struct {
+	Isolate  bool
+	Endpoint string
+	Mode     string // [guard] redis_mode: "auto" (also when empty), "db" or "prefix"
+	// Cluster marks a server with no numbered databases to hand out.
+	Cluster bool
+	// Reserved holds databases a main checkout uses; none may be leased or flushed.
+	Reserved map[int]bool
+}
+
+func (l RedisLease) usable(db int) bool { return db >= 1 && db <= 15 && !l.Reserved[db] }
+
+// Satisfied reports whether rec's stored lease still answers l, so it can stay.
+func (l RedisLease) Satisfied(rec WorktreeRecord) bool {
+	if !l.Isolate {
+		return rec.RedisDB == 0 && rec.RedisMode == ""
+	}
+	if rec.RedisEndpoint != l.Endpoint {
+		return false
+	}
+	prefix := rec.RedisMode == "prefix" && rec.RedisDB == 0
+	db := rec.RedisMode == "db" && l.usable(rec.RedisDB)
+	switch {
+	case l.Mode == "prefix":
+		return prefix
+	case l.Mode == "db":
+		return db
+	case l.Cluster:
+		return prefix
+	}
+	return prefix || db
+}
+
+// UpsertOption changes what UpsertWorktree may rewrite.
+type UpsertOption func(*upsertOptions)
+
+type upsertOptions struct{ redis *RedisLease }
+
+// AllocateRedis lets this upsert decide the Redis lease. Without it the stored
+// lease is kept, and a new row gets none.
+func AllocateRedis(l RedisLease) UpsertOption {
+	return func(o *upsertOptions) { o.redis = &l }
+}
+
+// UpsertWorktree idempotently registers or updates a worktree lease and gives it
+// the lowest free worktree slot.
+func (s *Store) UpsertWorktree(ctx context.Context, rec WorktreeRecord, opts ...UpsertOption) (WorktreeRecord, error) {
+	var options upsertOptions
+	for _, opt := range opts {
+		opt(&options)
+	}
 	rec.WorktreePath = gitwt.NormalizePath(rec.WorktreePath)
 	rec.MainRepoPath = gitwt.NormalizePath(rec.MainRepoPath)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -164,48 +275,61 @@ func (s *Store) UpsertWorktree(ctx context.Context, rec WorktreeRecord) (Worktre
 		}
 	}()
 
-	var existingRedis int
-	var existingHydrated string
-	var existingSMTP int
+	var old WorktreeRecord
 	err = conn.QueryRowContext(ctx,
-		`SELECT redis_db, hydrated_at, smtp_port FROM worktrees WHERE worktree_path = ?`,
+		`SELECT redis_db, redis_endpoint, redis_mode, worktree_slot, hydrated_at, smtp_port FROM worktrees WHERE worktree_path = ?`,
 		rec.WorktreePath,
-	).Scan(&existingRedis, &existingHydrated, &existingSMTP)
+	).Scan(&old.RedisDB, &old.RedisEndpoint, &old.RedisMode, &old.WorktreeSlot, &old.HydratedAt, &old.SMTPPort)
+	exists := err == nil
+	if err != nil && err != sql.ErrNoRows {
+		return rec, err
+	}
 
-	if err == nil {
-		if rec.RedisDB <= 0 {
-			rec.RedisDB = existingRedis
+	rec.RedisDB, rec.RedisEndpoint, rec.RedisMode = old.RedisDB, old.RedisEndpoint, old.RedisMode
+	if l := options.redis; l != nil && !(exists && l.Satisfied(old)) {
+		if err := allocateRedis(ctx, conn, &rec, *l); err != nil {
+			return rec, err
 		}
+	}
+	if rec.WorktreeSlot = old.WorktreeSlot; rec.WorktreeSlot == 0 {
+		used, err := usedNumbers(ctx, conn, `SELECT worktree_slot FROM worktrees`)
+		if err != nil {
+			return rec, err
+		}
+		rec.WorktreeSlot = 1
+		for used[rec.WorktreeSlot] {
+			rec.WorktreeSlot++
+		}
+	}
+	rec.UpdatedAt = now
+
+	if exists {
 		if rec.SMTPPort <= 0 {
-			rec.SMTPPort = existingSMTP
+			rec.SMTPPort = old.SMTPPort
 		}
-		rec.HydratedAt = existingHydrated
-		rec.UpdatedAt = now
+		rec.HydratedAt = old.HydratedAt
 		_, err = conn.ExecContext(ctx, `
 			UPDATE worktrees SET
 				main_repo_path=?, project=?, slug=?, branch=?, origin=?, inbox_url=?,
-				smtp_port=?, redis_db=?, db_mode=?, db_name=?, db_path=?, golden_path=?, updated_at=?
+				smtp_port=?, redis_db=?, redis_endpoint=?, redis_mode=?, worktree_slot=?,
+				db_mode=?, db_name=?, db_path=?, golden_path=?, updated_at=?
 			WHERE worktree_path=?`,
 			rec.MainRepoPath, rec.Project, rec.Slug, rec.Branch, rec.Origin, rec.InboxURL,
-			rec.SMTPPort, rec.RedisDB, rec.DBMode, rec.DBName, rec.DBPath, rec.GoldenPath, rec.UpdatedAt,
+			rec.SMTPPort, rec.RedisDB, rec.RedisEndpoint, rec.RedisMode, rec.WorktreeSlot,
+			rec.DBMode, rec.DBName, rec.DBPath, rec.GoldenPath, rec.UpdatedAt,
 			rec.WorktreePath,
 		)
-	} else if err == sql.ErrNoRows {
-		if rec.RedisDB <= 0 {
-			rec.RedisDB, err = pickFreeRedisDB(ctx, conn, rec.Project)
-			if err != nil {
-				return rec, err
-			}
-		}
+	} else {
 		rec.HydratedAt = now
-		rec.UpdatedAt = now
 		_, err = conn.ExecContext(ctx, `
 			INSERT INTO worktrees (
 				worktree_path, main_repo_path, project, slug, branch, origin, inbox_url,
-				smtp_port, redis_db, db_mode, db_name, db_path, golden_path, hydrated_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				smtp_port, redis_db, redis_endpoint, redis_mode, worktree_slot,
+				db_mode, db_name, db_path, golden_path, hydrated_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			rec.WorktreePath, rec.MainRepoPath, rec.Project, rec.Slug, rec.Branch, rec.Origin, rec.InboxURL,
-			rec.SMTPPort, rec.RedisDB, rec.DBMode, rec.DBName, rec.DBPath, rec.GoldenPath, rec.HydratedAt, rec.UpdatedAt,
+			rec.SMTPPort, rec.RedisDB, rec.RedisEndpoint, rec.RedisMode, rec.WorktreeSlot,
+			rec.DBMode, rec.DBName, rec.DBPath, rec.GoldenPath, rec.HydratedAt, rec.UpdatedAt,
 		)
 	}
 	if err != nil {
@@ -228,42 +352,80 @@ func (s *Store) UpsertWorktree(ctx context.Context, rec WorktreeRecord) (Worktre
 	return rec, nil
 }
 
-func pickFreeRedisDB(ctx context.Context, conn *sql.Conn, project string) (int, error) {
-	rows, err := conn.QueryContext(ctx, `SELECT redis_db FROM worktrees WHERE project = ?`, project)
+// allocateRedis sets rec's Redis lease; rec arrives holding the stored one.
+func allocateRedis(ctx context.Context, conn *sql.Conn, rec *WorktreeRecord, l RedisLease) error {
+	stored, legacy := rec.RedisDB, rec.RedisMode == ""
+	rec.RedisDB, rec.RedisEndpoint, rec.RedisMode = 0, "", ""
+	if !l.Isolate {
+		return nil
+	}
+	rec.RedisEndpoint, rec.RedisMode = l.Endpoint, "prefix"
+	if l.Mode == "prefix" || l.Cluster && l.Mode != "db" {
+		return nil
+	}
+	held, err := usedNumbers(ctx, conn, `SELECT redis_db FROM worktrees WHERE redis_endpoint = ? AND worktree_path != ?`, l.Endpoint, rec.WorktreePath)
 	if err != nil {
-		return 1, err
+		return err
+	}
+	// Such a lease keeps its own database unless a lease known to share the server holds it.
+	if legacy && l.usable(stored) && !held[stored] {
+		rec.RedisDB, rec.RedisMode = stored, "db"
+		return nil
+	}
+	// A lease without an endpoint could be on any server.
+	unknown, err := usedNumbers(ctx, conn, `SELECT redis_db FROM worktrees WHERE redis_endpoint = '' AND worktree_path != ?`, rec.WorktreePath)
+	if err != nil {
+		return err
+	}
+	for i := 1; i <= 15; i++ {
+		if l.usable(i) && !held[i] && !unknown[i] {
+			rec.RedisDB, rec.RedisMode = i, "db"
+			return nil
+		}
+	}
+	if l.Mode == "db" {
+		return aperr.New("REDIS_SLOTS_EXHAUSTED",
+			fmt.Sprintf("no Redis database in 1..15 on %s is free of other worktrees and main checkouts", l.Endpoint),
+			"set [guard] redis_mode = \"auto\" in arboveil.toml, or run arboveil clean --json in a finished worktree")
+	}
+	return nil
+}
+
+func usedNumbers(ctx context.Context, conn *sql.Conn, query string, args ...any) (map[int]bool, error) {
+	rows, err := conn.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
 	}
 	defer rows.Close()
-	used := make(map[int]bool)
+	used := map[int]bool{}
 	for rows.Next() {
-		var dbIdx int
-		if err := rows.Scan(&dbIdx); err == nil {
-			used[dbIdx] = true
+		var n int
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
 		}
+		used[n] = true
 	}
-	// Reserve Redis DB 0 for the main/default environment; assign 1..15 to isolated worktrees.
-	for i := 1; i <= 15; i++ {
-		if !used[i] {
-			return i, nil
-		}
-	}
-	return 0, aperr.New("REDIS_SLOTS_EXHAUSTED",
-		fmt.Sprintf("all 15 isolated Redis DB slots (1..15) for project %q are in use", project),
-		"arboveil ls --json && arboveil clean --json")
+	return used, rows.Err()
+}
+
+const worktreeColumns = `worktree_path, main_repo_path, project, slug, branch, origin, inbox_url,
+	smtp_port, redis_db, redis_endpoint, redis_mode, worktree_slot,
+	db_mode, db_name, db_path, golden_path, hydrated_at, updated_at`
+
+func scanWorktree(row interface{ Scan(...any) error }) (WorktreeRecord, error) {
+	var rec WorktreeRecord
+	err := row.Scan(
+		&rec.WorktreePath, &rec.MainRepoPath, &rec.Project, &rec.Slug, &rec.Branch, &rec.Origin, &rec.InboxURL,
+		&rec.SMTPPort, &rec.RedisDB, &rec.RedisEndpoint, &rec.RedisMode, &rec.WorktreeSlot,
+		&rec.DBMode, &rec.DBName, &rec.DBPath, &rec.GoldenPath, &rec.HydratedAt, &rec.UpdatedAt,
+	)
+	return rec, err
 }
 
 // GetWorktree returns the record for a worktree path if registered.
 func (s *Store) GetWorktree(worktreePath string) (*WorktreeRecord, error) {
 	wt := gitwt.NormalizePath(worktreePath)
-	var rec WorktreeRecord
-	err := s.db.QueryRow(`
-		SELECT worktree_path, main_repo_path, project, slug, branch, origin, inbox_url,
-			smtp_port, redis_db, db_mode, db_name, db_path, golden_path, hydrated_at, updated_at
-		FROM worktrees WHERE worktree_path = ?`, wt,
-	).Scan(
-		&rec.WorktreePath, &rec.MainRepoPath, &rec.Project, &rec.Slug, &rec.Branch, &rec.Origin, &rec.InboxURL,
-		&rec.SMTPPort, &rec.RedisDB, &rec.DBMode, &rec.DBName, &rec.DBPath, &rec.GoldenPath, &rec.HydratedAt, &rec.UpdatedAt,
-	)
+	rec, err := scanWorktree(s.db.QueryRow(`SELECT `+worktreeColumns+` FROM worktrees WHERE worktree_path = ?`, wt))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -275,10 +437,7 @@ func (s *Store) GetWorktree(worktreePath string) (*WorktreeRecord, error) {
 
 // ListWorktrees returns all registered worktrees, optionally filtered by project.
 func (s *Store) ListWorktrees(project string) ([]WorktreeRecord, error) {
-	query := `
-		SELECT worktree_path, main_repo_path, project, slug, branch, origin, inbox_url,
-			smtp_port, redis_db, db_mode, db_name, db_path, golden_path, hydrated_at, updated_at
-		FROM worktrees`
+	query := `SELECT ` + worktreeColumns + ` FROM worktrees`
 	var args []any
 	if project != "" {
 		query += " WHERE project = ?"
@@ -294,11 +453,8 @@ func (s *Store) ListWorktrees(project string) ([]WorktreeRecord, error) {
 
 	var out []WorktreeRecord
 	for rows.Next() {
-		var rec WorktreeRecord
-		if err := rows.Scan(
-			&rec.WorktreePath, &rec.MainRepoPath, &rec.Project, &rec.Slug, &rec.Branch, &rec.Origin, &rec.InboxURL,
-			&rec.SMTPPort, &rec.RedisDB, &rec.DBMode, &rec.DBName, &rec.DBPath, &rec.GoldenPath, &rec.HydratedAt, &rec.UpdatedAt,
-		); err != nil {
+		rec, err := scanWorktree(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, rec)

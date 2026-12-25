@@ -12,7 +12,8 @@
       "const": true
     },
     "worktree": { "type": "string" },
-    "database": { "$ref": "#/$defs/dbResult" }
+    "database": { "$ref": "#/$defs/dbResult" },
+    "redis_flush": { "type": "string", "pattern": "^(flushed$|skipped: |failed: )" }
   },
   "$defs": {
     "dbResult": {

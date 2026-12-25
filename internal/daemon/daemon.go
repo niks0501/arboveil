@@ -195,6 +195,7 @@ func Start(opts Options) (*Daemon, error) {
 	}))
 	mux.HandleFunc("/health", d.handleHealth)
 	mux.HandleFunc("/db/reset", d.requireAuth(d.handleReset))
+	mux.HandleFunc("/redis/flush", d.requireAuth(d.handleRedisFlush))
 	mux.HandleFunc("/hydrate", d.requireAuth(d.handleHydrate))
 	mux.HandleFunc("/worktree/down", d.requireAuth(d.handleDown))
 	mux.HandleFunc("/worktree/clean", d.requireAuth(d.handleClean))
@@ -544,17 +545,15 @@ func (d *Daemon) handleClean(w http.ResponseWriter, r *http.Request) {
 		d.failure(w, e)
 		return
 	}
-	var unlinked []string
-	var name string
+	var out CleanResult
 	if wt != nil {
-		unlinked, e = d.remove(r.Context(), *wt, false)
+		out, e = d.removeLease(r.Context(), *wt, false)
 		if e != nil {
 			d.failure(w, e)
 			return
 		}
-		name = wt.DBName
 	}
-	writeJSON(w, 200, CleanResult{DBName: name, Unlinked: unlinked})
+	writeJSON(w, 200, out)
 }
 
 func (d *Daemon) handleLogs(w http.ResponseWriter, r *http.Request) {

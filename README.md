@@ -32,7 +32,7 @@ Open `auth.shop.localhost:1355` and `billing.shop.localhost:1355` side by side, 
 | Preview routing | Add a `<service>.` prefix to `<worktree>.<project>.localhost:1355` to reach a specific service. |
 | Request history | Keeps 200 requests per worktree. `arboveil trace --errors --json` pairs error responses with backend logs. |
 | Service supervision | Checks HTTP, TCP or regex readiness and reaps orphaned process trees when worktrees disappear. |
-| Runtime state | Tracks leases, routes, database clones and Redis slots 1–15 in `~/.arboveil/state.db` (or `$ARBOVEIL_HOME/state.db`). |
+| Runtime state | Tracks leases, routes, database clones, worktree slots and Redis databases in `~/.arboveil/state.db` (or `$ARBOVEIL_HOME/state.db`). |
 | Test data | Uses SQLite backups, PostgreSQL templates or separate MySQL/MariaDB databases. |
 | Side effects | Routes `MAIL_PORT` and `ARBOVEIL_WEBHOOK_URL` to the local inbox and redacts secrets. |
 
@@ -216,6 +216,22 @@ redis_isolate = true
 storage_isolate = true
 block_live_keys = true
 ```
+
+## Redis isolation
+
+With `redis_isolate = true`, each linked worktree is kept apart on the server the main environment names, or `127.0.0.1:6379`. The main checkout is never rewritten. `redis_mode` picks how:
+
+| `redis_mode` | A worktree gets |
+| --- | --- |
+| `auto` (default) | A numbered database from 1 to 15, then the key prefix `av_<slug>_` when none is free, on Redis Cluster or on a server with fewer databases. |
+| `db` | A numbered database, or `REDIS_SLOTS_EXHAUSTED`. |
+| `prefix` | The key prefix only. |
+
+Databases are shared out across every project on one server, skipping those a main checkout's environment names (and database 1 for Laravel, which caches there by default). Database mode sets `REDIS_DB` and `REDIS_CACHE_DB` and moves `REDIS_URL`, `REDIS_URI`, `SIDEKIQ_REDIS_URL`, `CELERY_BROKER_URL` and `CELERY_RESULT_BACKEND`. Both modes set `CACHE_PREFIX` and any `REDIS_PREFIX`, `HORIZON_PREFIX`, `BULLMQ_PREFIX` and `CELERY_PREFIX` present. Prefix mode also adds `REDIS_PREFIX`. It isolates only apps that read one of those prefixes; others share the main database. `[env.rewrite]` can use `${REDIS_URL}`, `${REDIS_PREFIX}` and `${WORKTREE_SLOT}`, a small number unique to each worktree on the machine.
+
+`clean`, `wt rm` and `db reset` empty the worktree's own database with `FLUSHDB ASYNC` and report it as `redis_flush`. **Arboveil treats databases 1 to 15 on that server as its own**: keep other data out of them, including databases your code picks without an environment setting. It flushes only a loopback server without TLS that the main environment names, never database 0, and never blocks a clean when the server is down. Prefix-mode keys are not deleted.
+
+Set `redis_isolate = false` for projects that do not use Redis.
 
 ## Sleeping previews and fleet status
 
