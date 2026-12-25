@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -54,19 +55,12 @@ func (j *WorktreeJob) Terminate() error {
 
 	if len(live) > 0 {
 		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
-			anyAlive := false
-			for _, pgid := range live {
-				err := syscall.Kill(-pgid, 0)
-				if err == nil || errors.Is(err, syscall.EPERM) {
-					anyAlive = true
-					break
-				}
-			}
-			if !anyAlive {
-				break
-			}
+		for len(live) > 0 && time.Now().Before(deadline) {
 			time.Sleep(50 * time.Millisecond)
+			// A vanished group's number can be reused, so it is never signalled again.
+			live = slices.DeleteFunc(live, func(pgid int) bool {
+				return errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH)
+			})
 		}
 		for _, pgid := range live {
 			if err := syscall.Kill(-pgid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
@@ -87,6 +81,7 @@ func (j *WorktreeJob) Terminate() error {
 type managedProcess struct {
 	cmd      *exec.Cmd
 	pid      int
+	identity string
 	stdoutR  io.ReadCloser
 	stderrR  io.ReadCloser
 	done     chan struct{}
@@ -116,13 +111,16 @@ func startManagedProcess(job *WorktreeJob, command, dir string, env []string) (*
 	}
 	pid := cmd.Process.Pid
 	job.addPGID(pid)
+	// Empty when unreadable: such a process is never reaped by a later daemon.
+	_, identity, _ := processIdentity(pid)
 
 	mp := &managedProcess{
-		cmd:     cmd,
-		pid:     pid,
-		stdoutR: stdoutR,
-		stderrR: stderrR,
-		done:    make(chan struct{}),
+		cmd:      cmd,
+		pid:      pid,
+		identity: identity,
+		stdoutR:  stdoutR,
+		stderrR:  stderrR,
+		done:     make(chan struct{}),
 	}
 
 	go func() {
@@ -143,6 +141,7 @@ func startManagedProcess(job *WorktreeJob, command, dir string, env []string) (*
 func (p *managedProcess) Stdout() io.ReadCloser { return p.stdoutR }
 func (p *managedProcess) Stderr() io.ReadCloser { return p.stderrR }
 func (p *managedProcess) PID() int              { return p.pid }
+func (p *managedProcess) Identity() string      { return p.identity }
 func (p *managedProcess) Done() <-chan struct{} { return p.done }
 func (p *managedProcess) ExitCode() int         { return p.exitCode }
 

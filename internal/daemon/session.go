@@ -221,7 +221,7 @@ func Hydrate(ctx context.Context, home string, wt *gitwt.Info, cfg *config.Confi
 	defer cancel()
 	var out Hydration
 	req := hydrateRequest{Worktree: wt, Config: cfg, Path: path, HydrateOptions: opts}
-	if len(cfg.Hooks.PostHydrate) > 0 || cfg.Database.MigrateCmd != "" || len(cfg.Deps.Paths) > 0 && cfg.Deps.Strategy != "none" {
+	if !opts.NoHydrate && (len(cfg.Hooks.PostHydrate) > 0 || cfg.Database.MigrateCmd != "" || len(cfg.Deps.Paths) > 0 && cfg.Deps.Strategy != "none") {
 		req.CallerEnv = os.Environ()
 	}
 	route := "/hydrate"

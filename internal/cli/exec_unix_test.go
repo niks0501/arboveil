@@ -20,21 +20,29 @@ func TestExecSignalsReachGrandchildren(t *testing.T) {
 	bin, _, worktree, home := execRepo(t)
 	for _, tc := range []struct {
 		name   string
+		mode   string
 		signal syscall.Signal
 		exit   int
 	}{
-		{"sigterm", syscall.SIGTERM, 143},
-		{"group killed", syscall.SIGKILL, -1},
+		{"sigterm", "", syscall.SIGTERM, 143},
+		{"sigint", "", syscall.SIGINT, 130},
+		{"first signal ignored", "stubborn", syscall.SIGINT, 130},
+		{"detached", "detached", syscall.SIGTERM, 143},
+		{"group killed", "", syscall.SIGKILL, -1},
+		{"group killed, detached", "detached", syscall.SIGKILL, -1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pidFile := filepath.Join(t.TempDir(), "grand.pid")
-			cmd := exec.Command(bin, "--cwd", worktree, "--home", home, "exec", "--", "node", "tree.js", pidFile)
+			cmd := exec.Command(bin, "--cwd", worktree, "--home", home, "exec", "--", "node", "tree.js", pidFile, tc.mode)
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
 			grand := readPID(t, pidFile)
 			target := cmd.Process.Pid
+			if target <= 1 {
+				t.Fatalf("exec PID %d", target)
+			}
 			if tc.signal == syscall.SIGKILL {
 				target = -target
 			}
@@ -63,7 +71,15 @@ func TestDaemonStartStopsOrphanedServices(t *testing.T) {
 		t.Fatalf("up: exit %d, %v\n%s\n%s", code, err, out, errOut)
 	}
 	orphan := up.Services[0].PID
-	t.Cleanup(func() { _ = syscall.Kill(-orphan, syscall.SIGKILL) })
+	// Signalling group 0 or 1 would reach this test run, or everything.
+	if pgid, err := syscall.Getpgid(orphan); orphan <= 1 || err != nil || pgid != orphan {
+		t.Fatalf("service PID %d does not lead a group of its own: %d, %v", orphan, pgid, err)
+	}
+	t.Cleanup(func() {
+		if _, gone := exited.Load(orphan); !gone {
+			_ = syscall.Kill(-orphan, syscall.SIGKILL)
+		}
+	})
 	meta, err := daemon.ReadMeta(home)
 	if err != nil {
 		t.Fatal(err)

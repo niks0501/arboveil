@@ -15,14 +15,17 @@ const minMargin = 512
 
 const truncationMarker = "\n[... output truncated ...]\n"
 
-// capture keeps the first and last bytes of one output stream. A command that
-// escaped its tree can still write while the result is read, hence the lock.
+// capture keeps the first and last bytes of one output stream, or all of it
+// when limit is zero. A command that escaped its tree can still write while the
+// result is read, hence the lock.
 type capture struct {
 	mu                 sync.Mutex
 	limit, margin      int
 	headKeep, tailKeep int
 	head, tail         []byte
 	total              int64
+	// dropped follows the bytes that left the tail window.
+	dropped redact.KeyRun
 }
 
 // newCapture keeps at most limit bytes of output. margin is kept beyond each cut
@@ -35,34 +38,62 @@ func newCapture(limit, longestSecret int) *capture {
 func (c *capture) Write(p []byte) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.total += int64(len(p))
+	n := len(p)
+	c.total += int64(n)
+	if c.limit == 0 {
+		c.head = append(c.head, p...)
+		return n, nil
+	}
 	if room := c.limit + c.margin - len(c.head); room > 0 {
 		c.head = append(c.head, p[:min(room, len(p))]...)
 	}
 	window := c.tailKeep + c.margin
-	c.tail = append(c.tail, p[max(0, len(p)-window):]...)
+	if skip := len(p) - window; skip > 0 {
+		c.dropped.Feed(c.tail)
+		c.dropped.Feed(p[:skip])
+		c.tail, p = c.tail[:0], p[skip:]
+	}
+	c.tail = append(c.tail, p...)
 	if len(c.tail) > 2*window {
+		c.dropped.Feed(c.tail[:len(c.tail)-window])
 		c.tail = append(c.tail[:0], c.tail[len(c.tail)-window:]...)
 	}
-	return len(p), nil
+	return n, nil
 }
 
-// result returns the redacted output, whether bytes were left out, and how many
-// bytes the command wrote.
 func (c *capture) result(masker *redact.Masker) (string, bool, int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.total <= int64(c.limit) {
+	if c.limit == 0 || c.total <= int64(c.limit) {
 		return masker.Scrub(string(c.head)), false, c.total
 	}
-	// Scrub first, then drop the margin on the side that was cut mid-stream.
+	// Scrub first, then drop the margin, but only on a side that was cut mid-stream.
 	head := masker.Scrub(string(c.head))
-	n := max(0, min(c.headKeep, len(head)-c.margin))
+	n := c.headKeep
+	if c.total > int64(len(c.head)) {
+		n = min(n, len(head)-c.margin)
+	}
+	n = max(0, min(n, len(head)))
 	for n > 0 && n < len(head) && !utf8.RuneStart(head[n]) {
 		n--
 	}
-	tail := masker.Scrub(string(c.tail[max(0, len(c.tail)-c.tailKeep-c.margin):]))
-	from := min(len(tail), max(c.margin, len(tail)-c.tailKeep))
+
+	start := max(0, len(c.tail)-c.tailKeep-c.margin)
+	window := string(c.tail[start:])
+	cut := c.total > int64(len(window))
+	if cut {
+		// A token longer than the margin may have lost the prefix that marks it.
+		run := c.dropped
+		run.Feed(c.tail[:start])
+		if k := run.Continue(c.tail[start:]); k > 0 {
+			window = "[REDACTED]" + window[k:]
+		}
+	}
+	tail := masker.Scrub(window)
+	from := max(0, len(tail)-c.tailKeep)
+	if cut {
+		from = min(len(tail), max(c.margin, from))
+	}
 	for from < len(tail) && !utf8.RuneStart(tail[from]) {
 		from++
 	}

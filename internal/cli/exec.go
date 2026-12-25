@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,7 +28,6 @@ const execUsage = "arboveil exec [--timeout <duration>] [--service <name>] [--po
 const timeoutExitCode = 124
 
 const (
-	// signalGrace is how long a command has to leave after a forwarded signal.
 	signalGrace = 2 * time.Second
 	// drainGrace bounds the wait for output a process outside the tree holds open.
 	drainGrace = 3 * time.Second
@@ -69,7 +69,7 @@ func parseExec(args []string) (execOptions, error) {
 		case "--no-hydrate":
 			o.noHydrate = true
 		case "--full-output":
-			o.maxOutput = math.MaxInt32
+			o.maxOutput = 0
 		case "--timeout", "--service", "--max-output-bytes":
 			if !inline {
 				if i+1 >= len(args) || args[i+1] == "--" {
@@ -80,6 +80,10 @@ func parseExec(args []string) (execOptions, error) {
 			}
 			switch name {
 			case "--service":
+				// A following flag such as --no-hydrate must not be taken as the name.
+				if value == "" || strings.HasPrefix(value, "-") {
+					return o, invalid("--service requires a service name, not %q", value)
+				}
 				o.service = value
 			case "--timeout":
 				d, err := time.ParseDuration(value)
@@ -109,7 +113,6 @@ func parseExec(args []string) (execOptions, error) {
 	return o, nil
 }
 
-// execDir keeps the caller's directory when it is inside the worktree.
 func execDir(cwd, root string) string {
 	resolve := func(p string) string {
 		if abs, err := filepath.Abs(p); err == nil {
@@ -161,6 +164,8 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 	}
 	port := 0
 	if o.port {
+		// Windows reads any spelling of PORT as the same variable.
+		deletePort(envMap)
 		if port, err = freeLoopbackPort(); err != nil {
 			return aperr.Wrap(err, "EPHEMERAL_PORT_FAILED", err.Error(), "retry the command")
 		}
@@ -176,6 +181,11 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 			}
 			sort.Strings(names)
 			return aperr.New("UNKNOWN_SERVICE", fmt.Sprintf("no service %q; configured: %s", o.service, strings.Join(names, ", ")), execUsage)
+		}
+		if o.port {
+			// --port wins over the service's own setting, also in what refers to it.
+			svc.Env = maps.Clone(svc.Env)
+			deletePort(svc.Env)
 		}
 		origins := map[string]string{}
 		for name := range out.Config.Services {
@@ -210,7 +220,8 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 
 	res, err := runTree(cmd, o.timeout)
 	if err != nil {
-		return aperr.Wrap(err, "EXEC_FAILED", err.Error(), strings.Join(o.command, " "))
+		// The error and the command line can carry credentials passed as arguments.
+		return aperr.New("EXEC_FAILED", "the command could not be started", "check that the program exists and can be run")
 	}
 	code, reason := res.code, fmt.Sprintf("command exited with code %d", res.code)
 	errCode, fix := "EXEC_NONZERO_EXIT", "inspect stderr in this JSON output"
@@ -256,6 +267,12 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 	return nil
 }
 
+func deletePort(env map[string]string) {
+	maps.DeleteFunc(env, func(k, _ string) bool {
+		return k == "PORT" || runtime.GOOS == "windows" && strings.EqualFold(k, "PORT")
+	})
+}
+
 type execResult struct {
 	code                  int
 	timedOut, interrupted bool
@@ -269,13 +286,15 @@ func runTree(cmd *exec.Cmd, timeout time.Duration) (execResult, error) {
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(signals)
 
-	// A terminal user keeps job control and prompts; a timeout needs a tree that
-	// can be stopped as one.
-	interactive := supervisor.Interactive(cmd.Stdin) && timeout == 0
+	// A terminal user keeps job control and prompts, and Ctrl+C belongs to the
+	// program they are using. A timeout needs a tree that can be stopped as one,
+	// and --json, which has no stdin, is for callers that expect to be obeyed.
+	interactive := cmd.Stdin != nil && supervisor.Interactive(cmd.Stdin) && timeout == 0
 	tree, err := supervisor.StartTree(cmd, !interactive)
 	if err != nil {
 		return res, err
 	}
+	defer tree.Close()
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 
@@ -326,6 +345,15 @@ wait:
 		}
 	}
 
+	// The command can exit before its Ctrl+C is read.
+	select {
+	case sig := <-signals:
+		ctrlC = ctrlC || interactive && sig == os.Interrupt
+	default:
+	}
+	// A child that took the terminal got Ctrl+C alone; its status is all we see.
+	ctrlC = ctrlC || tree.HoldsTerminal() && res.code == 128+int(syscall.SIGINT)
+
 	switch {
 	case res.timedOut:
 		res.code = timeoutExitCode
@@ -335,8 +363,8 @@ wait:
 		}
 	}
 	switch {
-	case ctrlC && res.code != 0:
-		// Ctrl+C ended the command; a grandchild may have ignored it.
+	case ctrlC:
+		// The command may have handled Ctrl+C while a grandchild ignored it.
 		tree.StopLeftovers()
 	case !res.timedOut && !res.interrupted:
 		tree.Release()

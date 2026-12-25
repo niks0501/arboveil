@@ -51,12 +51,12 @@ func taggedModuleVersion(v string) (string, bool) {
 
 // Runner executes arboveil CLI commands with strict stdout JSON / stderr log separation.
 type Runner struct {
-	Stdin   io.Reader
-	Stdout  io.Writer
-	Stderr  io.Writer
-	IsTTY   bool
-	Masker  *redact.Masker
-	JSONOut bool
+	Stdin       io.Reader
+	Stdout      io.Writer
+	Stderr      io.Writer
+	IsTTY       bool
+	Masker      *redact.Masker
+	JSONOut     bool
 	Cwd         string
 	HomeDir     string
 	CfgPath     string

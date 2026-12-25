@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -140,18 +141,16 @@ func Start(opts Options) (*Daemon, error) {
 		return nil, err
 	}
 
-	// Read before anything below deletes the rows that name them.
-	prior, err := store.ListServices("")
-	if err != nil {
+	// An exec that is cancelled keeps a daemon that one of its processes started.
+	if err := supervisor.DeclareIndependent(); err != nil {
 		_ = store.Close()
 		return nil, err
 	}
-	orphans := make([]supervisor.Orphan, 0, len(prior))
-	for _, s := range prior {
-		orphans = append(orphans, supervisor.Orphan{PID: s.PID, StartedAt: s.StartedAt})
-	}
-	if err := supervisor.ReapOrphans(orphans); err != nil {
-		fmt.Fprintf(os.Stderr, "arboveil: could not stop every orphaned service: %v\n", err)
+
+	// Queued before anything below deletes the rows that name them.
+	if err := reapOrphans(store); err != nil {
+		_ = store.Close()
+		return nil, err
 	}
 
 	masker := redact.NewMasker()
@@ -501,6 +500,7 @@ func (d *Daemon) start(ctx context.Context, session *session, h *Hydration, opts
 			ReadyURL:     st.ReadyURL,
 			Status:       st.Status,
 			StartedAt:    st.StartedAt,
+			Identity:     st.Identity,
 		}); e != nil {
 			session.running = [32]byte{}
 			if !wake {
@@ -763,4 +763,29 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)
+}
+
+// reapOrphans stops the services an earlier daemon left running. One that cannot
+// be stopped stays queued for the next start.
+func reapOrphans(store *state.Store) error {
+	queued, err := store.QueueOrphans()
+	if err != nil {
+		return err
+	}
+	orphans := make([]supervisor.Orphan, len(queued))
+	for i, p := range queued {
+		orphans[i] = supervisor.Orphan(p)
+	}
+	failed, err := supervisor.ReapOrphans(orphans)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "arboveil: could not stop every orphaned service: %v\n", err)
+	}
+	for _, o := range orphans {
+		if !slices.Contains(failed, o) {
+			if err := store.ForgetOrphan(state.Process(o)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

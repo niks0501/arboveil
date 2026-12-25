@@ -41,3 +41,21 @@ func TestCaptureRedactsSecretsAtTheCuts(t *testing.T) {
 		}
 	}
 }
+
+// Intent: an unregistered live key longer than the margin is not exposed by the
+// cut that removes its prefix.
+func TestCaptureRedactsLongLiveKeysAtTheCuts(t *testing.T) {
+	key := "sk_live_" + strings.Repeat("Z", 1500)
+	for _, chunk := range []int{7, 4096} {
+		c := newCapture(64, 0)
+		for output := strings.Repeat(". ", 2000) + key; output != ""; {
+			n := min(chunk, len(output))
+			_, _ = c.Write([]byte(output[:n]))
+			output = output[n:]
+		}
+		got, cut, _ := c.result(redact.NewMasker())
+		if !cut || strings.Contains(got, "ZZZZ") {
+			t.Fatalf("chunks of %d exposed the key: %q", chunk, got)
+		}
+	}
+}

@@ -8,17 +8,25 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/niks0501/arboveil/internal/daemon"
 	"github.com/niks0501/arboveil/internal/supervisor"
 )
 
 // A tree like a test runner's: the command starts a grandchild that records its
-// PID and never exits, holding the inherited output open.
+// PID and never exits, holding the inherited output open. "detached" gives the
+// grandchild a session of its own, as browsers and servers often have;
+// "stubborn" makes both ignore the first signal.
 const spawnTreeJS = `
 const { spawn } = require("node:child_process");
-spawn(process.execPath, ["-e", "require('fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000)", process.argv[2]], { stdio: "inherit" });
+const [pidFile, mode = ""] = process.argv.slice(2);
+const ignore = mode === "stubborn" ? "process.on('SIGTERM', () => {}); process.on('SIGINT', () => {});" : "";
+eval(ignore);
+spawn(process.execPath, ["-e", ignore + "require('fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000)", pidFile],
+  mode === "detached" ? { stdio: "ignore", detached: true } : { stdio: "inherit" }).unref();
 setInterval(() => {}, 1000);
 `
 
@@ -32,13 +40,15 @@ func execRepo(t *testing.T) (bin, main, worktree, home string) {
 	root := t.TempDir()
 	main, worktree = filepath.Join(root, "main"), filepath.Join(root, "feature")
 	runGitClean(t, root, "init", "-b", "main", main)
-	mustWriteFile(t, filepath.Join(main, ".gitignore"), ".arboveil/\n")
+	mustWriteFile(t, filepath.Join(main, ".gitignore"), ".arboveil/\n.env\n")
 	mustWriteFile(t, filepath.Join(main, "arboveil.toml"), fmt.Sprintf(`version = 2
 project = "execshop"
 [proxy]
 port = %d
 [deps]
 strategy = "none"
+[env]
+files = [".env"]
 [services.api]
 cmd = "node server.js"
 cwd = "services/api"
@@ -60,8 +70,12 @@ func readPID(t *testing.T, path string) int {
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
 		if b, err := os.ReadFile(path); err == nil {
-			if pid, err := strconv.Atoi(string(b)); err == nil {
+			if pid, err := strconv.Atoi(string(b)); err == nil && pid > 1 {
 				t.Cleanup(func() {
+					// A PID seen to exit may be someone else's by now.
+					if _, gone := exited.Load(pid); gone {
+						return
+					}
 					if p, err := os.FindProcess(pid); err == nil && supervisor.IsPIDAlive(pid) {
 						_ = p.Kill()
 					}
@@ -84,7 +98,11 @@ func waitGone(t *testing.T, pid int) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	exited.Store(pid, true)
 }
+
+// exited holds the PIDs waitGone confirmed gone.
+var exited sync.Map
 
 // Task intent: grandchild trees never leak when exec times out or is killed.
 func TestExecStopsGrandchildren(t *testing.T) {
@@ -105,6 +123,12 @@ func TestExecStopsGrandchildren(t *testing.T) {
 	}
 	waitGone(t, readPID(t, pidFile))
 
+	pidFile = filepath.Join(t.TempDir(), "detached.pid")
+	if code, out, errOut := runCLI(t, bin, worktree, home, "exec", "--json", "--timeout", "5s", "--", "node", "tree.js", pidFile, "detached"); code != 124 {
+		t.Fatalf("detached: exit %d\n%s\n%s", code, out, errOut)
+	}
+	waitGone(t, readPID(t, pidFile))
+
 	// A harness that gives up kills exec itself, which then runs no cleanup.
 	pidFile = filepath.Join(t.TempDir(), "killed.pid")
 	cmd := exec.Command(bin, "--cwd", worktree, "--home", home, "exec", "--", "node", "tree.js", pidFile)
@@ -119,10 +143,90 @@ func TestExecStopsGrandchildren(t *testing.T) {
 	waitGone(t, pid)
 }
 
+// Captain's choice on the careful review: cancelling exec keeps only verified
+// independent services, which here is a daemon arboveil itself started.
+func TestExecTimeoutSparesOwnDaemon(t *testing.T) {
+	bin, main, worktree, home := execRepo(t)
+	nested := t.TempDir()
+	t.Cleanup(func() { _, _, _ = runCLI(t, bin, main, nested, "daemon", "stop", "--json") })
+	script := `const { spawnSync } = require("node:child_process");
+const r = spawnSync(process.argv[1], ["--home", process.argv[2], "daemon", "start", "--json"], { stdio: "ignore", env: { ...process.env, ARBOVEIL_PROXY_PORT: process.argv[3] } });
+require("fs").writeFileSync(process.argv[4], String(r.status));
+setInterval(() => {}, 1000);`
+	status := filepath.Join(t.TempDir(), "status")
+	code, out, errOut := runCLI(t, bin, worktree, home, "exec", "--json", "--timeout", "20s", "--", "node", "-e", script, bin, nested, strconv.Itoa(pickFreePort(t)), status)
+	if got, err := os.ReadFile(status); code != 124 || string(got) != "0" {
+		t.Fatalf("nested daemon start: exit %d, status %q %v\n%s\n%s", code, got, err, out, errOut)
+	}
+	meta, err := daemon.ReadMeta(nested)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !supervisor.IsPIDAlive(meta.PID) {
+		t.Fatal("the daemon started inside the timed-out command was stopped")
+	}
+}
+
+// Task intent: a harness can rely on NOT_HYDRATED, on flags never swallowing
+// --no-hydrate, and on a failed launch never repeating its arguments.
+func TestExecRefusesDriftAndKeepsArgumentsPrivate(t *testing.T) {
+	bin, _, worktree, home := execRepo(t)
+	exec := func(args ...string) (int, string) {
+		t.Helper()
+		code, out, errOut := runCLI(t, bin, worktree, home, append([]string{"exec"}, args...)...)
+		return code, out + errOut
+	}
+	ok := []string{"--no-hydrate", "--json", "--", "node", "-e", "0"}
+	refused := func(why string) {
+		t.Helper()
+		if code, out := exec(ok...); code != 1 || !strings.Contains(out, `"NOT_HYDRATED"`) {
+			t.Fatalf("%s: exit %d\n%s", why, code, out)
+		}
+	}
+	hydrate := func() {
+		t.Helper()
+		if code, out := exec("--", "node", "-e", "0"); code != 0 {
+			t.Fatalf("hydrate: exit %d\n%s", code, out)
+		}
+		if code, out := exec(ok...); code != 0 {
+			t.Fatalf("after hydration: exit %d\n%s", code, out)
+		}
+	}
+
+	if code, out := exec("--service", "--no-hydrate", "--", "node", "-e", "0"); code != 1 || !strings.Contains(out, "INVALID_FLAG") {
+		t.Fatalf("--service without a name: exit %d\n%s", code, out)
+	}
+	refused("the rejected command hydrated")
+
+	hydrate()
+	mustWriteFile(t, filepath.Join(worktree, ".env"), "DATABASE_URL=postgres://u:p@db.example/prod\n")
+	refused("changed env file")
+	hydrate()
+	if err := os.Remove(filepath.Join(worktree, ".arboveil", "hydrated")); err != nil {
+		t.Fatal(err)
+	}
+	refused("replaced checkout")
+
+	for _, mode := range [][]string{{}, {"--json"}} {
+		code, out := exec(append(mode, "--", "no-such-program", "--password=hunter2")...)
+		if code == 0 || !strings.Contains(out, "EXEC_FAILED") || strings.Contains(out, "hunter2") || strings.Contains(out, "continue with harness") {
+			t.Fatalf("launch failure %v: exit %d\n%s", mode, code, out)
+		}
+	}
+}
+
 // Task intent: exact child exit codes, the caller's subdirectory, --service,
 // --port, --no-hydrate and the browser profile variable.
 func TestExecDirectoryFlagsAndExitCode(t *testing.T) {
 	bin, _, worktree, home := execRepo(t)
+	// A service that fixes PORT, which --port must still override.
+	toml := filepath.Join(worktree, "arboveil.toml")
+	config, err := os.ReadFile(toml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWriteFile(t, toml, strings.Replace(string(config), `env = { `, `env = { PORT = "9", `, 1))
+	mustWriteFile(t, filepath.Join(filepath.Dir(worktree), "main", "arboveil.toml"), strings.Replace(string(config), `env = { `, `env = { PORT = "9", `, 1))
 	probe := []string{"node", "-e", "console.log(JSON.stringify({cwd: process.cwd(), port: process.env.PORT || '', service: process.env.ARBOVEIL_SERVICE || '', mode: process.env.API_MODE || '', profile: process.env.ARBOVEIL_BROWSER_PROFILE_DIR || '', worktree: process.env.ARBOVEIL_WORKTREE || ''}))"}
 	type seen struct {
 		Cwd, Port, Service, Mode, Profile, Worktree string
@@ -161,7 +265,7 @@ func TestExecDirectoryFlagsAndExitCode(t *testing.T) {
 	if !same(got.Cwd, filepath.Join(worktree, "services", "api")) || got.Service != "api" {
 		t.Fatalf("--service: %+v", got)
 	}
-	if n, err := strconv.Atoi(got.Port); err != nil || n <= 0 || got.Mode != "test-"+got.Port {
+	if n, err := strconv.Atoi(got.Port); err != nil || n <= 9 || got.Mode != "test-"+got.Port {
 		t.Fatalf("--port: %+v", got)
 	}
 
@@ -204,8 +308,8 @@ func TestExecBoundsJSONOutput(t *testing.T) {
 	if !got.OutCut || got.OutTotal != 200008 || got.ErrCut || got.ErrorTotal != 100 || got.Stderr != strings.Repeat("e", 100) {
 		t.Fatalf("metadata: cut %v/%v, total %d/%d", got.OutCut, got.ErrCut, got.OutTotal, got.ErrorTotal)
 	}
-	if got := run("--max-output-bytes", "10"); got.Stdout != "HEADo"+marker+"oTAIL" || !got.ErrCut {
-		t.Fatalf("--max-output-bytes: %q, stderr cut %v", got.Stdout, got.ErrCut)
+	if got := run("--max-output-bytes", "10"); got.Stdout != "HEADo"+marker+"oTAIL" || got.Stderr != "eeeee"+marker+"eeeee" || !got.ErrCut {
+		t.Fatalf("--max-output-bytes: %q, stderr %q, cut %v", got.Stdout, got.Stderr, got.ErrCut)
 	}
 	if got := run("--full-output"); len(got.Stdout) != 200008 || got.OutCut {
 		t.Fatalf("--full-output: %d bytes, cut %v", len(got.Stdout), got.OutCut)

@@ -144,7 +144,6 @@ func (m *Masker) AddEnv(key, val string) {
 	}
 }
 
-// LongestSecret is the length in bytes of the longest registered secret.
 func (m *Masker) LongestSecret() int {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

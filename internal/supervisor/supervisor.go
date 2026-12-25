@@ -100,6 +100,8 @@ type ServiceStatus struct {
 	Status    string `json:"status"` // "running" | "exited"
 	ExitCode  int    `json:"exit_code,omitempty"`
 	StartedAt string `json:"started_at"`
+	// Identity tells the process apart from a later one with the same PID.
+	Identity string `json:"-"`
 }
 
 type runningService struct {
@@ -284,6 +286,12 @@ func (m *Manager) startServiceWithRetry(
 	return ServiceStatus{}, lastErr
 }
 
+// Orphan identifies a service process recorded by an earlier daemon.
+type Orphan struct {
+	PID      int
+	Identity string
+}
+
 // ServiceEnv is the environment one service runs with, over base. A port of
 // zero leaves PORT as base has it.
 func ServiceEnv(base map[string]string, svcCfg config.ServiceConfig, name, slug string, port int, origin string, serviceOrigins map[string]string) map[string]string {
@@ -309,7 +317,6 @@ func ServiceEnv(base map[string]string, svcCfg config.ServiceConfig, name, slug 
 	return vars
 }
 
-// ServiceDir is the working directory a service runs in.
 func ServiceDir(root string, svcCfg config.ServiceConfig) string {
 	switch {
 	case svcCfg.Cwd == "":
@@ -417,6 +424,7 @@ func (m *Manager) launchAndProbe(
 		Origin:    serviceOrigins[name],
 		ReadyURL:  expandedReady,
 		Status:    "running",
+		Identity:  proc.Identity(),
 		StartedAt: rs.startedAt.Format(time.RFC3339Nano),
 	}, false, nil
 }

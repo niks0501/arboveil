@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"syscall"
@@ -35,8 +36,16 @@ func TestCtrlCHelper(t *testing.T) {
 				break
 			}
 		}
+		if os.Getenv("ARBOVEIL_CTRLC_HANDLE") == "1" {
+			signal.Notify(make(chan os.Signal, 1), os.Interrupt)
+			defer os.Exit(0)
+		}
 		if err := windows.GenerateConsoleCtrlEvent(windows.CTRL_C_EVENT, 0); err != nil {
 			t.Fatal(err)
+		}
+		if os.Getenv("ARBOVEIL_CTRLC_HANDLE") == "1" {
+			time.Sleep(time.Second)
+			return
 		}
 		time.Sleep(time.Minute)
 	}
@@ -55,23 +64,26 @@ func TestExecCtrlCStopsGrandchildren(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pidFile := filepath.Join(t.TempDir(), "ctrlc.pid")
-	// cmd gives exec a real console as stdin, as a terminal would.
-	line := fmt.Sprintf(`cmd.exe /s /c ""%s" --cwd "%s" --home "%s" exec -- "%s" -test.run=TestCtrlCHelper <CON >NUL 2>&1"`, bin, worktree, home, os.Args[0])
-	cmd := exec.Command("cmd.exe")
-	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: line, CreationFlags: windows.CREATE_NEW_CONSOLE, HideWindow: true}
-	cmd.Env = append(os.Environ(), "ARBOVEIL_CTRLC_ROLE=child", "ARBOVEIL_CTRLC_PID="+pidFile)
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
+	// The command either dies of Ctrl+C or handles it and exits cleanly.
+	for _, handles := range []string{"0", "1"} {
+		pidFile := filepath.Join(t.TempDir(), "ctrlc.pid")
+		// cmd gives exec a real console as stdin, as a terminal would.
+		line := fmt.Sprintf(`cmd.exe /s /c ""%s" --cwd "%s" --home "%s" exec -- "%s" -test.run=TestCtrlCHelper <CON >NUL 2>&1"`, bin, worktree, home, os.Args[0])
+		cmd := exec.Command("cmd.exe")
+		cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: line, CreationFlags: windows.CREATE_NEW_CONSOLE, HideWindow: true}
+		cmd.Env = append(os.Environ(), "ARBOVEIL_CTRLC_ROLE=child", "ARBOVEIL_CTRLC_PID="+pidFile, "ARBOVEIL_CTRLC_HANDLE="+handles)
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		pid := readPID(t, pidFile)
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		select {
+		case <-done:
+		case <-time.After(30 * time.Second):
+			_ = cmd.Process.Kill()
+			t.Fatal("exec did not return after Ctrl+C")
+		}
+		waitGone(t, pid)
 	}
-	pid := readPID(t, pidFile)
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	select {
-	case <-done:
-	case <-time.After(30 * time.Second):
-		_ = cmd.Process.Kill()
-		t.Fatal("exec did not return after Ctrl+C")
-	}
-	waitGone(t, pid)
 }

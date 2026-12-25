@@ -275,6 +275,7 @@ func launchWindows(job *WorktreeJob, command, dir string, env []string, attrs *w
 func (p *managedProcess) Stdout() io.ReadCloser { return p.stdoutR }
 func (p *managedProcess) Stderr() io.ReadCloser { return p.stderrR }
 func (p *managedProcess) PID() int              { return p.pid }
+func (p *managedProcess) Identity() string      { return "" }
 func (p *managedProcess) Done() <-chan struct{} { return p.done }
 func (p *managedProcess) ExitCode() int         { return p.exitCode }
 

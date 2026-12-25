@@ -125,6 +125,13 @@ func Classify(code string) Classification {
 			RecommendedMode: "stop",
 			FallbackHint:    "run arboveil hydrate first, or drop --no-hydrate; running the command without isolation could use the main checkout's data",
 		}
+	case "EXEC_FAILED":
+		return Classification{
+			Category:        "safety_guard",
+			FallbackSafe:    false,
+			RecommendedMode: "stop",
+			FallbackHint:    "check the program name and permissions; running it without isolation would not start it either and could touch shared data",
+		}
 	case "BYPASSED", "BREAKER_OPEN":
 		return Classification{
 			Category:        "bypassed",

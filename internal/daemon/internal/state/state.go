@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -57,6 +58,14 @@ type ServiceRecord struct {
 	ReadyURL     string `json:"ready_url"`
 	Status       string `json:"status"`
 	StartedAt    string `json:"started_at"`
+	// Identity is what a later daemon checks before signalling PID.
+	Identity string `json:"-"`
+}
+
+// Process is a service process an earlier daemon left to be stopped.
+type Process struct {
+	PID      int
+	Identity string
 }
 
 const schemaSQL = `
@@ -80,7 +89,9 @@ CREATE TABLE IF NOT EXISTS worktrees (
 
 CREATE TABLE IF NOT EXISTS pool_access(name TEXT PRIMARY KEY,last_used INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS pool_links(worktree_path TEXT NOT NULL REFERENCES worktrees(worktree_path) ON DELETE CASCADE,name TEXT NOT NULL,PRIMARY KEY(worktree_path,name));
-CREATE TABLE IF NOT EXISTS hydrations(worktree_path TEXT PRIMARY KEY REFERENCES worktrees(worktree_path) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS hydrations(worktree_path TEXT PRIMARY KEY REFERENCES worktrees(worktree_path) ON DELETE CASCADE,stamp TEXT NOT NULL);
+-- Kept apart from services, whose rows go whether or not their process could be stopped.
+CREATE TABLE IF NOT EXISTS orphans(pid INTEGER NOT NULL,identity TEXT NOT NULL,PRIMARY KEY(pid,identity));
 CREATE TABLE IF NOT EXISTS cleanup_sources(worktree_path TEXT PRIMARY KEY REFERENCES worktrees(worktree_path) ON DELETE CASCADE,source TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_worktrees_project_slug ON worktrees(project, slug);
 
@@ -95,6 +106,7 @@ CREATE TABLE IF NOT EXISTS services (
 	ready_url TEXT NOT NULL DEFAULT '',
 	status TEXT NOT NULL DEFAULT 'stopped',
 	started_at TEXT NOT NULL,
+	identity TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (worktree_path, name),
 	FOREIGN KEY (worktree_path) REFERENCES worktrees(worktree_path) ON DELETE CASCADE
 );
@@ -131,6 +143,17 @@ func Open(homeDir string) (*Store, error) {
 	}); err != nil {
 		_ = db.Close()
 		return nil, aperr.Wrap(err, "STATE_DB_MIGRATE_FAILED", fmt.Sprintf("failed to upgrade state schema: %v", err), "arboveil doctor --json")
+	}
+
+	// State written before services carried an identity lacks the column.
+	var identity int
+	err = db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('services') WHERE name = 'identity'`).Scan(&identity)
+	if err == nil && identity == 0 {
+		_, err = db.Exec(`ALTER TABLE services ADD COLUMN identity TEXT NOT NULL DEFAULT ''`)
+	}
+	if err != nil {
+		_ = db.Close()
+		return nil, aperr.Wrap(err, "STATE_DB_MIGRATE_FAILED", fmt.Sprintf("failed to initialize state schema: %v", err), "arboveil doctor --json")
 	}
 
 	return &Store{db: db, path: dbPath}, nil
@@ -512,12 +535,12 @@ func (s *Store) UpsertService(rec ServiceRecord) error {
 		hmrInt = 1
 	}
 	_, err := s.db.Exec(`
-		INSERT INTO services (worktree_path, name, pid, port, route, hmr, origin, ready_url, status, started_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO services (worktree_path, name, pid, port, route, hmr, origin, ready_url, status, started_at, identity)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(worktree_path, name) DO UPDATE SET
 			pid=excluded.pid, port=excluded.port, route=excluded.route, hmr=excluded.hmr,
-			origin=excluded.origin, ready_url=excluded.ready_url, status=excluded.status, started_at=excluded.started_at`,
-		rec.WorktreePath, rec.Name, rec.PID, rec.Port, rec.Route, hmrInt, rec.Origin, rec.ReadyURL, rec.Status, rec.StartedAt,
+			origin=excluded.origin, ready_url=excluded.ready_url, status=excluded.status, started_at=excluded.started_at, identity=excluded.identity`,
+		rec.WorktreePath, rec.Name, rec.PID, rec.Port, rec.Route, hmrInt, rec.Origin, rec.ReadyURL, rec.Status, rec.StartedAt, rec.Identity,
 	)
 	return err
 }
@@ -557,21 +580,52 @@ func (s *Store) DeleteServices(worktreePath string) error {
 	return err
 }
 
-// SetHydrated records whether the last hydration of a worktree completed.
-func (s *Store) SetHydrated(worktreePath string, done bool) error {
-	query := `DELETE FROM hydrations WHERE worktree_path = ?`
-	if done {
-		query = `INSERT OR IGNORE INTO hydrations VALUES (?)`
+// An empty stamp forgets the hydration.
+func (s *Store) SetHydrated(worktreePath, stamp string) error {
+	path := gitwt.NormalizePath(worktreePath)
+	if stamp == "" {
+		_, err := s.db.Exec(`DELETE FROM hydrations WHERE worktree_path = ?`, path)
+		return err
 	}
-	_, err := s.db.Exec(query, gitwt.NormalizePath(worktreePath))
+	_, err := s.db.Exec(`INSERT OR REPLACE INTO hydrations VALUES (?, ?)`, path, stamp)
 	return err
 }
 
-// Hydrated reports whether the last hydration of a worktree completed.
-func (s *Store) Hydrated(worktreePath string) (bool, error) {
-	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM hydrations WHERE worktree_path = ?`, gitwt.NormalizePath(worktreePath)).Scan(&n)
-	return n > 0, err
+func (s *Store) Hydrated(worktreePath string) (string, error) {
+	var stamp string
+	err := s.db.QueryRow(`SELECT stamp FROM hydrations WHERE worktree_path = ?`, gitwt.NormalizePath(worktreePath)).Scan(&stamp)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return stamp, err
+}
+
+// QueueOrphans adds every recorded service process to those still to be stopped
+// and returns them all.
+func (s *Store) QueueOrphans() ([]Process, error) {
+	if _, err := s.db.Exec(`INSERT OR IGNORE INTO orphans SELECT pid, identity FROM services WHERE pid > 0 AND identity <> ''`); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(`SELECT pid, identity FROM orphans`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Process
+	for rows.Next() {
+		var p Process
+		if err := rows.Scan(&p.PID, &p.Identity); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// ForgetOrphan drops a process that is stopped or gone.
+func (s *Store) ForgetOrphan(p Process) error {
+	_, err := s.db.Exec(`DELETE FROM orphans WHERE pid = ? AND identity = ?`, p.PID, p.Identity)
+	return err
 }
 
 // CleanupSource records how to reload credentials, never the credentials themselves.
