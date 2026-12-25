@@ -185,6 +185,9 @@ func (c *Client) doJSON(ctx context.Context, method, path string, payload any, o
 			return aperr.New("DAEMON_OUTDATED", "the running daemon is from an older arboveil and would skip Redis isolation", "arboveil daemon stop --json, then run the command again")
 		}
 	}
+	if path == "/db/gc" && c.meta.Protocol < protocol {
+		return aperr.New("DAEMON_OUTDATED", "the running daemon is from an older arboveil and cannot collect databases", "arboveil daemon stop --json, then run the command again")
+	}
 	var body io.Reader
 	if payload != nil {
 		b, err := json.Marshal(payload)

@@ -74,6 +74,10 @@ type DatabaseConfig struct {
 	GoldenPath string `toml:"golden_path,omitempty" json:"golden_path,omitempty"` // for sqlite-backup
 	DSN        string `toml:"dsn,omitempty" json:"dsn,omitempty"`                 // optional override; otherwise read from .env
 	MigrateCmd string `toml:"migrate_cmd,omitempty" json:"migrate_cmd,omitempty"`
+	// TemplateSource is what a new database starts from: auto (also when empty), migrate or base.
+	TemplateSource string `toml:"template_source,omitempty" json:"template_source,omitempty"`
+	// SchemaPaths are extra files and directories, relative to the worktree, that change the schema.
+	SchemaPaths []string `toml:"schema_paths,omitempty" json:"schema_paths,omitempty"`
 }
 
 type GuardConfig struct {
@@ -235,6 +239,20 @@ func (c *Config) Validate() error {
 		return aperr.New("CONFIG_INVALID_DB_MODE",
 			fmt.Sprintf("invalid database.mode %q (must be none, sqlite-backup, pg-template, or mysql)", c.Database.Mode),
 			"set mode = \"sqlite-backup\" or \"none\" in arboveil.toml")
+	}
+	switch c.Database.TemplateSource {
+	case "", "auto", "migrate", "base":
+	default:
+		return aperr.New("CONFIG_INVALID_TEMPLATE_SOURCE",
+			fmt.Sprintf("invalid database.template_source %q (must be auto, migrate, or base)", c.Database.TemplateSource),
+			"set template_source = \"auto\" under [database] in arboveil.toml")
+	}
+	for _, p := range c.Database.SchemaPaths {
+		if !filepath.IsLocal(filepath.FromSlash(p)) {
+			return aperr.New("CONFIG_INVALID_SCHEMA_PATH",
+				fmt.Sprintf("database.schema_paths entry %q must be a path inside the worktree", p),
+				"use relative paths in [database] schema_paths in arboveil.toml")
+		}
 	}
 	for name, svc := range c.Services {
 		if strings.TrimSpace(svc.Cmd) == "" {

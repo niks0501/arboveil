@@ -158,14 +158,14 @@ func TestSanitizeDBNameSafety(t *testing.T) {
 	}
 }
 
-// Verifies buildMigrateEnv rewrites URL-shaped DATABASE_URL/env_key values and mysqlAdminDSN parses URL-shaped env_key values.
-func TestBuildMigrateEnvAndMySQLAdminDSNURLHandling(t *testing.T) {
+// Verifies migrateEnv rewrites URL-shaped DATABASE_URL/env_key values and mysqlAdminDSN parses URL-shaped env_key values.
+func TestMigrateEnvAndMySQLAdminDSNURLHandling(t *testing.T) {
 	mainEnv := map[string]string{
 		"DATABASE_URL": "postgres://dev:secret@127.0.0.1:5432/prodlike?sslmode=disable",
 		"DB_DATABASE":  "prodlike",
 	}
 	// Staging template migration with env_key=DB_DATABASE must ALSO rewrite DATABASE_URL to staging DB.
-	migEnv := buildMigrateEnv("DB_DATABASE", "prodlike_av_stg_1234", mainEnv)
+	migEnv := migrateEnv("pg-template", "DB_DATABASE", "prodlike_av_stg_1234", mainEnv, nil)
 	if migEnv["DATABASE_URL"] != "postgres://dev:secret@127.0.0.1:5432/prodlike_av_stg_1234?sslmode=disable" {
 		t.Fatalf("expected DATABASE_URL rewritten to staging DB, got %q", migEnv["DATABASE_URL"])
 	}
@@ -174,7 +174,7 @@ func TestBuildMigrateEnvAndMySQLAdminDSNURLHandling(t *testing.T) {
 	}
 
 	// With env_key=DATABASE_URL, env_key must remain a rewritten URL, never a bare DB name.
-	migEnvURL := buildMigrateEnv("DATABASE_URL", "prodlike_av_wt_1", mainEnv)
+	migEnvURL := migrateEnv("pg-template", "DATABASE_URL", "prodlike_av_wt_1", mainEnv, nil)
 	if migEnvURL["DATABASE_URL"] != "postgres://dev:secret@127.0.0.1:5432/prodlike_av_wt_1?sslmode=disable" {
 		t.Fatalf("expected env_key=DATABASE_URL kept as rewritten URL, got %q", migEnvURL["DATABASE_URL"])
 	}

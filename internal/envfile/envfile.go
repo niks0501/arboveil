@@ -2,7 +2,6 @@ package envfile
 
 import (
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -305,42 +304,6 @@ func (d *Document) Render() string {
 	return b.String()
 }
 
-// RewriteDatabaseURL replaces only the database name segment in a URL-shaped DSN
-// (postgres://, postgresql://, mysql://, mysql2://, mariadb://) while preserving credentials, host, port, and query params.
-func RewriteDatabaseURL(raw, newDBName string) (string, bool) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || newDBName == "" || !strings.Contains(trimmed, "://") {
-		return raw, false
-	}
-	u, err := url.Parse(trimmed)
-	if err != nil {
-		return raw, false
-	}
-	switch strings.ToLower(u.Scheme) {
-	case "postgres", "postgresql", "mysql", "mysql2", "mariadb":
-		u.Path = "/" + strings.TrimPrefix(newDBName, "/")
-		return u.String(), true
-	default:
-		return raw, false
-	}
-}
-
-func urlMatchesDBMode(raw, mode string) bool {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil {
-		return false
-	}
-	scheme := strings.ToLower(u.Scheme)
-	switch mode {
-	case "pg-template":
-		return scheme == "postgres" || scheme == "postgresql"
-	case "mysql", "mysql-pool", "mysql-schema":
-		return scheme == "mysql" || scheme == "mysql2" || scheme == "mariadb"
-	default:
-		return false
-	}
-}
-
 // RewriteContext provides all dynamic values interpolated during lossless .env isolation.
 type RewriteContext struct {
 	WorktreeSlug   string
@@ -573,6 +536,8 @@ func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Conf
 
 	// Apply DB isolation env key, rewriting URL-shaped DSNs (e.g. DATABASE_URL) instead of replacing them with a bare DB name.
 	if cfg.Database.Mode != "none" && cfg.Database.EnvKey != "" && rctx.DBDatabase != "" {
+		// Read before env_key changes: it names the server a shadow URL is compared with.
+		before := doc.Map()
 		existingVal, hasExisting := doc.Get(cfg.Database.EnvKey)
 		if hasExisting {
 			if rewritten, ok := RewriteDatabaseURL(existingVal, rctx.DBDatabase); ok {
@@ -585,13 +550,11 @@ func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Conf
 		}
 		res.RewrittenKeys = append(res.RewrittenKeys, cfg.Database.EnvKey)
 
-		// Also isolate DATABASE_URL when it co-exists alongside DB_DATABASE and matches the configured DB mode.
-		if cfg.Database.EnvKey != "DATABASE_URL" {
-			if dbURL, ok := doc.Get("DATABASE_URL"); ok && urlMatchesDBMode(dbURL, cfg.Database.Mode) {
-				if rewritten, rok := RewriteDatabaseURL(dbURL, rctx.DBDatabase); rok {
-					doc.Set("DATABASE_URL", rewritten)
-					res.RewrittenKeys = append(res.RewrittenKeys, "DATABASE_URL")
-				}
+		isolated := IsolatedDatabaseVars(before, cfg.Database.EnvKey, cfg.Database.Mode, rctx.DBDatabase)
+		for _, k := range DatabaseKeys {
+			if v, ok := isolated[k]; ok {
+				doc.Set(k, v)
+				res.RewrittenKeys = append(res.RewrittenKeys, k)
 			}
 		}
 	}

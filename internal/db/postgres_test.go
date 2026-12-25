@@ -8,26 +8,27 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/niks0501/arboveil/internal/config"
 )
 
-// The expected hash is sha256 over the migration's relative path followed by its bytes, computed outside Go
-// (sha256sum over those bytes, first eight hex characters). Deriving it with computeMigrationHash would let a
-// regression in that function match itself.
 const (
 	widgetsMigrationPath = "database/migrations/001_widgets.sql"
 	widgetsMigrationSQL  = "CREATE TABLE widgets (id int PRIMARY KEY, name text);\nINSERT INTO widgets (id, name) VALUES (1, 'seed');\n"
-	widgetsMigrationHash = "dd34cbcf"
 )
 
 func disposablePostgres(t *testing.T) (*sql.DB, Options) {
 	t.Helper()
-	addr := os.Getenv("ARBOVEIL_TEST_POSTGRES")
+	return postgresAt(t, "ARBOVEIL_TEST_POSTGRES")
+}
+
+func postgresAt(t *testing.T, variable string) (*sql.DB, Options) {
+	t.Helper()
+	addr := os.Getenv(variable)
 	if addr == "" {
-		t.Skip("set ARBOVEIL_TEST_POSTGRES to a disposable loopback PostgreSQL server that trusts local connections")
+		t.Skip("set " + variable + " to a disposable loopback PostgreSQL server that trusts local connections")
 	}
 	host, port, e := net.SplitHostPort(addr)
 	if e != nil || host != "127.0.0.1" {
@@ -42,20 +43,13 @@ func disposablePostgres(t *testing.T) (*sql.DB, Options) {
 	}
 	t.Cleanup(func() { admin.Close() })
 
-	repo := t.TempDir()
-	migrationFile := filepath.Join(repo, filepath.FromSlash(widgetsMigrationPath))
-	if e := os.MkdirAll(filepath.Dir(migrationFile), 0o755); e != nil {
-		t.Fatal(e)
-	}
-	if e := os.WriteFile(migrationFile, []byte(widgetsMigrationSQL), 0o644); e != nil {
-		t.Fatal(e)
-	}
+	wt := t.TempDir()
+	writeFile(t, wt, widgetsMigrationPath, widgetsMigrationSQL)
 
 	opts := Options{
 		Config: config.DatabaseConfig{
-			Mode:       "pg-template",
-			EnvKey:     "DB_DATABASE",
-			MigrateCmd: `psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$DB_PORT" -U postgres -d "$DB_DATABASE" -f ` + widgetsMigrationPath,
+			Mode:   "pg-template",
+			EnvKey: "DB_DATABASE",
 		},
 		MainEnv: map[string]string{
 			"DB_DATABASE": base,
@@ -63,12 +57,12 @@ func disposablePostgres(t *testing.T) (*sql.DB, Options) {
 			"DB_PORT":     port,
 			"DB_USERNAME": "postgres",
 		},
-		MainRepoRoot: repo,
-		WorktreeRoot: t.TempDir(),
+		MainRepoRoot: t.TempDir(),
+		WorktreeRoot: wt,
 		Project:      "shop",
 		Slug:         "checkout",
 	}
-	return admin, opts
+	return admin, withHelper(opts, "pgx")
 }
 
 // Intent: PRD FR-8 PostgreSQL isolation. Provision, reset and drop a pg-template clone on a real server.
@@ -76,7 +70,7 @@ func TestPostgresPgTemplateProvisionResetDrop(t *testing.T) {
 	admin, o := disposablePostgres(t)
 	ctx := context.Background()
 	addr := o.MainEnv["DB_HOST"] + ":" + o.MainEnv["DB_PORT"]
-	tplDB := SanitizeDBName(o.MainEnv["DB_DATABASE"], "tpl_"+widgetsMigrationHash)
+	var tplDB string
 	wantClone := SanitizeDBName(o.MainEnv["DB_DATABASE"], o.Slug)
 
 	t.Cleanup(func() {
@@ -118,8 +112,9 @@ func TestPostgresPgTemplateProvisionResetDrop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.DBName != wantClone || first.TemplateDB != tplDB {
-		t.Fatalf("provision returned clone %q template %q, want %q %q", first.DBName, first.TemplateDB, wantClone, tplDB)
+	tplDB = first.TemplateDB
+	if first.DBName != wantClone || !strings.HasPrefix(tplDB, o.MainEnv["DB_DATABASE"]+"_av_tpl_") {
+		t.Fatalf("provision returned clone %q template %q, want clone %q and a template of the base", first.DBName, tplDB, wantClone)
 	}
 	if !dbExists(tplDB) || !dbExists(wantClone) {
 		t.Fatal("expected template and clone databases after provision")

@@ -134,6 +134,10 @@ func Open(homeDir string) (*Store, error) {
 		_ = db.Close()
 		return nil, aperr.Wrap(err, "STATE_DB_MIGRATE_FAILED", fmt.Sprintf("failed to initialize state schema: %v", err), "arboveil doctor --json")
 	}
+	if _, err := db.Exec(databaseSchemaSQL); err != nil {
+		_ = db.Close()
+		return nil, aperr.Wrap(err, "STATE_DB_MIGRATE_FAILED", fmt.Sprintf("failed to initialize state schema: %v", err), "arboveil doctor --json")
+	}
 	if err := addColumns(context.Background(), db, "worktrees", [][2]string{
 		{"redis_endpoint", "TEXT NOT NULL DEFAULT ''"},
 		{"redis_mode", "TEXT NOT NULL DEFAULT ''"},

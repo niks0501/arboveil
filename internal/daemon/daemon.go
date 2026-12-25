@@ -67,6 +67,7 @@ type Daemon struct {
 	redisGrants sync.Mutex
 	previews    atomic.Int64
 	pools       sync.RWMutex
+	dbGC        sync.Mutex
 	opts        Options
 	store       *state.Store
 	masker      *redact.Masker
@@ -239,6 +240,7 @@ func Start(opts Options) (*Daemon, error) {
 	mux.HandleFunc("/worktree/services", d.requireAuth(d.handleServices))
 	mux.HandleFunc("/worktrees", d.requireAuth(d.handleWorktrees))
 	mux.HandleFunc("/deps/gc", d.requireAuth(d.handleDepsGC))
+	mux.HandleFunc("/db/gc", d.requireAuth(d.handleDBGC))
 	mux.HandleFunc("/gc", d.requireAuth(d.handleGC))
 	mux.HandleFunc("/shutdown", d.requireAuth(d.handleShutdown))
 
@@ -286,6 +288,7 @@ func Start(opts Options) (*Daemon, error) {
 	go func() {
 		_ = d.controlSrv.Serve(controlLn)
 	}()
+	d.standbys.Record = d.recordSpare
 	go d.gcLoop()
 	if opts.IdleTimeout > 0 {
 		go d.idleLoop()
@@ -412,7 +415,7 @@ const cleanupTimeout = 10 * time.Minute
 
 func cleanupRPC(path string) bool {
 	switch path {
-	case "/db/reset", "/gc", "/worktree/clean", "/worktrees", "/deps/gc":
+	case "/db/reset", "/gc", "/worktree/clean", "/worktrees", "/deps/gc", "/db/gc":
 		return true
 	}
 	return false
@@ -728,6 +731,13 @@ func (d *Daemon) gcLoop() {
 			if time.Now().After(nextPrune) {
 				if _, e := d.collectPools(0, true); e != nil {
 					fmt.Fprintln(os.Stderr, "dependency pruning:", d.masker.Scrub(e.Error()))
+				}
+				if out, e := d.collectDatabases(d.gitContext, DBGCRequest{}, true); e != nil {
+					fmt.Fprintln(os.Stderr, "database pruning:", d.masker.Scrub(e.Error()))
+				} else {
+					for _, skip := range out.Skipped {
+						fmt.Fprintf(os.Stderr, "database pruning skipped %s: %s\n", skip.Name, skip.Reason)
+					}
 				}
 				nextPrune = time.Now().Add(time.Hour)
 			}

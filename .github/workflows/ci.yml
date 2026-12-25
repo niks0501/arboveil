@@ -59,6 +59,16 @@ jobs:
         options: >-
           --health-cmd="pg_isready -h 127.0.0.1 -U postgres"
           --health-interval=5s --health-timeout=5s --health-retries=20
+      postgres18:
+        # PostgreSQL 18 alone has file_copy_method, which decides how a template is cloned.
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd="pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval=5s --health-timeout=5s --health-retries=20
     steps:
       - uses: actions/checkout@v5
       - name: Install database clients
@@ -88,6 +98,7 @@ jobs:
           CGO_ENABLED: "0"
           ARBOVEIL_TEST_MYSQL: 127.0.0.1:3306
           ARBOVEIL_TEST_POSTGRES: 127.0.0.1:5432
+          ARBOVEIL_TEST_POSTGRES_18: 127.0.0.1:5433
         run: |
           set -o pipefail
           go test -p=1 -count=1 -v ./... | tee test.log

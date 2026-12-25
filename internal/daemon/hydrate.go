@@ -190,6 +190,12 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		return nil, fmt.Errorf("read worktree environment: %w", err)
 	}
 	opts.WorktreeEnv = wtEnv
+	// Recorded first, so what an interrupted build leaves behind can be found.
+	if !wt.IsMain {
+		if err := d.trackTarget(ctx, opts, *rec.Source, wt.MainRepoPath); err != nil {
+			return nil, err
+		}
+	}
 	dbRes, err := d.provisionDB(ctx, opts, false)
 	if err != nil {
 		return nil, err
@@ -202,6 +208,11 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 
 		if err := saveLease(); err != nil {
 			return nil, err
+		}
+		if dbRes.TemplateDB != "" {
+			if err := d.store.UseTemplate(ctx, rec.WorktreePath, endpoint, dbRes.TemplateDB); err != nil {
+				return nil, err
+			}
 		}
 		d.standbys.Refill(d.gitContext, opts)
 	}
@@ -266,7 +277,12 @@ func overlayEnv(env map[string]string, cfg *config.Config, wt *gitwt.Info, rec *
 		env["REDIS_PREFIX"] = envfile.RedisPrefix(wt.Slug)
 	}
 	if dbValue != "" && cfg.Database.EnvKey != "" {
-		env[cfg.Database.EnvKey] = dbValue
+		value := dbValue
+		// A URL in the env file stays a URL, naming the worktree's database.
+		if rewritten, ok := envfile.RewriteDatabaseURL(env[cfg.Database.EnvKey], value); !wt.IsMain && ok {
+			value = rewritten
+		}
+		env[cfg.Database.EnvKey] = value
 	}
 }
 

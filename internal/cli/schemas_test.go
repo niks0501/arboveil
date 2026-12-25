@@ -579,6 +579,12 @@ block_live_keys = true
 	}
 	validateAgainstSchema(t, schemas, seen, "gc.schema.json", out)
 
+	code, out, errOut = runCLI(t, bin, repoDir, homeDir, "gc", "--db", "--dry-run", "--json")
+	if code != 0 {
+		t.Fatalf("gc --db --dry-run --json failed: %s / %s", out, errOut)
+	}
+	validateAgainstSchema(t, schemas, seen, "gc.schema.json", out)
+
 	// 22. error envelope WITH details (service readiness failure -> SERVICE_NOT_READY)
 	badRepo := t.TempDir()
 	runGitClean(t, badRepo, "init", "-b", "main")

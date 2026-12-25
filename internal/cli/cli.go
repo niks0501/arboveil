@@ -371,6 +371,8 @@ Commands:
   up [--restart]         Start services or reuse the running stack
   status                 Read this worktree’s lease and services in one call
   gc --deps [--keep N]   Remove unused dependency pools, keeping N most recent
+  gc --db [--keep-templates N] [--dry-run]
+                         Remove unused database templates and abandoned staging databases
   down                   Stop supervised services for this worktree
   exec -- <cmd>          Run a command with this worktree's isolated environment
   logs [service]         Show scoped stdout/stderr logs for this worktree
