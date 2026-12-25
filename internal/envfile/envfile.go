@@ -623,6 +623,11 @@ func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Conf
 				res.RewrittenKeys = append(res.RewrittenKeys, k)
 			}
 		}
+		plain := PlainMail(doc.Map())
+		for _, k := range slices.Sorted(maps.Keys(plain)) {
+			doc.Set(k, plain[k])
+			res.RewrittenKeys = append(res.RewrittenKeys, k)
+		}
 	}
 	if cfg.Guard.WebhookSink && rctx.WebhookURL != "" {
 		doc.Set("ARBOVEIL_INBOX_URL", rctx.InboxURL)

@@ -1,0 +1,17 @@
+{
+  "id": "plain-mail-settings",
+  "category": "Fixed",
+  "title": "Apps with TLS mail settings reach the local mail sink",
+  "impact": "With guard.mail_sink, TLS mail settings that are switched on, such as EMAIL_USE_TLS, MAIL_USE_TLS or SMTP_SECURE, are switched off in the worktree's env files, and MAIL_SCHEME=smtps becomes smtp. Before, such an app failed to send to the sink. The main checkout's files are not edited.",
+  "example": "Keep EMAIL_USE_TLS=True in the main env file, set mail_sink = true under [guard] and run arboveil hydrate; the worktree's file says False and its mail shows in the inbox.",
+  "guide": "reference/",
+  "review": {
+    "limits": "The sink still offers no STARTTLS or implicit TLS. A TLS setting fixed in code, or under another key name, stays on. Values other than the usual on words and tls, ssl or starttls are left as they are.",
+    "guideExemption": "The repository README documents the behavior; the shipped guides cover earlier binaries until the first edition with this change."
+  },
+  "paths": [
+    "README.md",
+    "internal/daemon/",
+    "internal/envfile/"
+  ]
+}

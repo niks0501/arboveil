@@ -27,6 +27,42 @@ func MailValues(host string, port int) map[string]string {
 	}
 }
 
+// The switches that make a client demand TLS before it sends.
+var mailTLSKeys = []string{
+	"EMAIL_USE_TLS", "EMAIL_USE_SSL", "EMAIL_SECURE",
+	"MAIL_USE_TLS", "MAIL_USE_SSL", "MAIL_STARTTLS", "MAIL_SSL_TLS", "MAIL_SECURE",
+	"SMTP_SECURE", "SMTP_TLS", "SMTP_SSL", "SMTP_USE_TLS", "SMTP_USE_SSL",
+	"SMTP_STARTTLS", "SMTP_ENABLE_STARTTLS", "SMTP_REQUIRE_TLS",
+}
+
+// Each off value keeps the style of its on value, since apps compare the text.
+var mailTLSOff = map[string]string{
+	"true": "false", "True": "False", "TRUE": "FALSE", "1": "0",
+	"yes": "no", "Yes": "No", "YES": "NO", "on": "off", "On": "Off", "ON": "OFF",
+}
+
+// PlainMail returns the new values of the TLS mail settings env has switched on.
+// The sink speaks plain SMTP only: a STARTTLS offer would need a certificate
+// clients trust, and would fail those that now send plain.
+func PlainMail(env map[string]string) map[string]string {
+	out := map[string]string{}
+	for _, k := range mailTLSKeys {
+		v := env[k]
+		if off, on := mailTLSOff[v]; on {
+			out[k] = off
+			continue
+		}
+		switch strings.ToLower(v) {
+		case "tls", "ssl", "starttls":
+			out[k] = ""
+		}
+	}
+	if strings.EqualFold(env["MAIL_SCHEME"], "smtps") {
+		out["MAIL_SCHEME"] = "smtp"
+	}
+	return out
+}
+
 // RepointMail returns env with the sink's old port replaced by its new one, in
 // sink addresses and in mail settings that are only the port.
 func RepointMail(env map[string]string, from, to int) map[string]string {

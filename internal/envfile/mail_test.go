@@ -57,6 +57,44 @@ func TestIsolatePointsPresentMailSettingsAtSink(t *testing.T) {
 	}
 }
 
+// Intent: an app configured to use TLS for mail still delivers to the sink, so
+// switches that are on go off and everything else stays.
+func TestIsolateSwitchesMailTLSOff(t *testing.T) {
+	const original = "EMAIL_USE_TLS=True\nEMAIL_USE_SSL=False\nSMTP_SECURE=ssl\nSMTP_REQUIRE_TLS=1\nMAIL_USE_TLS=\"true\"\n" +
+		"MAIL_STARTTLS=yes\nMAIL_SSL_TLS=on\nMAIL_SCHEME=smtps\nSMTP_TLS=auto\nDB_SSL=true\n"
+	for _, on := range []bool{true, false} {
+		main, linked := t.TempDir(), t.TempDir()
+		if err := os.WriteFile(filepath.Join(main, ".env"), []byte(original), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg := &config.Config{Env: config.EnvConfig{DefaultPolicy: "copy-safe"}, Guard: config.GuardConfig{MailSink: on}}
+		rctx := RewriteContext{WorktreeSlug: "a", MailHost: "127.0.0.1", MailPort: 41234}
+		if _, err := IsolateFile(main, linked, ".env", cfg, rctx, redact.NewMasker()); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(filepath.Join(linked, ".env"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := Parse(string(raw)).Map()
+		want := Parse(original).Map()
+		if on {
+			for k, v := range map[string]string{"EMAIL_USE_TLS": "False", "SMTP_SECURE": "", "SMTP_REQUIRE_TLS": "0",
+				"MAIL_USE_TLS": "false", "MAIL_STARTTLS": "no", "MAIL_SSL_TLS": "off", "MAIL_SCHEME": "smtp"} {
+				want[k] = v
+			}
+		}
+		for k, v := range want {
+			if got[k] != v {
+				t.Errorf("mail_sink %v: %s = %q, want %q", on, k, got[k], v)
+			}
+		}
+		if _, ok := got["SMTP_USE_TLS"]; ok {
+			t.Error("added SMTP_USE_TLS")
+		}
+	}
+}
+
 // Following a moved port never writes the main checkout's file, and leaves a
 // file that names no old port alone.
 func TestRepointMailFileWritesOnlyWorktreeChanges(t *testing.T) {

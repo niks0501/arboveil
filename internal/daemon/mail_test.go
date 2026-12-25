@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/niks0501/arboveil/internal/config"
+	"github.com/niks0501/arboveil/internal/daemon/internal/state"
 	"github.com/niks0501/arboveil/internal/envfile"
 	"github.com/niks0501/arboveil/internal/gitwt"
 	"github.com/niks0501/arboveil/internal/supervisor"
@@ -264,5 +265,16 @@ func TestMailSinkFollowsSleepWakeAndExec(t *testing.T) {
 	d.proxySrv.ServeHTTP(resp, req)
 	if resp.Code == http.StatusOK || listening(next) {
 		t.Fatalf("after a failed wake: status %d, listening %v", resp.Code, listening(next))
+	}
+}
+
+// The main checkout's files are never rewritten, so its commands get the plain
+// settings through their environment.
+func TestMainCheckoutEnvironmentGetsPlainMail(t *testing.T) {
+	env := map[string]string{"SMTP_URL": "smtps://smtp.example.com:465", "EMAIL_USE_TLS": "True"}
+	cfg := &config.Config{Guard: config.GuardConfig{MailSink: true}}
+	overlayEnv(env, cfg, &gitwt.Info{IsMain: true, WorktreePath: t.TempDir()}, &state.WorktreeRecord{SMTPPort: 41234}, "", "", "", "", "", nil)
+	if env["EMAIL_USE_TLS"] != "False" || env["SMTP_URL"] != "smtp://127.0.0.1:41234" {
+		t.Fatalf("main checkout environment = %v", env)
 	}
 }
