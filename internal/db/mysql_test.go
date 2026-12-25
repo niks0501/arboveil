@@ -47,7 +47,7 @@ func disposableMySQL(t *testing.T) (*sql.DB, Options) {
 			t.Error(e)
 		}
 	})
-	return conn, Options{Config: config.DatabaseConfig{Mode: "mysql", EnvKey: "DB_DATABASE"}, MainEnv: map[string]string{"DB_DATABASE": base, "DB_HOST": host, "DB_PORT": port}, MainRepoRoot: t.TempDir(), WorktreeRoot: t.TempDir(), Project: "shop", Slug: "checkout"}
+	return conn, Options{Ledger: memoryLedger{}, Config: config.DatabaseConfig{Mode: "mysql", EnvKey: "DB_DATABASE"}, MainEnv: map[string]string{"DB_DATABASE": base, "DB_HOST": host, "DB_PORT": port}, MainRepoRoot: t.TempDir(), WorktreeRoot: t.TempDir(), Project: "shop", Slug: "checkout"}
 }
 
 // Phase 2 no-command clones must enforce relationships and never redirect
@@ -272,6 +272,32 @@ func TestMySQLDropLeavesTheShadow(t *testing.T) {
 	}
 	if err := rows.Err(); err != nil || len(left) != 1 || left[0] != shadow {
 		t.Fatalf("databases left = %v, %v", left, err)
+	}
+}
+
+// Intent (uncertain ownership): a database that only has the name a branch would be given is someone
+// else's, so it is neither used, reset nor removed.
+func TestMySQLUnrecordedDatabaseIsLeft(t *testing.T) {
+	admin, o := disposableMySQL(t)
+	ctx := context.Background()
+	o.CallerEnv = []string{}
+	wtDB := SanitizeDBName(o.MainEnv["DB_DATABASE"], o.Slug)
+	for _, q := range []string{"CREATE DATABASE `" + wtDB + "`", "CREATE TABLE `" + wtDB + "`.theirs (id INT)"} {
+		if _, err := admin.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { _, _ = admin.Exec("DROP DATABASE IF EXISTS `" + wtDB + "`") })
+	for _, reset := range []bool{false, true} {
+		_, err := Provision(ctx, o, reset)
+		requireCode(t, err, "DB_NOT_OWNED")
+	}
+	if err := Drop(ctx, o, wtDB, ""); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := admin.QueryRow("SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME='theirs'", wtDB).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("their table = %d, %v", n, err)
 	}
 }
 

@@ -636,6 +636,13 @@ func provisionMySQL(ctx context.Context, opts Options, forceReset bool) (*Result
 	if existing != "" && opts.standby {
 		return nil, fmt.Errorf("standby name already in use")
 	}
+	// The name is computed from the branch, so whatever already has it may be anyone's. MySQL gives a
+	// database no identity: the record of creating the name is the only proof there is.
+	if existing != "" {
+		if ok, err := opts.owns(wtDB, ""); err != nil || !ok {
+			return nil, errors.Join(taken("DB_NOT_OWNED", wtDB), err)
+		}
+	}
 	shadow, err := shadowFor(opts, wtDB)
 	if err != nil {
 		return nil, err
@@ -670,20 +677,30 @@ func provisionMySQL(ctx context.Context, opts Options, forceReset bool) (*Result
 		if _, err := conn.ExecContext(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS `%s`", wtDB)); err != nil {
 			return nil, aperr.Wrap(err, "MYSQL_DROP_FAILED", fmt.Sprintf("failed to drop MySQL DB %s: %v", wtDB, err), "check MySQL DROP privilege")
 		}
+		if opts.Ledger != nil {
+			if err := opts.Ledger.Forget(wtDB); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	if _, err := conn.ExecContext(ctx, fmt.Sprintf("CREATE DATABASE `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci", wtDB)); err != nil {
 		return nil, aperr.Wrap(err, "MYSQL_CREATE_FAILED", fmt.Sprintf("failed to create MySQL DB %s: %v", wtDB, err), "check MySQL CREATE privilege")
 	}
 	dropOnFail := func() {
-		_, _ = conn.ExecContext(context.Background(), fmt.Sprintf("DROP DATABASE IF EXISTS `%s`", wtDB))
+		// A spare keeps its record: the standby drops it again along with its shadow.
+		if _, err := conn.ExecContext(context.Background(), fmt.Sprintf("DROP DATABASE IF EXISTS `%s`", wtDB)); err == nil && !opts.standby && opts.Ledger != nil {
+			_ = opts.Ledger.Forget(wtDB)
+		}
 	}
 
-	if opts.onCreate != nil {
-		if err := opts.onCreate(wtDB); err != nil {
-			dropOnFail()
-			return nil, err
-		}
+	record := opts.onCreate
+	if record == nil {
+		record = func(name string) error { return opts.created(name, "") }
+	}
+	if err := record(wtDB); err != nil {
+		dropOnFail()
+		return nil, err
 	}
 	if shadow != "" && opts.standby {
 		if err := ensureMySQLShadow(ctx, conn, opts, shadow); err != nil {
@@ -757,7 +774,12 @@ func dropMySQL(ctx context.Context, opts Options, dbName string) error {
 		return err
 	}
 	defer conn.Close()
-	names := []string{dbName}
+	var names []string
+	if ok, err := opts.owns(dbName, ""); err != nil {
+		return err
+	} else if ok {
+		names = append(names, dbName)
+	}
 	// MySQL gives a database no identity, so a shadow is dropped only by the standby that just made it:
 	// later, the one under its recorded name may be someone else's.
 	if shadow := envfile.ShadowName(dbName); opts.standby {
