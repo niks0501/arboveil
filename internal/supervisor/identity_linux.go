@@ -35,6 +35,12 @@ func reapAdopted(keep ...int) {
 	}
 }
 
+// awaitExit returns once pid has ended, leaving it unreaped.
+func awaitExit(pid int) {
+	for unix.Waitid(unix.P_PID, pid, nil, unix.WEXITED|unix.WNOWAIT, nil) == unix.EINTR {
+	}
+}
+
 // statFields is what /proc says of pid from its state on.
 func statFields(pid int) ([]string, error) {
 	raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))

@@ -353,7 +353,6 @@ const (
 	guardPath = "/exec/guard"
 )
 
-// holdDone releases a hold.
 const holdDone = "done"
 
 // ExecHold is an authenticated request open for as long as a command runs. It
@@ -419,14 +418,16 @@ func HoldExec(ctx context.Context, home string, leases ...ExecLease) (*ExecHold,
 	return h, nil
 }
 
-// Guard returns once the daemon has taken on stopping o.
+// Guard returns once the daemon has taken on stopping a command not yet
+// started. The update naming its process is not waited for, since the
+// command's timeout is already running.
 func (h *ExecHold) Guard(o supervisor.Owned) error {
 	if !h.guards {
 		return aperr.New("DAEMON_OUTDATED", "the running daemon cannot stop this command's processes if arboveil is killed", "arboveil daemon stop")
 	}
 	late := time.AfterFunc(defaultRPCTimeout, h.cancel)
 	defer late.Stop()
-	if e := json.NewEncoder(h.out).Encode(o); e != nil {
+	if e := json.NewEncoder(h.out).Encode(o); e != nil || o.PID != 0 {
 		return e
 	}
 	_, e := h.in.ReadString('\n')

@@ -275,6 +275,9 @@ func stopAllButDaemons(j *WorktreeJob, root uint32) (spared bool, err error) {
 	return spared, errors.Join(append(failed, errors.New("processes kept running while the tree was being stopped"))...)
 }
 
+// Wait waits for the command: the Job Object needs no record of its group.
+func (t *Tree) Wait(cmd *exec.Cmd) error { return cmd.Wait() }
+
 // HoldsTerminal is false: the console has no foreground to pass on.
 func (t *Tree) HoldsTerminal() bool { return false }
 

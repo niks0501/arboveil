@@ -6,7 +6,7 @@
   "example": "Run arboveil exec --json --timeout 5m -- npm test.",
   "guide": "reference/",
   "review": {
-    "limits": "On macOS a program that cleared its environment, started a session of its own and lost its parent before cancellation cannot be traced and keeps running. --no-hydrate reuses only what the running daemon hydrated, so a restarted daemon needs one hydration first. On macOS and Linux the daemon stops the tree of a killed exec, so an older daemon must be stopped once after upgrading.",
+    "limits": "On macOS a program that cleared its environment, started a session of its own and lost its parent before cancellation cannot be traced and keeps running. --no-hydrate reuses only what the running daemon hydrated, so a restarted daemon needs one hydration first. On macOS and Linux a program that cleared its environment and started its own session can survive a forced kill of exec. While a pager in the same pipeline holds the terminal, an interrupt sent to exec is passed on without stopping the tree; SIGTERM stops it. The daemon stops the tree of a killed exec, so an older daemon must be stopped once after upgrading.",
     "guideExemption": "The repository README documents the flags and cancellation; the shipped guides and catalog cover earlier binaries until the first edition with this change."
   },
   "paths": [

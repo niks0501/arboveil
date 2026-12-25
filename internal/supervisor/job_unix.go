@@ -36,13 +36,10 @@ func (j *WorktreeJob) addPGID(pgid int, identity string) {
 	j.mu.Unlock()
 }
 
-// signalGroup signals a group only while a process shown to be ours is in it.
-// sent is false once there is none, or the group is gone.
-func (j *WorktreeJob) signalGroup(pgid int, sig syscall.Signal) (sent bool, err error) {
-	all, err := listProcesses()
-	if err != nil {
-		return false, err
-	}
+// signalGroup signals a group, as found in the listing all, only while a member
+// shown to be ours is in it. sent is false once there is none, or the group is
+// gone. Signal 0 asks the listing alone.
+func (j *WorktreeJob) signalGroup(all []procInfo, pgid int, sig syscall.Signal) (sent bool, err error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	m := j.groups[pgid]
@@ -54,13 +51,10 @@ func (j *WorktreeJob) signalGroup(pgid int, sig syscall.Signal) (sent bool, err 
 		return false, nil
 	}
 	m.record(all)
-	if err := syscall.Kill(-pgid, sig); err != nil {
-		if errors.Is(err, syscall.ESRCH) {
-			err = nil
-		}
-		return false, err
+	if sig == 0 {
+		return true, nil
 	}
-	return true, nil
+	return m.send(sig)
 }
 
 func (j *WorktreeJob) Terminate() error {
@@ -72,6 +66,10 @@ func (j *WorktreeJob) Terminate() error {
 	pgids := append([]int(nil), j.pgids...)
 	j.mu.Unlock()
 
+	all, err := listProcesses()
+	if err != nil {
+		return err
+	}
 	var termErrs []error
 	var live []int
 	for _, pgid := range pgids {
@@ -79,7 +77,7 @@ func (j *WorktreeJob) Terminate() error {
 			termErrs = append(termErrs, fmt.Errorf("refusing to terminate invalid process group %d", pgid))
 			continue
 		}
-		sent, err := j.signalGroup(pgid, syscall.SIGTERM)
+		sent, err := j.signalGroup(all, pgid, syscall.SIGTERM)
 		if err != nil {
 			termErrs = append(termErrs, fmt.Errorf("SIGTERM process group %d: %w", pgid, err))
 		}
@@ -92,15 +90,25 @@ func (j *WorktreeJob) Terminate() error {
 		deadline := time.Now().Add(2 * time.Second)
 		for len(live) > 0 && time.Now().Before(deadline) {
 			time.Sleep(50 * time.Millisecond)
+			all, err := listProcesses()
+			if err != nil {
+				continue
+			}
 			// A vanished group's number can be reused, so it is never signalled again.
 			live = slices.DeleteFunc(live, func(pgid int) bool {
-				sent, err := j.signalGroup(pgid, 0)
-				return !sent && err == nil
+				sent, _ := j.signalGroup(all, pgid, 0)
+				return !sent
 			})
 		}
-		for _, pgid := range live {
-			if _, err := j.signalGroup(pgid, syscall.SIGKILL); err != nil {
-				termErrs = append(termErrs, fmt.Errorf("SIGKILL process group %d: %w", pgid, err))
+		if len(live) > 0 {
+			all, err := listProcesses()
+			if err != nil {
+				termErrs = append(termErrs, err)
+			}
+			for _, pgid := range live {
+				if _, err := j.signalGroup(all, pgid, syscall.SIGKILL); err != nil {
+					termErrs = append(termErrs, fmt.Errorf("SIGKILL process group %d: %w", pgid, err))
+				}
 			}
 		}
 	}
@@ -163,14 +171,15 @@ func startManagedProcess(job *WorktreeJob, command, dir string, env []string) (*
 
 	go func() {
 		defer close(mp.done)
-		err := cmd.Wait()
-		// The number cannot yet have gone to another group: what the service
-		// left in it is ours.
-		if all, listErr := listProcesses(); listErr == nil {
+		// Before the shell is reaped its number can be no other group's, so what
+		// it left there is ours.
+		awaitExit(pid)
+		if all, err := listProcesses(); err == nil {
 			job.mu.Lock()
 			job.groups[pid].record(all)
 			job.mu.Unlock()
 		}
+		err := cmd.Wait()
 		if err != nil {
 			if ee, ok := err.(*exec.ExitError); ok {
 				mp.exitCode = ee.ExitCode()
@@ -191,7 +200,11 @@ func (p *managedProcess) Done() <-chan struct{} { return p.done }
 func (p *managedProcess) ExitCode() int         { return p.exitCode }
 
 func (p *managedProcess) Kill() error {
-	_, err := p.job.signalGroup(p.pid, syscall.SIGKILL)
+	all, err := listProcesses()
+	if err != nil {
+		return err
+	}
+	_, err = p.job.signalGroup(all, p.pid, syscall.SIGKILL)
 	return err
 }
 

@@ -16,6 +16,22 @@ func adoptOrphans() error { return nil }
 
 func reapAdopted(...int) {}
 
+// awaitExit returns once pid has ended, leaving it unreaped.
+func awaitExit(pid int) {
+	kq, err := unix.Kqueue()
+	if err != nil {
+		return
+	}
+	defer unix.Close(kq)
+	// Registering one that has already ended fails, which is as good.
+	watch := []unix.Kevent_t{{Ident: uint64(pid), Filter: unix.EVFILT_PROC, Flags: unix.EV_ADD, Fflags: unix.NOTE_EXIT}}
+	for {
+		if _, err := unix.Kevent(kq, watch, make([]unix.Kevent_t, 1), nil); err != unix.EINTR {
+			return
+		}
+	}
+}
+
 // Process states in <sys/proc.h>.
 const (
 	stopped = 4 // SSTOP

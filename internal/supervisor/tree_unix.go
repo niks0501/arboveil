@@ -26,10 +26,15 @@ type Tree struct {
 	members members
 	// tty is set while the child's group is given the terminal.
 	tty *os.File
+	// holding is set while we have the child, not the shell or our group, given
+	// the terminal. followTerminal owns it until Close has waited for it.
+	holding bool
 	// borrowed is set while another program of our group holds it instead.
 	borrowed atomic.Bool
-	quit     chan struct{}
-	jobs     sync.WaitGroup
+	// alone tells followTerminal that nothing else of our group is left to hold it.
+	alone chan struct{}
+	quit  chan struct{}
+	jobs  sync.WaitGroup
 }
 
 // MarkPrefix starts the variable naming a command's tree. A process meant to
@@ -88,15 +93,30 @@ func (t *Tree) followTerminal(changed, resumed, wanted chan os.Signal) {
 	// setForeground resets SIGTTOU, which also ends our watching for it.
 	give := func(group int) {
 		setForeground(t.tty, group)
+		t.holding = group != syscall.Getpgrp()
 		signal.Notify(wanted, syscall.SIGTTIN, syscall.SIGTTOU)
 	}
 	for {
 		select {
 		case <-t.quit:
 			return
+		case <-t.alone:
+			// With the other program gone, the child's keys and the signals sent
+			// to us can be told apart again.
+			if same, _ := t.members.root.check(); same && !t.holding && foreground(t.tty) && t.borrowed.Swap(false) {
+				give(t.members.root.pid)
+			}
+			continue
 		case <-wanted:
+			if !t.holding && !foreground(t.tty) {
+				// We are a background job: stop as one, leaving the shell its terminal.
+				_ = syscall.Kill(0, syscall.SIGTSTP)
+				continue
+			}
 			t.borrowed.Store(true)
-			give(syscall.Getpgrp())
+			if t.holding {
+				give(syscall.Getpgrp())
+			}
 			_ = syscall.Kill(0, syscall.SIGCONT)
 			continue
 		case <-changed:
@@ -106,7 +126,9 @@ func (t *Tree) followTerminal(changed, resumed, wanted chan os.Signal) {
 			continue
 		}
 		if !t.borrowed.Swap(false) {
-			give(syscall.Getpgrp())
+			if t.holding {
+				give(syscall.Getpgrp())
+			}
 			select {
 			case <-resumed:
 			default:
@@ -140,6 +162,14 @@ func (t *Tree) Typed() bool {
 		return false
 	}
 	t.Signal(os.Interrupt)
+	if all, err := listProcesses(); err == nil && !slices.ContainsFunc(all, func(p procInfo) bool {
+		return p.pgid == syscall.Getpgrp() && p.pid != os.Getpid()
+	}) {
+		select {
+		case t.alone <- struct{}{}:
+		default:
+		}
+	}
 	return true
 }
 
@@ -152,7 +182,10 @@ func (t *Tree) Close() {
 	t.jobs.Wait()
 	t.quit = nil
 	if t.tty != nil {
-		setForeground(t.tty, syscall.Getpgrp())
+		// After bg the shell has it, and taking it would break its job control.
+		if t.holding {
+			setForeground(t.tty, syscall.Getpgrp())
+		}
 		_ = t.tty.Close()
 	}
 }
@@ -233,13 +266,15 @@ func StartTree(cmd *exec.Cmd, guard func(Owned) error) (*Tree, error) {
 	t.jobs.Add(1)
 	go t.reap(exited)
 	if t.tty != nil {
+		t.holding = true
+		t.alone = make(chan struct{}, 1)
 		t.jobs.Add(1)
 		go t.followTerminal(changed, resumed, wanted)
 	}
 	if err := guard(Owned{PID: t.members.root.pid, Identity: t.members.root.identity, Mark: mark, Group: t.members.group}); err != nil {
 		_ = t.Kill()
 		waited := make(chan struct{})
-		go func() { _ = cmd.Wait(); close(waited) }()
+		go func() { _ = t.Wait(cmd); close(waited) }()
 		select {
 		case <-waited:
 		case <-time.After(3 * time.Second):
@@ -250,24 +285,29 @@ func StartTree(cmd *exec.Cmd, guard func(Owned) error) (*Tree, error) {
 	return t, nil
 }
 
+// Wait waits for the command. Its group is recorded once it has ended and
+// before it is reaped, while its number can be no other group's: later those
+// left may show nothing that makes them ours.
+func (t *Tree) Wait(cmd *exec.Cmd) error {
+	awaitExit(cmd.Process.Pid)
+	t.members.mu.Lock()
+	if all, err := listProcesses(); err == nil {
+		t.members.record(all)
+	}
+	t.members.mu.Unlock()
+	return cmd.Wait()
+}
+
 // reap collects the adopted descendants that end while the command runs.
 func (t *Tree) reap(exited chan os.Signal) {
 	defer t.jobs.Done()
 	defer signal.Stop(exited)
-	root := t.members.root.pid
-	ended := false
 	for {
 		select {
 		case <-t.quit:
 			return
 		case <-exited:
-			if !ended {
-				if same, err := t.members.root.check(); !same && err == nil {
-					ended = true
-					t.members.rootEnded()
-				}
-			}
-			reapAdopted(root)
+			reapAdopted(t.members.root.pid)
 		}
 	}
 }
@@ -279,15 +319,12 @@ func (t *Tree) Signal(sig os.Signal) {
 		return
 	}
 	// Found first: a worker is only traceable while its parents live.
-	all, err := listProcesses()
-	if err != nil {
-		return
+	if all, err := listProcesses(); err == nil {
+		_, _ = t.members.find(all)
 	}
-	_, _ = t.members.find(all)
-	// find leaves the group set only while it is still the command's.
-	if group := t.members.current(); group > 1 {
-		_ = syscall.Kill(-group, s)
-	}
+	t.members.mu.Lock()
+	defer t.members.mu.Unlock()
+	_, _ = t.members.send(s)
 }
 
 // Kill sends SIGTERM to the whole tree, then SIGKILL two seconds later.
@@ -364,12 +401,6 @@ func independent(pid int, self os.FileInfo) bool {
 	return err == nil && os.SameFile(self, other)
 }
 
-func (m *members) current() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.group
-}
-
 // holds reports that a process shown to be ours is in the group now: its
 // leader, one found in it before, or one carrying the tree's mark. Without one
 // the number may have been given to a stranger's group.
@@ -394,14 +425,33 @@ func (m *members) record(all []procInfo) {
 	}
 }
 
-// rootEnded records the group as the command ends, while its number cannot yet
-// have gone to another: later those left may show nothing that makes them ours.
-func (m *members) rootEnded() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if all, err := listProcesses(); err == nil {
-		m.record(all)
+// send signals the group by its number only when a member found to be ours is
+// read in it just before. The caller holds mu.
+func (m *members) send(s syscall.Signal) (sent bool, err error) {
+	if m.group <= 1 {
+		return false, nil
 	}
+	in := func(pid int, identity string) bool {
+		p, err := readProcess(pid)
+		return err == nil && identity != "" && p.identity == identity && p.pgid == m.group
+	}
+	ours := in(m.root.pid, m.root.identity)
+	for pid, identity := range m.known {
+		if ours {
+			break
+		}
+		ours = in(pid, identity)
+	}
+	if !ours {
+		return false, nil
+	}
+	if err := syscall.Kill(-m.group, s); err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			err = nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 // find picks the tree's members out of a list of all processes.

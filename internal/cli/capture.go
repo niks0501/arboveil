@@ -29,7 +29,7 @@ type capture struct {
 	buf   []byte
 	next  int
 	total int64
-	// dropped follows the bytes that left the ring.
+	// dropped follows the head and then the bytes that left the ring.
 	dropped redact.KeyRun
 }
 
@@ -56,6 +56,11 @@ func (c *capture) Write(p []byte) (int, error) {
 			c.buf = append(make([]byte, 0, min(max(2*cap(c.buf), need), full)), c.buf...)
 		}
 		c.buf, p = append(c.buf, p[:take]...), p[take:]
+		// A key can start in the head and run past the ring, so it is followed
+		// from the first byte.
+		if len(c.buf) == full {
+			c.dropped.Feed(c.buf[:c.headKeep+c.margin])
+		}
 	}
 	if len(p) == 0 {
 		return n, nil
@@ -85,8 +90,10 @@ func (c *capture) result(masker *redact.Masker) (string, bool, int64) {
 		return masker.Scrub(string(c.buf)), false, c.total
 	}
 	// The head and tail are cut from the whole output while it is all held.
-	head, tail, run := c.buf, c.buf, c.dropped
+	head, tail := c.buf, c.buf
+	var run redact.KeyRun
 	if c.total > int64(len(c.buf)) {
+		run = c.dropped
 		h := c.headKeep + c.margin
 		head = c.buf[:h]
 		tail = slices.Concat(c.buf[h+c.next:], c.buf[h:h+c.next])

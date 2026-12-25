@@ -168,6 +168,10 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 	for k, v := range out.MergedEnv {
 		envMap[k] = v
 	}
+	// An older daemon reports the profile without the variable.
+	if out.BrowserProfileDir != "" {
+		envMap["ARBOVEIL_BROWSER_PROFILE_DIR"] = out.BrowserProfileDir
+	}
 	port := 0
 	if o.port {
 		// Windows reads any spelling of PORT as the same variable.
@@ -317,7 +321,7 @@ func runTree(cmd *exec.Cmd, timeout time.Duration, guard func(supervisor.Owned) 
 	defer tree.Close()
 	handoff := tree.HoldsTerminal()
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	go func() { done <- tree.Wait(cmd) }()
 
 	var expired, grace, abandon <-chan time.Time
 	if timeout > 0 {
@@ -379,9 +383,9 @@ wait:
 		typed = typed || sig == os.Interrupt && tree.Typed()
 	default:
 	}
-	// Ctrl+C that ended the command reached none of its other groups. A command
-	// that caught it keeps what it starts afterwards. Windows names no signal in
-	// an exit status, so any Ctrl+C counts there.
+	// Ctrl+C that ended the command reached none of its other groups. One that
+	// caught it and exited by itself leaves what it started running. Windows
+	// names no signal in an exit status, so any Ctrl+C counts there.
 	ctrlC := ended && (handoff || typed) || typed && runtime.GOOS == "windows"
 
 	switch {

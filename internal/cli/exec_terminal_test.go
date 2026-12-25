@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -27,6 +28,7 @@ const (
 	shellJob
 	shellPipeline
 	scriptBackground
+	shellResumesBehind
 )
 
 type writer func([]byte)
@@ -54,7 +56,9 @@ func atTerminal(t *testing.T, how session, args ...string) (*exec.Cmd, *os.File,
 	switch how {
 	case shellPipeline:
 		// The other program of the job asks at the terminal once the command runs.
-		run = append([]string{"bash", "-c", `set -m; "$0" "$@" | sh -c 'trap "" INT; read line; echo "got-$line"; read answer </dev/tty; echo peer-$answer'`}, run...)
+		run = append([]string{"bash", "-c", `set -m; "$0" "$@" | sh -c 'trap "" INT; read line; echo "got-$line"; read answer </dev/tty; echo peer-$answer'; echo ended-${PIPESTATUS[0]}`}, run...)
+	case shellResumesBehind:
+		run = append([]string{"bash", "-c", `set -m; "$0" "$@"; echo suspended; bg; wait; read answer; echo shell-$answer`}, run...)
 	case scriptBackground:
 		run = append([]string{"bash", "-c", `"$0" "$@" & wait $!`}, run...)
 	}
@@ -173,19 +177,81 @@ func TestExecSuspendsWithItsCommand(t *testing.T) {
 	}
 }
 
-// Task intent: a program down a pipe, as a pager, can still read the terminal,
-// and Ctrl+C typed meanwhile is the command's to handle.
+// Task intent: a program down a pipe, as a pager, can still read the terminal.
+// Ctrl+C typed meanwhile is the command's to handle, and a SIGINT sent to exec
+// cannot then be told from it.
 func TestExecLendsTheTerminalDownAPipeline(t *testing.T) {
-	cmd, master, see := atTerminal(t, shellPipeline, "--", "sh", "-c", "trap 'echo caught >/dev/tty' INT; echo ready; sleep 30; sleep 3; echo finished >/dev/tty")
+	pidFile := filepath.Join(t.TempDir(), "exec.pid")
+	cmd, master, see := atTerminal(t, shellPipeline, "--", "sh", "-c", `echo $PPID >"$0"; n=0; trap 'n=$((n+1)); echo caught-$n >/dev/tty' INT; echo ready; while [ $n -lt 2 ]; do sleep 1; done; sleep 3; echo finished >/dev/tty`, pidFile)
 	see("got-ready")
 	// Nothing printed shows the peer has reached its read.
 	time.Sleep(time.Second)
 	typed(t, master, "\x03")
-	see("caught")
+	see("caught-1")
+	raw, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || pid <= 1 {
+		t.Fatalf("exec PID %q: %v", raw, err)
+	}
+	if err := syscall.Kill(pid, syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	see("caught-2")
 	typed(t, master, "yes\n")
 	see("peer-yes")
 	// Past the grace a cancelled command is given.
 	see("finished")
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Task intent: once the pager has exited, a SIGINT sent to exec stops the tree
+// again.
+func TestExecInterruptStopsTheTreeOnceThePagerExits(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "exec.pid")
+	cmd, master, see := atTerminal(t, shellPipeline, "--", "sh", "-c", `echo $PPID >"$0"; trap 'echo caught >/dev/tty' INT; echo ready; while :; do sleep 1; done`, pidFile)
+	see("got-ready")
+	// Nothing printed shows the peer has reached its read.
+	time.Sleep(time.Second)
+	typed(t, master, "yes\n")
+	see("peer-yes")
+	// The shell has yet to reap it.
+	time.Sleep(time.Second)
+	raw, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || pid <= 1 {
+		t.Fatalf("exec PID %q: %v", raw, err)
+	}
+	// The first is passed on and hands the terminal back.
+	if err := syscall.Kill(pid, syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	see("caught")
+	time.Sleep(time.Second)
+	if err := syscall.Kill(pid, syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	see("ended-130")
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Task intent: after Ctrl+Z and bg, exec leaves the shell its terminal.
+func TestExecResumedBehindLeavesTheShellItsTerminal(t *testing.T) {
+	cmd, master, see := atTerminal(t, shellResumesBehind, "--", "sh", "-c", "echo ready; sleep 3")
+	see("ready")
+	typed(t, master, "\x1a")
+	see("suspended")
+	typed(t, master, "yes\n")
+	see("shell-yes")
 	if err := cmd.Wait(); err != nil {
 		t.Fatal(err)
 	}

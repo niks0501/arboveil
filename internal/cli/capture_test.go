@@ -93,6 +93,22 @@ func TestCaptureRedactsLongLiveKeysAtTheHeadCut(t *testing.T) {
 	}
 }
 
+// Intent: a live key that starts in the kept head and runs past everything
+// kept after it is not exposed at the other end.
+func TestCaptureRedactsALiveKeyStartingInTheHead(t *testing.T) {
+	for _, chunk := range []int{7, 4096} {
+		c := newCapture(64, 0)
+		for output := "sk_live_" + strings.Repeat("Z", 1500); output != ""; {
+			n := min(chunk, len(output))
+			_, _ = c.Write([]byte(output[:n]))
+			output = output[n:]
+		}
+		if got, cut, _ := c.result(redact.NewMasker()); !cut || strings.Contains(got, "ZZZZ") {
+			t.Fatalf("chunks of %d exposed the key: %q", chunk, got)
+		}
+	}
+}
+
 // Task intent: a truncated result keeps the end of the output even when
 // redaction shortens what was kept around it.
 func TestCaptureKeepsTailAfterRedaction(t *testing.T) {
@@ -111,10 +127,11 @@ func TestCaptureRedactsSecretHoldingAKeyAtTheCuts(t *testing.T) {
 	const secret = "correct horse sk_live_123456"
 	masker := redact.NewMasker()
 	masker.Add(secret)
-	long := secret + strings.Repeat("Z", 1000)
+	masker.Add("ZZZZ horse battery")
 	for name, output := range map[string]string{
-		"head": long + strings.Repeat(" .", 2000),
-		"tail": strings.Repeat(". ", 2000) + long,
+		"head": secret + strings.Repeat("Z", 1000) + strings.Repeat(" .", 2000),
+		// The secret ends a long key, and only its end is within the cap.
+		"tail": strings.Repeat(". ", 2000) + "sk_live_" + strings.Repeat("Z", 1000) + " horse battery",
 	} {
 		c := newCapture(64, masker.LongestSecret())
 		_, _ = c.Write([]byte(output))
