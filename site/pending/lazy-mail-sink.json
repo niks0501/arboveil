@@ -6,7 +6,7 @@
   "example": "Set mail_sink = true under [guard], then run arboveil hydrate and send test mail with the SMTP settings in the worktree's env file.",
   "guide": "reference/",
   "review": {
-    "limits": "The sink offers no STARTTLS, so clients with TLS switched on still fail. If another program takes a sleeping worktree's port, the next use moves to a new port and updates the env files. The inbox is still dropped by clean and by a daemon restart.",
+    "limits": "The sink offers no TLS, so a client with TLS fixed in its code still fails. If another program takes a sleeping worktree's port, the next use moves to a new port and updates the env files. The inbox is still dropped by clean and by a daemon restart.",
     "guideExemption": "The repository README documents the behavior; the shipped guides cover earlier binaries until the first edition with this change."
   },
   "paths": [

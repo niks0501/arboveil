@@ -305,6 +305,7 @@ func overlayEnv(env map[string]string, cfg *config.Config, wt *gitwt.Info, rec *
 					env[k] = v
 				}
 			}
+			maps.Copy(env, envfile.PlainMail(env))
 		}
 	}
 	if cfg.Guard.RedisIsolate && rec.RedisDB > 0 && envfile.LeaseServes(env, rec.RedisEndpoint) {
