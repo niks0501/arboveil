@@ -3,10 +3,10 @@
 package supervisor
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -32,26 +32,30 @@ func failListing(t *testing.T, ok int32) *atomic.Bool {
 	return &broken
 }
 
-// startWorker runs a service shell that names the worker it starts.
-func startWorker(t *testing.T, job *WorktreeJob, script string) (*managedProcess, int) {
+// startWorker runs a service shell that starts a worker and then does then. The
+// worker is named in a file: the shell's pipes close as soon as it is waited for.
+func startWorker(t *testing.T, job *WorktreeJob, first, then string) (*managedProcess, int) {
 	t.Helper()
-	mp, err := startManagedProcess(job, script, t.TempDir(), os.Environ())
+	name := filepath.Join(t.TempDir(), "worker")
+	mp, err := startManagedProcess(job, first+"sleep 60 >/dev/null 2>&1 & echo $! >\"$WORKER\"; "+then, t.TempDir(), append(os.Environ(), "WORKER="+name))
 	if err != nil {
 		t.Fatal(err)
 	}
-	line, err := bufio.NewReader(mp.Stdout()).ReadString('\n')
-	if err != nil {
-		t.Fatal(err)
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(line))
-	if err != nil || pid <= 1 {
-		t.Fatalf("worker %q: %v", line, err)
+	pid := 0
+	for deadline := time.Now().Add(10 * time.Second); pid == 0; time.Sleep(20 * time.Millisecond) {
+		if b, err := os.ReadFile(name); err == nil && strings.HasSuffix(string(b), "\n") {
+			pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+		}
+		if pid == 0 && time.Now().After(deadline) {
+			t.Fatal("the worker was not named")
+		}
 	}
 	identity := ProcessIdentity(pid)
 	t.Cleanup(func() {
-		if identity != "" && ProcessIdentity(pid) == identity {
+		if pid > 1 && identity != "" && ProcessIdentity(pid) == identity {
 			_ = syscall.Kill(pid, syscall.SIGKILL)
 		}
+		_ = job.Terminate()
 		<-mp.Done()
 	})
 	return mp, pid
@@ -60,9 +64,11 @@ func startWorker(t *testing.T, job *WorktreeJob, script string) (*managedProcess
 // Task intent: a listing that fails is not taken for an empty group, so a later
 // stop still reaches the service.
 func TestJobKeepsAGroupItCouldNotList(t *testing.T) {
-	broken := failListing(t, 1)
 	job := &WorktreeJob{}
-	_, pid := startWorker(t, job, "trap '' TERM; sleep 60 >/dev/null 2>&1 & echo $!; wait")
+	// The worker inherits the ignored SIGTERM, and outlives its shell.
+	mp, pid := startWorker(t, job, "trap '' TERM; ", "")
+	<-mp.Done()
+	broken := failListing(t, 1)
 	if err := job.Terminate(); err == nil {
 		t.Fatal("a stop that could not list processes reported success")
 	}
@@ -82,7 +88,7 @@ func TestJobKeepsAGroupItCouldNotList(t *testing.T) {
 func TestJobReportsWhatAnUnlistedShellLeft(t *testing.T) {
 	broken := failListing(t, 0)
 	job := &WorktreeJob{}
-	mp, _ := startWorker(t, job, "sleep 60 >/dev/null 2>&1 & echo $!")
+	mp, _ := startWorker(t, job, "", "")
 	<-mp.Done()
 	broken.Store(false)
 	if err := job.Terminate(); err == nil {
@@ -94,7 +100,7 @@ func TestJobReportsWhatAnUnlistedShellLeft(t *testing.T) {
 // group before what the shell left is recorded.
 func TestJobKeepsAGroupWhoseShellIsNotReaped(t *testing.T) {
 	job := &WorktreeJob{}
-	mp, _ := startWorker(t, job, "sleep 60 >/dev/null 2>&1 & echo $!; wait")
+	mp, _ := startWorker(t, job, "", "wait")
 	// A listing taken as the shell ended, before its group was recorded.
 	if _, err := job.signalGroup(nil, mp.pid, 0); err != nil {
 		t.Fatal(err)

@@ -3,9 +3,7 @@
 package supervisor
 
 import (
-	"bufio"
 	"fmt"
-	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -160,24 +158,8 @@ func TestJobLeavesAGroupItCannotShowIsItsOwn(t *testing.T) {
 // Task intent: stopping a service also stops what its ended shell left behind.
 func TestJobStopsWhatAnEndedServiceShellLeft(t *testing.T) {
 	job := &WorktreeJob{}
-	mp, err := startManagedProcess(job, "sleep 60 >/dev/null 2>&1 & echo $!", t.TempDir(), os.Environ())
-	if err != nil {
-		t.Fatal(err)
-	}
-	line, err := bufio.NewReader(mp.Stdout()).ReadString('\n')
-	if err != nil {
-		t.Fatal(err)
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(line))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mp, pid := startWorker(t, job, "", "")
 	identity := ProcessIdentity(pid)
-	t.Cleanup(func() {
-		if pid > 1 && identity != "" && ProcessIdentity(pid) == identity {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
-		}
-	})
 	<-mp.Done()
 	if err := job.Terminate(); err != nil {
 		t.Fatal(err)
