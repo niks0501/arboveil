@@ -7,14 +7,13 @@
   "guide": "reference/",
   "review": {
     "limits": "The sink offers no STARTTLS, so clients with TLS switched on still fail. If another program takes a sleeping worktree's port, the next use moves to a new port and updates the env files. The inbox is still dropped by clean and by a daemon restart.",
-    "guideExemption": "The repository README and the mail_sink setting description document the behavior; the shipped guides cover earlier binaries until the first edition with this change."
+    "guideExemption": "The repository README documents the behavior; the shipped guides cover earlier binaries until the first edition with this change."
   },
   "paths": [
     "README.md",
     "internal/cli/",
     "internal/daemon/",
     "internal/envfile/",
-    "internal/sink/",
-    "site/catalog/settings.mjs"
+    "internal/sink/"
   ]
 }
