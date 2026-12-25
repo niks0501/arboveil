@@ -192,32 +192,37 @@ func TestExecTimeoutSparesOwnDaemon(t *testing.T) {
 	bin, main, worktree, home := execRepo(t)
 	nested := t.TempDir()
 	t.Cleanup(func() { _, _, _ = runCLI(t, bin, main, nested, "daemon", "stop", "--json") })
-	// A --foreground daemon is the command itself, whatever its environment says.
-	other := t.TempDir()
-	t.Cleanup(func() { _, _, _ = runCLI(t, bin, main, other, "daemon", "stop", "--json") })
 	// Windows reads a variable by any casing, so a wrapper may have set it so.
 	declared := "ARBOVEIL_DAEMON_DETACHED"
 	if runtime.GOOS == "windows" {
 		declared = strings.ToLower(declared)
 	}
 	t.Setenv(declared, "1")
-	timed := exec.Command(bin, "--cwd", worktree, "--home", home, "exec", "--json", "--timeout", "8s", "--", bin, "--home", other, "daemon", "--foreground", "--proxy-port", strconv.Itoa(pickFreePort(t)))
-	if err := timed.Start(); err != nil {
-		t.Fatal(err)
+	// A --foreground daemon is not one launched on its own, whatever its
+	// environment says: not as the command, nor run by a wrapper.
+	wrapper := []string{"node", "-e", "require('child_process').spawnSync(process.argv[1], process.argv.slice(2), {stdio: 'ignore'})"}
+	for _, launch := range [][]string{nil, wrapper} {
+		other := t.TempDir()
+		t.Cleanup(func() { _, _, _ = runCLI(t, bin, main, other, "daemon", "stop", "--json") })
+		args := append([]string{"--cwd", worktree, "--home", home, "exec", "--json", "--timeout", "8s", "--"}, launch...)
+		timed := exec.Command(bin, append(args, bin, "--home", other, "daemon", "--foreground", "--proxy-port", strconv.Itoa(pickFreePort(t)))...)
+		if err := timed.Start(); err != nil {
+			t.Fatal(err)
+		}
+		// Read while it runs: a daemon that is asked to stop removes its record.
+		foreground, err := daemon.ReadMeta(other)
+		for deadline := time.Now().Add(8 * time.Second); err != nil && time.Now().Before(deadline); foreground, err = daemon.ReadMeta(other) {
+			time.Sleep(20 * time.Millisecond)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		var exit *exec.ExitError
+		if err := timed.Wait(); !errors.As(err, &exit) || exit.ExitCode() != 124 {
+			t.Fatalf("foreground daemon: %v, want exit 124", err)
+		}
+		waitGone(t, foreground.PID)
 	}
-	// Read while it runs: a daemon that is asked to stop removes its record.
-	foreground, err := daemon.ReadMeta(other)
-	for deadline := time.Now().Add(8 * time.Second); err != nil && time.Now().Before(deadline); foreground, err = daemon.ReadMeta(other) {
-		time.Sleep(20 * time.Millisecond)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	var exit *exec.ExitError
-	if err := timed.Wait(); !errors.As(err, &exit) || exit.ExitCode() != 124 {
-		t.Fatalf("foreground daemon: %v, want exit 124", err)
-	}
-	waitGone(t, foreground.PID)
 	script := `const { spawnSync } = require("node:child_process");
 const r = spawnSync(process.argv[1], ["--home", process.argv[2], "daemon", "start", "--json"], { stdio: "ignore", env: { ...process.env, ARBOVEIL_PROXY_PORT: process.argv[3] } });
 require("fs").writeFileSync(process.argv[4], String(r.status));
