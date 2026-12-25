@@ -69,7 +69,7 @@ func TestRunTreeStopsAWorkerWhenASignalRacesTheExit(t *testing.T) {
 		return
 	}
 	name := filepath.Join(t.TempDir(), "worker")
-	cmd := exec.Command("sh", "-c", `sleep 60 >/dev/null 2>&1 & echo $! >"$WORKER"; kill -TERM $PPID`)
+	cmd := exec.Command("sh", "-c", `trap '' TERM; sleep 60 >/dev/null 2>&1 & echo $! >"$WORKER"; kill -TERM $PPID`)
 	cmd.Env = append(os.Environ(), "WORKER="+name)
 	res, err := runTree(cmd, 0, func(supervisor.Owned) error { return nil }, func() {})
 	b, readErr := os.ReadFile(name)
