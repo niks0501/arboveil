@@ -22,7 +22,6 @@ func isWordByte(b byte) bool {
 
 func isKeyByte(b byte) bool { return isWordByte(b) || b == '-' || b == '.' }
 
-// Feed advances over the next bytes of the stream.
 func (r *KeyRun) Feed(p []byte) {
 	for _, b := range p {
 		if !isKeyByte(b) {
@@ -54,6 +53,21 @@ func (r KeyRun) Continue(rest []byte) int {
 	r.Feed(rest[:n])
 	if !r.key {
 		return 0
+	}
+	return n
+}
+
+// TrailingKey is how many bytes at the end of p belong to a live key, which may
+// run on past them.
+func TrailingKey(p []byte) int {
+	var r KeyRun
+	r.Feed(p)
+	if !r.key {
+		return 0
+	}
+	n := 0
+	for n < len(p) && isKeyByte(p[len(p)-1-n]) {
+		n++
 	}
 	return n
 }

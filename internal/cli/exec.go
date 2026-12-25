@@ -49,7 +49,7 @@ func parseExec(args []string) (execOptions, error) {
 	invalid := func(format string, a ...any) error {
 		return aperr.New("INVALID_FLAG", fmt.Sprintf(format, a...), execUsage)
 	}
-	separated := false
+	separated, capped := false, false
 	for _, a := range args {
 		if a == "--" {
 			separated = true
@@ -63,6 +63,12 @@ func parseExec(args []string) (execOptions, error) {
 			break
 		}
 		name, value, inline := strings.Cut(args[i], "=")
+		if inline && (name == "--port" || name == "--no-hydrate" || name == "--full-output") {
+			return o, invalid("%s takes no value", name)
+		}
+		if capped && name == "--full-output" && o.maxOutput != 0 || name == "--max-output-bytes" && o.maxOutput == 0 {
+			return o, invalid("--full-output and --max-output-bytes cannot be combined")
+		}
 		switch name {
 		case "--port":
 			o.port = true
@@ -99,7 +105,7 @@ func parseExec(args []string) (execOptions, error) {
 				if err != nil || n <= 0 {
 					return o, invalid("--max-output-bytes needs a positive number, not %q", value)
 				}
-				o.maxOutput = n
+				o.maxOutput, capped = n, true
 			}
 		default:
 			if separated {
@@ -219,8 +225,11 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 	}
 
 	res, err := runTree(cmd, o.timeout)
+	// The error and the command line can carry credentials passed as arguments.
+	if errors.Is(err, supervisor.ErrStarted) {
+		return aperr.New("EXEC_FAILED", "the command started but its run could not be completed", "check what it changed before running it again")
+	}
 	if err != nil {
-		// The error and the command line can carry credentials passed as arguments.
 		return aperr.New("EXEC_FAILED", "the command could not be started", "check that the program exists and can be run")
 	}
 	code, reason := res.code, fmt.Sprintf("command exited with code %d", res.code)
@@ -285,19 +294,18 @@ type execResult struct {
 }
 
 // runTree runs cmd to completion, stopping its whole process tree on a timeout
-// or a signal. An error means the command did not run.
+// or a signal. An error means the command did not run, unless it is ErrStarted.
 func runTree(cmd *exec.Cmd, timeout time.Duration) (execResult, error) {
 	var res execResult
 	signals := make(chan os.Signal, 2)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(signals)
 
-	// At a terminal Ctrl+C belongs to the program being typed at. Given the
-	// terminal, it alone gets it, and any signal that reaches us is obeyed.
-	// Sharing it, we cannot tell the two apart and leave SIGINT to the program.
-	// --json has no stdin and is for callers that expect to be obeyed.
+	// At a terminal Ctrl+C belongs to the program being typed at, while a signal
+	// sent to us is obeyed. Given the terminal, the program alone gets what is
+	// typed; sharing it, the tree tells the two apart. --json has no stdin and
+	// is for callers that expect to be obeyed.
 	handoff := cmd.Stdin != nil && supervisor.HandsOffTerminal(cmd.Stdin)
-	interactive := cmd.Stdin != nil && !handoff && supervisor.Interactive(cmd.Stdin)
 	tree, err := supervisor.StartTree(cmd, cmd.Stdin == nil || handoff || !supervisor.SharesTerminal())
 	if err != nil {
 		return res, err
@@ -329,8 +337,8 @@ wait:
 		case err = <-done:
 			var exit *exec.ExitError
 			if err != nil && !errors.As(err, &exit) {
-				tree.Release()
-				return res, err
+				release(tree)
+				return res, fmt.Errorf("%w: %v", supervisor.ErrStarted, err)
 			}
 			res.code = supervisor.ExitCode(cmd.ProcessState)
 			// Ctrl+C that ended the command reached none of its other groups.
@@ -342,13 +350,13 @@ wait:
 			res.timedOut = true
 			kill()
 		case sig := <-signals:
-			// The terminal has already sent Ctrl+C to the whole tree.
-			if interactive && sig == os.Interrupt {
+			// Typed, it has already reached the command.
+			if sig == os.Interrupt && tree.Typed() {
 				ctrlC = true
 				continue
 			}
 			res.interrupted, stopSignal = true, sig
-			if interactive || grace != nil {
+			if grace != nil {
 				kill()
 			} else if !forced {
 				tree.Signal(sig)
@@ -362,7 +370,7 @@ wait:
 	// The command can exit before its Ctrl+C is read.
 	select {
 	case sig := <-signals:
-		ctrlC = ctrlC || interactive && sig == os.Interrupt
+		ctrlC = ctrlC || sig == os.Interrupt && tree.Typed()
 	default:
 	}
 
@@ -379,10 +387,17 @@ wait:
 		// The command may have handled Ctrl+C while a grandchild ignored it.
 		stop()
 	case !res.timedOut && !res.interrupted:
-		tree.Release()
+		release(tree)
 	case !forced:
 		// The command left on its own; its grandchildren may not have.
 		stop()
 	}
 	return res, nil
+}
+
+// release leaves running what the command left behind, saying if it could not.
+func release(tree *supervisor.Tree) {
+	if err := tree.Release(); err != nil {
+		fmt.Fprintf(os.Stderr, "arboveil: processes the command left behind will not outlive it: %v\n", err)
+	}
 }

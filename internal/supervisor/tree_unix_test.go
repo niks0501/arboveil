@@ -40,10 +40,8 @@ func TestReapOrphansVerifiesStartTime(t *testing.T) {
 	identity := started.identity
 	exited := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(exited) }()
-	stopped := false
 	t.Cleanup(func() {
-		// Once confirmed gone the number is no longer ours to signal.
-		if !stopped && pid > 1 {
+		if pid > 1 && ProcessIdentity(pid) == identity {
 			_ = syscall.Kill(-pid, syscall.SIGKILL)
 		}
 	})
@@ -80,10 +78,53 @@ func TestReapOrphansVerifiesStartTime(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	stopped = true
-
 	// A leader that is already gone is neither signalled nor kept for a retry.
 	if failed, err := ReapOrphans([]Orphan{{PID: pid, Identity: identity}}); err != nil || len(failed) != 0 {
 		t.Fatalf("dead leader: %v, %v", failed, err)
+	}
+}
+
+// Task intent: a new daemon stops orphans inside its startup deadline, however
+// many of them ignore SIGTERM.
+func TestReapOrphansSharesOneGrace(t *testing.T) {
+	var orphans []Orphan
+	var ended []chan struct{}
+	for range 4 {
+		cmd := exec.Command("sh", "-c", "trap '' TERM; echo ready; sleep 60")
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		ready, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		pid := cmd.Process.Pid
+		identity := ProcessIdentity(pid)
+		t.Cleanup(func() {
+			if pid > 1 && identity != "" && ProcessIdentity(pid) == identity {
+				_ = syscall.Kill(-pid, syscall.SIGKILL)
+			}
+		})
+		if _, err := ready.Read(make([]byte, 1)); err != nil {
+			t.Fatal(err)
+		}
+		exited := make(chan struct{})
+		go func() { _ = cmd.Wait(); close(exited) }()
+		orphans, ended = append(orphans, Orphan{PID: pid, Identity: identity}), append(ended, exited)
+	}
+	started := time.Now()
+	if failed, err := ReapOrphans(orphans); err != nil || len(failed) != 0 {
+		t.Fatal(failed, err)
+	}
+	if took := time.Since(started); took > 6*time.Second {
+		t.Fatalf("four orphans took %s", took)
+	}
+	for _, exited := range ended {
+		select {
+		case <-exited:
+		case <-time.After(5 * time.Second):
+			t.Fatal("orphan survived")
+		}
 	}
 }

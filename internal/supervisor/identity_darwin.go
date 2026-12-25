@@ -12,7 +12,9 @@ import (
 )
 
 // adoptOrphans does nothing: macOS hands every orphan to launchd.
-func adoptOrphans() {}
+func adoptOrphans() error { return nil }
+
+func reapAdopted(...int) {}
 
 // Process states in <sys/proc.h>.
 const (

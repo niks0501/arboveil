@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os/exec"
 	"slices"
 	"sync"
@@ -15,18 +16,24 @@ import (
 
 // WorktreeJob tracks all POSIX process groups started for one worktree.
 type WorktreeJob struct {
-	mu     sync.Mutex
-	pgids  []int
-	closed bool
+	mu    sync.Mutex
+	pgids []int
+	// leaders holds each group's identity, to notice its number being reused.
+	leaders map[int]string
+	closed  bool
 }
 
 func newWorktreeJob() (*WorktreeJob, error) {
 	return &WorktreeJob{}, nil
 }
 
-func (j *WorktreeJob) addPGID(pgid int) {
+func (j *WorktreeJob) addPGID(pgid int, identity string) {
 	j.mu.Lock()
 	j.pgids = append(j.pgids, pgid)
+	if j.leaders == nil {
+		j.leaders = map[int]string{}
+	}
+	j.leaders[pgid] = identity
 	j.mu.Unlock()
 }
 
@@ -37,13 +44,18 @@ func (j *WorktreeJob) Terminate() error {
 		return nil
 	}
 	pgids := append([]int(nil), j.pgids...)
+	leaders := maps.Clone(j.leaders)
 	j.mu.Unlock()
+	replaced := func(pgid int) bool { return process{pgid, leaders[pgid]}.replaced() }
 
 	var termErrs []error
 	var live []int
 	for _, pgid := range pgids {
 		if pgid <= 1 {
 			termErrs = append(termErrs, fmt.Errorf("refusing to terminate invalid process group %d", pgid))
+			continue
+		}
+		if replaced(pgid) {
 			continue
 		}
 		if err := syscall.Kill(-pgid, syscall.SIGTERM); err != nil {
@@ -61,7 +73,7 @@ func (j *WorktreeJob) Terminate() error {
 			time.Sleep(50 * time.Millisecond)
 			// A vanished group's number can be reused, so it is never signalled again.
 			live = slices.DeleteFunc(live, func(pgid int) bool {
-				return errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH)
+				return errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH) || replaced(pgid)
 			})
 		}
 		for _, pgid := range live {
@@ -112,9 +124,9 @@ func startManagedProcess(job *WorktreeJob, command, dir string, env []string) (*
 		return nil, err
 	}
 	pid := cmd.Process.Pid
-	job.addPGID(pid)
 	// Empty when unreadable: such a process is never reaped by a later daemon.
 	started, _ := readProcess(pid)
+	job.addPGID(pid, started.identity)
 
 	mp := &managedProcess{
 		cmd:      cmd,
@@ -148,7 +160,7 @@ func (p *managedProcess) Done() <-chan struct{} { return p.done }
 func (p *managedProcess) ExitCode() int         { return p.exitCode }
 
 func (p *managedProcess) Kill() error {
-	if p.pid > 0 {
+	if p.pid > 0 && !(process{p.pid, p.identity}).replaced() {
 		return syscall.Kill(-p.pid, syscall.SIGKILL)
 	}
 	return nil

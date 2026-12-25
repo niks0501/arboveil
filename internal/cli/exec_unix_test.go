@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/niks0501/arboveil/internal/daemon"
+	"github.com/niks0501/arboveil/internal/supervisor"
 )
 
 // Task intent: exec forwards SIGTERM to the whole tree and exits as a shell
@@ -89,8 +90,9 @@ func TestDaemonStartStopsOrphanedServices(t *testing.T) {
 	if pgid, err := syscall.Getpgid(orphan); orphan <= 1 || err != nil || pgid != orphan {
 		t.Fatalf("service PID %d does not lead a group of its own: %d, %v", orphan, pgid, err)
 	}
+	identity := supervisor.ProcessIdentity(orphan)
 	t.Cleanup(func() {
-		if _, gone := exited.Load(orphan); !gone {
+		if identity != "" && supervisor.ProcessIdentity(orphan) == identity {
 			_ = syscall.Kill(-orphan, syscall.SIGKILL)
 		}
 	})

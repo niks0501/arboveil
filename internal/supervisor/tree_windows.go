@@ -16,7 +16,15 @@ import (
 )
 
 // Tree is one foreground command and every process it starts.
-type Tree struct{ job *WorktreeJob }
+type Tree struct {
+	job  *WorktreeJob
+	root uint32
+	// console is set when the command reads a console we share with it.
+	console bool
+}
+
+// ErrStarted marks a failure that came after the command had begun to run.
+var ErrStarted = errors.New("the command had started")
 
 // Interactive reports whether stdin is a console, which delivers Ctrl+C to the
 // whole tree by itself.
@@ -39,6 +47,7 @@ func StartTree(cmd *exec.Cmd, ownGroup bool) (*Tree, error) {
 	// The job allows no breakaway, so nothing can ask its way out of being stopped.
 	// Suspended until assigned, so no grandchild can start outside the job.
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_SUSPENDED}
+	cmd.Env = withoutDetached(cmd.Environ())
 	if err := cmd.Start(); err != nil {
 		_ = job.Terminate()
 		return nil, err
@@ -49,7 +58,7 @@ func StartTree(cmd *exec.Cmd, ownGroup bool) (*Tree, error) {
 		_ = job.Terminate()
 		return nil, err
 	}
-	return &Tree{job: job}, nil
+	return &Tree{job: job, root: uint32(cmd.Process.Pid), console: cmd.Stdin != nil && Interactive(cmd.Stdin)}, nil
 }
 
 func setJobLimits(job windows.Handle, flags uint32) error {
@@ -99,15 +108,21 @@ func assignAndResume(job windows.Handle, pid uint32) error {
 // process sharing the console.
 func (t *Tree) Signal(os.Signal) {}
 
+// Typed reports whether an interrupt came from a console the command reads.
+func (t *Tree) Typed() bool { return t.console }
+
+// ProcessIdentity is empty: on Windows an open process handle already keeps its
+// number from naming another process.
+func ProcessIdentity(int) string { return "" }
+
 func (t *Tree) Kill() error {
-	spared, err := stopAllButDaemons(t.job)
+	spared, err := stopAllButDaemons(t.job, t.root)
 	if !spared {
 		// The atomic stop covers whatever could not be listed.
-		return t.job.Terminate()
+		return errors.Join(err, t.job.Terminate())
 	}
 	// Terminating or closing the job as it stands would take the daemon too.
-	t.Release()
-	return err
+	return errors.Join(err, t.Release())
 }
 
 func independentName(pid uint32) (*uint16, error) {
@@ -128,64 +143,82 @@ func DeclareIndependent() error {
 }
 
 // isDaemon requires both the declaration and our own executable, so another
-// program cannot spare itself by creating the event.
-func isDaemon(proc windows.Handle, pid uint32) bool {
+// program cannot spare itself by creating the event. An error means it could not
+// be told.
+func isDaemon(proc windows.Handle, pid uint32) (bool, error) {
 	name, err := independentName(pid)
 	if err != nil {
-		return false
+		return false, err
 	}
 	event, err := windows.OpenEvent(windows.SYNCHRONIZE, false, name)
+	if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
+		return false, nil
+	}
 	if err != nil {
-		return false
+		return false, err
 	}
 	_ = windows.CloseHandle(event)
 	var buf [windows.MAX_LONG_PATH]uint16
 	size := uint32(len(buf))
-	if windows.QueryFullProcessImageName(proc, 0, &buf[0], &size) != nil {
-		return false
+	if err := windows.QueryFullProcessImageName(proc, 0, &buf[0], &size); err != nil {
+		return false, err
 	}
 	self, err := os.Executable()
 	if err != nil {
-		return false
+		return false, err
 	}
 	a, errA := os.Stat(self)
 	b, errB := os.Stat(windows.UTF16ToString(buf[:size]))
-	return errA == nil && errB == nil && os.SameFile(a, b)
+	if err := errors.Join(errA, errB); err != nil {
+		return false, err
+	}
+	return os.SameFile(a, b), nil
 }
 
 var procIsProcessInJob = windows.NewLazySystemDLL("kernel32.dll").NewProc("IsProcessInJob")
 
 func jobPIDs(job windows.Handle) ([]uint32, error) {
-	// JOBOBJECT_BASIC_PROCESS_ID_LIST with room for a large test run.
-	var list struct {
-		assigned, listed uint32
-		pids             [4096]uintptr
+	// JOBOBJECT_BASIC_PROCESS_ID_LIST: two counts, then the numbers.
+	const counts = 8
+	for room := 1024; ; {
+		raw := make([]uint64, (counts+room*int(unsafe.Sizeof(uintptr(0)))+7)/8)
+		head := (*[2]uint32)(unsafe.Pointer(&raw[0]))
+		err := windows.QueryInformationJobObject(job, windows.JobObjectBasicProcessIdList,
+			uintptr(unsafe.Pointer(&raw[0])), uint32(len(raw)*8), nil)
+		if errors.Is(err, windows.ERROR_MORE_DATA) && room < 1<<20 {
+			room *= 4
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("list job processes: %w", err)
+		}
+		list := unsafe.Slice((*uintptr)(unsafe.Add(unsafe.Pointer(&raw[0]), counts)), min(int(head[1]), room))
+		out := make([]uint32, len(list))
+		for i, pid := range list {
+			out[i] = uint32(pid)
+		}
+		return out, nil
 	}
-	if err := windows.QueryInformationJobObject(job, windows.JobObjectBasicProcessIdList,
-		uintptr(unsafe.Pointer(&list)), uint32(unsafe.Sizeof(list)), nil); err != nil {
-		return nil, fmt.Errorf("list job processes: %w", err)
-	}
-	out := make([]uint32, min(int(list.listed), len(list.pids)))
-	for i := range out {
-		out[i] = uint32(list.pids[i])
-	}
-	return out, nil
 }
 
-// stopAllButDaemons reports whether the job holds a daemon to spare. Without
-// one it stops nothing, leaving the atomic job termination to the caller.
-func stopAllButDaemons(j *WorktreeJob) (spared bool, err error) {
+// stopAllButDaemons reports whether the job must be spared its atomic
+// termination: it holds a daemon, or a process that could not be told from one.
+// Otherwise it stops nothing.
+func stopAllButDaemons(j *WorktreeJob, root uint32) (spared bool, err error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.closed {
 		return false, nil
 	}
-	// Repeat: what is being stopped can still start processes.
+	// Repeat: what is being stopped can still start processes, and a listing
+	// that failed may work next time.
 	var failed []error
+	var listed error
 	for range 20 {
-		pids, err := jobPIDs(j.handle)
-		if err != nil {
-			return spared, err
+		var pids []uint32
+		if pids, listed = jobPIDs(j.handle); listed != nil {
+			time.Sleep(50 * time.Millisecond)
+			continue
 		}
 		failed = nil
 		var others []windows.Handle
@@ -201,11 +234,19 @@ func stopAllButDaemons(j *WorktreeJob) (spared bool, err error) {
 			// The number may have been reused since the list was read.
 			var inJob int32
 			ok, _, callErr := procIsProcessInJob.Call(uintptr(proc), uintptr(j.handle), uintptr(unsafe.Pointer(&inJob)))
+			var daemon bool
+			var unknown error
+			if ok != 0 && inJob != 0 && pid != root {
+				daemon, unknown = isDaemon(proc, pid)
+			}
 			switch {
 			case ok == 0:
 				failed = append(failed, fmt.Errorf("check process %d: %w", pid, callErr))
 			case inJob == 0:
-			case isDaemon(proc, pid):
+			case unknown != nil:
+				spared = true
+				failed = append(failed, fmt.Errorf("inspect process %d: %w", pid, unknown))
+			case daemon:
 				spared = true
 			default:
 				others = append(others, proc)
@@ -226,6 +267,9 @@ func stopAllButDaemons(j *WorktreeJob) (spared bool, err error) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	if listed != nil {
+		return spared, listed
+	}
 	return spared, errors.Join(append(failed, errors.New("processes kept running while the tree was being stopped"))...)
 }
 
@@ -243,17 +287,20 @@ func SharesTerminal() bool { return false }
 
 // Release lets processes the command left behind on purpose keep running after
 // a normal exit.
-func (t *Tree) Release() {
+func (t *Tree) Release() error {
 	t.job.mu.Lock()
 	defer t.job.mu.Unlock()
 	if t.job.closed {
-		return
+		return nil
 	}
 	// Closing the handle with the flag still set would kill them.
-	if setJobLimits(t.job.handle, 0) == nil {
-		_ = windows.CloseHandle(t.job.handle)
-		t.job.closed, t.job.handle = true, 0
+	if err := setJobLimits(t.job.handle, 0); err != nil {
+		return fmt.Errorf("leave processes running: %w", err)
 	}
+	t.job.closed = true
+	err := windows.CloseHandle(t.job.handle)
+	t.job.handle = 0
+	return err
 }
 
 func ExitCode(state *os.ProcessState) int { return state.ExitCode() }

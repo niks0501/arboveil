@@ -18,9 +18,9 @@ func startDetachedDaemon(exePath, homeDir string, proxyPort int) error {
 	cmd.Stdout = nil
 	cmd.Stderr = nil
 	// Without an exec's mark the daemon outlives the command that started it.
-	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
+	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		return strings.HasPrefix(kv, supervisor.MarkPrefix)
-	})
+	}), supervisor.DetachedEnv+"=1")
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		Setsid: true,
 	}

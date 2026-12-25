@@ -291,6 +291,48 @@ type completion struct {
 	lease    [5]string
 	env      *fileinput.Snapshot
 	checkout stamp
+	database os.FileInfo
+}
+
+// databaseFile identifies a worktree's database file: nil when there is none,
+// an error when the path is a link or otherwise not a file of its own.
+func databaseFile(path string) (os.FileInfo, error) {
+	if path == "" {
+		return nil, nil
+	}
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a file of its own", path)
+	}
+	// Read through an open handle: on Windows a FileInfo from a path looks its
+	// identity up only when compared, by which time the file may be another.
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return f.Stat()
+}
+
+// current reports that the checkout and database hydrated are still in place.
+func (c *completion) current(wt *gitwt.Info) bool {
+	if checkoutStamp(wt) != c.checkout {
+		return false
+	}
+	file, err := databaseFile(c.lease[4])
+	if err != nil {
+		return false
+	}
+	if file == nil || c.database == nil {
+		return file == nil && c.database == nil
+	}
+	return os.SameFile(file, c.database)
 }
 
 // checkoutStamp changes when a linked worktree is created again at the same
@@ -329,7 +371,9 @@ func (d *Daemon) complete(h *Hydration, inputs *fileinput.Snapshot) (*completion
 		}
 	}
 	kept := Hydration{Worktree: h.Worktree, Config: h.Config, ConfigPath: h.ConfigPath, ProxyPort: h.ProxyPort, Origin: h.Origin, SMTPPort: h.SMTPPort, RedisDB: h.RedisDB, RedisMode: h.RedisMode, RedisEndpoint: h.RedisEndpoint, WorktreeSlot: h.WorktreeSlot, Database: &db.Result{}, MergedEnv: maps.Clone(h.MergedEnv), BrowserProfileDir: h.BrowserProfileDir}
-	return &completion{h: kept, lease: lease, env: inputs.Only(files), checkout: checkoutStamp(h.Worktree)}, nil
+	// One that cannot be identified is never reused: current fails on it too.
+	database, _ := databaseFile(lease[4])
+	return &completion{h: kept, lease: lease, env: inputs.Only(files), checkout: checkoutStamp(h.Worktree), database: database}, nil
 }
 
 func (d *Daemon) hydratedEnv(s *session, req hydrateRequest) (*Hydration, error) {
@@ -339,7 +383,7 @@ func (d *Daemon) hydratedEnv(s *session, req hydrateRequest) (*Hydration, error)
 		if err != nil {
 			return nil, err
 		}
-		if lease == done.lease && checkoutStamp(req.Worktree) == done.checkout && done.env.Matches() {
+		if lease == done.lease && done.current(req.Worktree) && done.env.Matches() {
 			return &done.h, nil
 		}
 	}

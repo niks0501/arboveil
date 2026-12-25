@@ -155,23 +155,61 @@ func (m *Masker) LongestSecret() int {
 
 // Scrub replaces all registered secrets and recognized live-key patterns in text with [REDACTED].
 func (m *Masker) Scrub(text string) string {
+	out, _ := m.ScrubCut(text, 0)
+	return out
+}
+
+// ScrubCut is Scrub, also saying where position cut of text ends up, so that a
+// caller can trim by the original bytes. A cut inside a redacted span moves to
+// its start.
+func (m *Masker) ScrubCut(text string, cut int) (string, int) {
 	if text == "" {
-		return text
+		return text, 0
 	}
+	const marker = "[REDACTED]"
 	out := text
+	replace := func(spans [][]int) {
+		if len(spans) == 0 {
+			return
+		}
+		var b strings.Builder
+		last, moved := 0, cut
+		for _, s := range spans {
+			b.WriteString(out[last:s[0]])
+			b.WriteString(marker)
+			last = s[1]
+			switch {
+			case s[1] <= cut:
+				moved += len(marker) - (s[1] - s[0])
+			case s[0] < cut:
+				moved -= cut - s[0]
+			}
+		}
+		b.WriteString(out[last:])
+		out, cut = b.String(), moved
+	}
 	if m != nil {
 		m.mu.RLock()
 		for _, s := range m.sorted {
-			out = strings.ReplaceAll(out, s, "[REDACTED]")
+			var spans [][]int
+			for at := 0; ; {
+				i := strings.Index(out[at:], s)
+				if i < 0 {
+					break
+				}
+				spans = append(spans, []int{at + i, at + i + len(s)})
+				at += i + len(s)
+			}
+			replace(spans)
 		}
 		m.mu.RUnlock()
 	}
 	for _, p := range livePatterns {
 		if len(out) >= p.minLen && strings.Contains(out, p.hint) {
-			out = p.re.ReplaceAllString(out, "[REDACTED]")
+			replace(p.re.FindAllStringIndex(out, -1))
 		}
 	}
-	return out
+	return out, cut
 }
 
 // ScrubRequestURI formats u like u.RequestURI() while redacting query values,

@@ -6,7 +6,7 @@
   "example": "Run arboveil exec --json --timeout 5m -- npm test.",
   "guide": "reference/",
   "review": {
-    "limits": "With piped output at a terminal, a SIGINT sent only to arboveil is not passed on. On macOS and Linux a program that clears its environment and detaches is not found. --no-hydrate reuses only what the running daemon hydrated, so a restarted daemon needs one hydration first.",
+    "limits": "On macOS a program that cleared its environment, started a session of its own and lost its parent before cancellation cannot be traced and keeps running. --no-hydrate reuses only what the running daemon hydrated, so a restarted daemon needs one hydration first.",
     "guideExemption": "The repository README documents the flags and cancellation; the shipped guides and catalog cover earlier binaries until the first edition with this change."
   },
   "paths": [

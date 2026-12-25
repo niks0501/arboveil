@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -74,15 +73,7 @@ func readPID(t *testing.T, path string) int {
 	for time.Now().Before(deadline) {
 		if b, err := os.ReadFile(path); err == nil {
 			if pid, err := strconv.Atoi(string(b)); err == nil && pid > 1 {
-				t.Cleanup(func() {
-					// A PID seen to exit may be someone else's by now.
-					if _, gone := exited.Load(pid); gone {
-						return
-					}
-					if p, err := os.FindProcess(pid); err == nil && supervisor.IsPIDAlive(pid) {
-						_ = p.Kill()
-					}
-				})
+				cleanUp(t, pid)
 				return pid
 			}
 		}
@@ -90,6 +81,21 @@ func readPID(t *testing.T, path string) int {
 	}
 	t.Fatalf("no process ID in %s", path)
 	return 0
+}
+
+// cleanUp kills pid after the test only while it is still the process seen
+// now: a handle holds it on Windows and Linux, its start time on macOS.
+func cleanUp(t *testing.T, pid int) {
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return
+	}
+	identity := supervisor.ProcessIdentity(pid)
+	t.Cleanup(func() {
+		if supervisor.ProcessIdentity(pid) == identity {
+			_ = p.Kill()
+		}
+	})
 }
 
 func waitGone(t *testing.T, pid int) {
@@ -101,11 +107,7 @@ func waitGone(t *testing.T, pid int) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	exited.Store(pid, true)
 }
-
-// exited holds the PIDs waitGone confirmed gone.
-var exited sync.Map
 
 // Task intent: grandchild trees never leak when exec times out or is killed.
 func TestExecStopsGrandchildren(t *testing.T) {
@@ -154,6 +156,18 @@ func TestExecTimeoutSparesOwnDaemon(t *testing.T) {
 	bin, main, worktree, home := execRepo(t)
 	nested := t.TempDir()
 	t.Cleanup(func() { _, _, _ = runCLI(t, bin, main, nested, "daemon", "stop", "--json") })
+	// A --foreground daemon is the command itself, whatever its environment says.
+	other := t.TempDir()
+	t.Cleanup(func() { _, _, _ = runCLI(t, bin, main, other, "daemon", "stop", "--json") })
+	t.Setenv("ARBOVEIL_DAEMON_DETACHED", "1")
+	if code, out, errOut := runCLI(t, bin, worktree, home, "exec", "--json", "--timeout", "8s", "--", bin, "--home", other, "daemon", "--foreground", "--proxy-port", strconv.Itoa(pickFreePort(t))); code != 124 {
+		t.Fatalf("foreground daemon: exit %d\n%s\n%s", code, out, errOut)
+	}
+	foreground, err := daemon.ReadMeta(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitGone(t, foreground.PID)
 	script := `const { spawnSync } = require("node:child_process");
 const r = spawnSync(process.argv[1], ["--home", process.argv[2], "daemon", "start", "--json"], { stdio: "ignore", env: { ...process.env, ARBOVEIL_PROXY_PORT: process.argv[3] } });
 require("fs").writeFileSync(process.argv[4], String(r.status));
@@ -204,6 +218,9 @@ func TestExecRefusesDriftAndKeepsArgumentsPrivate(t *testing.T) {
 		t.Fatalf("--service without a name: exit %d\n%s", code, out)
 	}
 	refused("the rejected command hydrated")
+	if _, err := daemon.ReadMeta(home); err == nil {
+		t.Fatal("--no-hydrate started a daemon that could have nothing to reuse")
+	}
 
 	hydrate()
 	mustWriteFile(t, filepath.Join(worktree, ".env"), "DATABASE_URL=postgres://u:p@db.example/prod\n")
@@ -239,6 +256,34 @@ func TestExecRefusesDriftAndKeepsArgumentsPrivate(t *testing.T) {
 	for _, root := range []string{worktree, filepath.Join(filepath.Dir(worktree), "main")} {
 		mustWriteFile(t, filepath.Join(root, "arboveil.toml"), string(settings))
 	}
+	// The database file verified at hydration is the only one reused.
+	seed := filepath.ToSlash(filepath.Join(t.TempDir(), "seed.sqlite"))
+	mustWriteFile(t, seed, "")
+	for _, root := range []string{worktree, filepath.Join(filepath.Dir(worktree), "main")} {
+		mustWriteFile(t, filepath.Join(root, "arboveil.toml"), string(settings)+fmt.Sprintf("[database]\nmode = \"sqlite-backup\"\ngolden_path = %q\n", seed))
+	}
+	hydrate()
+	code, out, errOut := runCLI(t, bin, worktree, home, "hydrate", "--json")
+	var hydrated struct {
+		Database struct {
+			Path string `json:"db_path"`
+		} `json:"database"`
+	}
+	if err := json.Unmarshal([]byte(out), &hydrated); code != 0 || err != nil || hydrated.Database.Path == "" {
+		t.Fatalf("database path: exit %d, %v\n%s\n%s", code, err, out, errOut)
+	}
+	database := hydrated.Database.Path
+	if err := os.Rename(database, database+".away"); err != nil {
+		t.Fatal(err)
+	}
+	refused("removed database")
+	hydrate()
+	if err := os.Rename(database, database+".again"); err != nil {
+		t.Fatal(err)
+	}
+	mustWriteFile(t, database, "")
+	refused("replaced database")
+
 	hydrate()
 	if code, out, errOut := runCLI(t, bin, worktree, home, "daemon", "stop", "--json"); code != 0 {
 		t.Fatalf("daemon stop: %s\n%s", out, errOut)
@@ -306,6 +351,15 @@ func TestExecDirectoryFlagsAndExitCode(t *testing.T) {
 	if n, err := strconv.Atoi(got.Port); err != nil || n <= 9 || got.Mode != "test-"+got.Port {
 		t.Fatalf("--port: %+v", got)
 	}
+
+	for _, flags := range [][]string{{"--full-output=false"}, {"--port=false"}, {"--no-hydrate=false"}, {"--full-output", "--max-output-bytes", "10"}, {"--max-output-bytes=10", "--full-output"}} {
+		code, out, errOut = runCLI(t, bin, worktree, home, append(append([]string{"exec"}, flags...), "--", "node", "-e", "0")...)
+		if code != 1 || !strings.Contains(out+errOut, "INVALID_FLAG") {
+			t.Fatalf("%v: exit %d\n%s\n%s", flags, code, out, errOut)
+		}
+	}
+	// What a shell happens to export never turns exec into its cleanup guard.
+	t.Setenv("ARBOVEIL_GUARD", `{"PID":1}`)
 
 	code, out, errOut = runCLI(t, bin, worktree, home, "exec", "--", "node", "-e", "process.exit(7)")
 	if code != 7 || strings.Contains(errOut, "error [") {

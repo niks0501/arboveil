@@ -68,12 +68,22 @@ func (c *capture) result(masker *redact.Masker) (string, bool, int64) {
 		return masker.Scrub(string(c.head)), false, c.total
 	}
 	// Scrub first, then drop the margin, but only on a side that was cut mid-stream.
-	head := masker.Scrub(string(c.head))
-	n := c.headKeep
+	// Cuts are placed in the raw bytes: redaction changes lengths.
+	raw, end := string(c.head), len(c.head)
 	if c.total > int64(len(c.head)) {
-		n = min(n, len(head)-c.margin)
+		// The last margin bytes may hold part of a split secret.
+		end = max(0, len(raw)-c.margin)
+		// A token longer than the margin may run on to what marks it as a key.
+		if k := redact.TrailingKey(c.head); k > 0 {
+			at := len(raw) - k
+			raw = raw[:at] + "[REDACTED]"
+			if end > at {
+				end = len(raw)
+			}
+		}
 	}
-	n = max(0, min(n, len(head)))
+	head, n := masker.ScrubCut(raw, end)
+	n = max(0, min(n, c.headKeep))
 	for n > 0 && n < len(head) && !utf8.RuneStart(head[n]) {
 		n--
 	}
@@ -82,8 +92,9 @@ func (c *capture) result(masker *redact.Masker) (string, bool, int64) {
 	window := string(c.tail[start:])
 	cut := c.total > int64(len(window))
 	// How much of the start could still hold part of a split secret.
-	lead := c.margin
+	lead := 0
 	if cut {
+		lead = c.margin
 		// A token longer than the margin may have lost the prefix that marks it.
 		run := c.dropped
 		run.Feed(c.tail[:start])
@@ -94,11 +105,8 @@ func (c *capture) result(masker *redact.Masker) (string, bool, int64) {
 			}
 		}
 	}
-	tail := masker.Scrub(window)
-	from := max(0, len(tail)-c.tailKeep)
-	if cut {
-		from = min(len(tail), max(lead, from))
-	}
+	tail, from := masker.ScrubCut(window, lead)
+	from = max(from, len(tail)-c.tailKeep)
 	for from < len(tail) && !utf8.RuneStart(tail[from]) {
 		from++
 	}

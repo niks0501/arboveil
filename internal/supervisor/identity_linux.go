@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -13,7 +15,47 @@ import (
 
 // adoptOrphans makes a descendant whose parent exits our child instead of
 // init's, so it stays findable however it detached.
-func adoptOrphans() { _ = unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) }
+func adoptOrphans() error { return unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) }
+
+// reapAdopted waits for the ended children that are ours only by adoption,
+// leaving those in keep to whoever waits for them.
+func reapAdopted(keep ...int) {
+	dirs, err := os.ReadDir("/proc")
+	if err != nil {
+		return
+	}
+	for _, d := range dirs {
+		pid, err := strconv.Atoi(d.Name())
+		if err != nil || slices.Contains(keep, pid) {
+			continue
+		}
+		if fields, err := statFields(pid); err == nil && fields[0] == "Z" && fields[1] == strconv.Itoa(os.Getpid()) {
+			_, _ = unix.Wait4(pid, nil, unix.WNOHANG, nil)
+		}
+	}
+}
+
+// statFields is what /proc says of pid from its state on.
+func statFields(pid int) ([]string, error) {
+	raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if errors.Is(err, syscall.ESRCH) {
+		err = os.ErrNotExist
+	}
+	if err != nil {
+		return nil, err
+	}
+	// The command name may contain spaces and parentheses; fields follow the last one.
+	fields := strings.Fields(string(raw)[strings.LastIndexByte(string(raw), ')')+1:])
+	if len(fields) < 20 {
+		return nil, fmt.Errorf("short stat for process %d", pid)
+	}
+	return fields, nil
+}
+
+var bootID = sync.OnceValues(func() (string, error) {
+	raw, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	return strings.TrimSpace(string(raw)), err
+})
 
 func listProcesses() ([]procInfo, error) {
 	dirs, err := os.ReadDir("/proc")
@@ -26,9 +68,14 @@ func listProcesses() ([]procInfo, error) {
 		if err != nil {
 			continue
 		}
-		// One that cannot be read has just ended.
-		if p, err := readProcess(pid); err == nil {
+		p, err := readProcess(pid)
+		switch {
+		case err == nil:
 			found = append(found, p)
+		// Ended since the listing, or another user's and hidden from us.
+		case errors.Is(err, os.ErrNotExist), errors.Is(err, os.ErrPermission):
+		default:
+			return nil, err
 		}
 	}
 	return found, nil
@@ -38,17 +85,9 @@ func listProcesses() ([]procInfo, error) {
 // since it: wall-clock time would move when the clock is stepped. A process that
 // is missing, or has ended and awaits its parent, is os.ErrNotExist.
 func readProcess(pid int) (procInfo, error) {
-	raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-	if errors.Is(err, syscall.ESRCH) {
-		err = os.ErrNotExist
-	}
+	fields, err := statFields(pid)
 	if err != nil {
 		return procInfo{}, err
-	}
-	// The command name may contain spaces and parentheses; fields follow the last one.
-	fields := strings.Fields(string(raw)[strings.LastIndexByte(string(raw), ')')+1:])
-	if len(fields) < 20 {
-		return procInfo{}, fmt.Errorf("short stat for process %d", pid)
 	}
 	if fields[0] == "Z" {
 		return procInfo{}, os.ErrNotExist
@@ -60,12 +99,12 @@ func readProcess(pid int) (procInfo, error) {
 	if p.pgid, err = strconv.Atoi(fields[2]); err != nil {
 		return procInfo{}, err
 	}
-	boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	boot, err := bootID()
 	if err != nil {
 		// Not ErrNotExist: the process is there.
 		return procInfo{}, fmt.Errorf("read boot id: %v", err)
 	}
-	p.identity = strings.TrimSpace(string(boot)) + "/" + fields[19]
+	p.identity = boot + "/" + fields[19]
 	return p, nil
 }
 

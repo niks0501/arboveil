@@ -150,8 +150,8 @@ func (d *Daemon) handleHydrate(w http.ResponseWriter, r *http.Request) {
 	s.Lock()
 	defer s.Unlock()
 	start := time.Now()
-	// A recreated checkout is set up again, however alike its files are.
-	if s.done != nil && checkoutStamp(req.Worktree) != s.done.checkout {
+	// A recreated checkout or database is set up again, however alike the rest is.
+	if s.done != nil && !s.done.current(req.Worktree) {
 		s.forgetHydration()
 	}
 	h := s.cached
@@ -233,13 +233,34 @@ func Hydrate(ctx context.Context, home string, wt *gitwt.Info, cfg *config.Confi
 	if !opts.NoHydrate && (len(cfg.Hooks.PostHydrate) > 0 || cfg.Database.MigrateCmd != "" || len(cfg.Deps.Paths) > 0 && cfg.Deps.Strategy != "none") {
 		req.CallerEnv = os.Environ()
 	}
-	route := "/hydrate"
 	if opts.NoHydrate {
-		route = "/hydrate/env"
+		return reuse(ctx, home, req)
 	}
-	e := request(ctx, home, cfg.Proxy.Port, route, req, &out)
+	e := request(ctx, home, cfg.Proxy.Port, "/hydrate", req, &out)
 	if e == nil && out.Worktree == nil {
 		return nil, fmt.Errorf("invalid hydrate response")
 	}
 	return &out, e
+}
+
+// reuse asks the running daemon for an earlier hydration. It starts none, which
+// would have nothing to reuse, and whatever keeps that hydration from being
+// confirmed is NOT_HYDRATED, never a failure a harness may fall back from.
+func reuse(ctx context.Context, home string, req hydrateRequest) (*Hydration, error) {
+	var out Hydration
+	meta, e := ReadMeta(home)
+	if e == nil {
+		c := &Client{meta: *meta, homeDir: home, http: &http.Client{}}
+		e = c.doJSON(ctx, http.MethodPost, "/hydrate/env", req, &out)
+	}
+	if e == nil && out.Worktree == nil {
+		e = errors.New("invalid hydrate response")
+	}
+	if e == nil {
+		return &out, nil
+	}
+	if a := aperr.From(e); a.Code == "NOT_HYDRATED" {
+		return nil, a
+	}
+	return nil, aperr.New("NOT_HYDRATED", "no earlier hydration could be confirmed: "+e.Error(), "arboveil hydrate --json")
 }

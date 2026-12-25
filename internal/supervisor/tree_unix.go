@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -27,6 +29,8 @@ type Tree struct {
 	ownGroup bool
 	guard    *exec.Cmd
 	guardIn  io.WriteCloser
+	// sentinel stands beside us in a terminal group the child shares.
+	sentinel *sentinel
 	// tty is set while the child's group is given the terminal.
 	tty  *os.File
 	quit chan struct{}
@@ -75,7 +79,6 @@ func HandsOffTerminal(stdin io.Reader) bool {
 	return err == nil && info.Mode()&os.ModeNamedPipe == 0 && Interactive(stdin)
 }
 
-// setForeground gives the terminal to a group.
 func setForeground(tty *os.File, pgrp int) {
 	// Doing so from the background raises SIGTTOU unless ignored.
 	signal.Ignore(syscall.SIGTTOU)
@@ -115,19 +118,81 @@ func (t *Tree) followStops(changed, resumed chan os.Signal) {
 		if foreground(t.tty) {
 			setForeground(t.tty, pid)
 		}
-		_ = syscall.Kill(-pid, syscall.SIGCONT)
+		if !t.members.root.replaced() {
+			_ = syscall.Kill(-pid, syscall.SIGCONT)
+		}
 	}
 }
 
 // Close takes the terminal back. Call it once the command is over.
 func (t *Tree) Close() {
-	if t.tty == nil {
+	if t.quit == nil {
 		return
 	}
 	close(t.quit)
 	t.jobs.Wait()
-	setForeground(t.tty, syscall.Getpgrp())
-	t.tty = nil
+	t.quit = nil
+	t.sentinel.stop()
+	if t.tty != nil {
+		setForeground(t.tty, syscall.Getpgrp())
+		t.tty = nil
+	}
+}
+
+// sentinel is an idle program in our process group. What is typed at the
+// terminal reaches the whole group, so it dies of a typed Ctrl+C and outlives a
+// SIGINT sent to us alone. It ends when our end of its input closes.
+type sentinel struct {
+	cmd  *exec.Cmd
+	in   io.WriteCloser
+	done chan struct{}
+}
+
+func startSentinel() (*sentinel, error) {
+	cmd := exec.Command("cat")
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	s := &sentinel{cmd: cmd, in: in, done: make(chan struct{})}
+	go func() { _ = cmd.Wait(); close(s.done) }()
+	return s, nil
+}
+
+func (s *sentinel) stop() {
+	if s != nil {
+		_ = s.in.Close()
+		<-s.done
+	}
+}
+
+func (s *sentinel) pid() int {
+	if s == nil {
+		return 0
+	}
+	return s.cmd.Process.Pid
+}
+
+// Typed reports whether the SIGINT just received was typed at the terminal the
+// child shares with us, and so has reached the child already.
+func (t *Tree) Typed() bool {
+	s := t.sentinel
+	if s == nil {
+		return false
+	}
+	select {
+	case <-s.done:
+	case <-time.After(500 * time.Millisecond):
+		return false
+	}
+	typed := EndedByInterrupt(s.cmd.ProcessState)
+	// Without a new one, the next SIGINT is taken as sent to us.
+	t.sentinel, _ = startSentinel()
+	t.members.sentinel.Store(int64(t.sentinel.pid()))
+	return typed
 }
 
 // EndedByInterrupt reports whether SIGINT killed the command, which an exit
@@ -137,8 +202,10 @@ func EndedByInterrupt(state *os.ProcessState) bool {
 	return ok && ws.Signaled() && ws.Signal() == syscall.SIGINT
 }
 
-// guardEnv turns a second copy of this program into the guard of a tree.
-const guardEnv = "ARBOVEIL_GUARD"
+// guardArg, as the only argument, turns a second copy of this program into the
+// guard of a tree. What to guard comes down a pipe from the first copy, never
+// from the environment, which anyone could have set.
+const guardArg = "__arboveil_guard"
 
 type guardSpec struct {
 	PID            int
@@ -146,22 +213,30 @@ type guardSpec struct {
 	Group          int
 }
 
+func (s guardSpec) valid() bool {
+	return s.PID > 1 && (s.Group == 0 || s.Group == s.PID) && strings.HasPrefix(s.Mark, MarkPrefix)
+}
+
 // The guard stops the tree if arboveil dies without saying it is done. A harness
 // that SIGKILLs arboveil would otherwise leave whatever had left its group.
 func init() {
-	raw := os.Getenv(guardEnv)
-	if raw == "" {
+	if len(os.Args) != 2 || os.Args[1] != guardArg {
 		return
 	}
-	if line, _ := bufio.NewReader(os.Stdin).ReadString('\n'); line == "" {
-		var s guardSpec
-		if json.Unmarshal([]byte(raw), &s) == nil {
+	in := bufio.NewReader(os.Stdin)
+	line, _ := in.ReadString('\n')
+	var s guardSpec
+	if json.Unmarshal([]byte(line), &s) == nil && s.valid() {
+		if done, _ := in.ReadString('\n'); done == "" {
 			m := members{root: process{s.PID, s.Identity}, group: s.Group, mark: s.Mark}
 			_ = m.stop()
 		}
 	}
 	os.Exit(0)
 }
+
+// ErrStarted marks a failure that came after the command had begun to run.
+var ErrStarted = errors.New("the command had started")
 
 // StartTree starts cmd. With ownGroup the child leads a new process group that
 // can be signalled as one. Without it the child stays in the terminal's
@@ -175,94 +250,140 @@ func StartTree(cmd *exec.Cmd, ownGroup bool) (*Tree, error) {
 	if err != nil {
 		return nil, err
 	}
-	adoptOrphans()
+	if err := adoptOrphans(); err != nil {
+		return nil, fmt.Errorf("adopt orphaned processes: %w", err)
+	}
 	mark := MarkPrefix + hex.EncodeToString(token[:]) + "=1"
 	// An outer exec's mark stays, so its cancellation still reaches this tree.
-	cmd.Env = append(cmd.Environ(), mark)
+	cmd.Env = append(withoutDetached(cmd.Environ()), mark)
 	if ownGroup {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	}
+	t := &Tree{ownGroup: ownGroup, members: members{parent: os.Getpid(), mark: mark}, quit: make(chan struct{})}
+	// The guard is ready before the command can do anything.
+	guard := exec.Command(self, guardArg)
+	guard.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if t.guardIn, err = guard.StdinPipe(); err != nil {
+		return nil, err
+	}
+	if err := guard.Start(); err != nil {
+		return nil, fmt.Errorf("start the cleanup guard: %w", err)
+	}
+	t.guard, t.members.guard = guard, guard.Process.Pid
+	if !ownGroup {
+		if t.sentinel, err = startSentinel(); err != nil {
+			_ = t.Release()
+			return nil, fmt.Errorf("watch the terminal: %w", err)
+		}
+		t.members.sentinel.Store(int64(t.sentinel.pid()))
+	}
+	// Listening before the child exists, so its first stop or exit is not missed.
+	changed, resumed, exited := make(chan os.Signal, 1), make(chan os.Signal, 1), make(chan os.Signal, 1)
 	var tty *os.File
-	var changed, resumed chan os.Signal
 	if ownGroup && HandsOffTerminal(cmd.Stdin) {
 		tty = cmd.Stdin.(*os.File)
 		cmd.SysProcAttr.Foreground, cmd.SysProcAttr.Ctty = true, int(tty.Fd())
-		// Listening before the child exists, so its first stop is not missed.
-		changed, resumed = make(chan os.Signal, 1), make(chan os.Signal, 1)
 		signal.Notify(changed, syscall.SIGCHLD)
 		signal.Notify(resumed, syscall.SIGCONT)
 	}
+	signal.Notify(exited, syscall.SIGCHLD)
 	if err := cmd.Start(); err != nil {
+		signal.Stop(changed)
+		signal.Stop(resumed)
+		signal.Stop(exited)
 		if tty != nil {
-			signal.Stop(changed)
-			signal.Stop(resumed)
 			// The child may have taken the terminal before failing to run.
 			setForeground(tty, syscall.Getpgrp())
 		}
+		t.sentinel.stop()
+		_ = t.Release()
 		return nil, err
 	}
-	t := &Tree{ownGroup: ownGroup, members: members{parent: os.Getpid(), root: process{pid: cmd.Process.Pid}, mark: mark}}
-	// Unreadable only once the command has ended.
+	t.members.root = process{pid: cmd.Process.Pid}
+	// Left empty when it cannot be read: the group and the mark still find the tree.
 	if p, err := readProcess(cmd.Process.Pid); err == nil {
 		t.members.root.identity = p.identity
 	}
 	if ownGroup {
 		t.members.group = cmd.Process.Pid
 	}
+	t.jobs.Add(1)
+	go t.reap(exited)
 	if tty != nil {
-		t.tty, t.quit = tty, make(chan struct{})
+		t.tty = tty
 		t.jobs.Add(1)
 		go t.followStops(changed, resumed)
 	}
 	spec, err := json.Marshal(guardSpec{PID: t.members.root.pid, Identity: t.members.root.identity, Mark: mark, Group: t.members.group})
 	if err == nil {
-		guard := exec.Command(self)
-		guard.Env = append(os.Environ(), guardEnv+"="+string(spec))
-		guard.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		if t.guardIn, err = guard.StdinPipe(); err == nil {
-			if err = guard.Start(); err == nil {
-				t.guard, t.members.guard = guard, guard.Process.Pid
-			}
-		}
+		_, err = t.guardIn.Write(append(spec, '\n'))
 	}
 	if err != nil {
 		_ = t.Kill()
-		_ = cmd.Wait()
+		waited := make(chan struct{})
+		go func() { _ = cmd.Wait(); close(waited) }()
+		select {
+		case <-waited:
+		case <-time.After(3 * time.Second):
+		}
 		t.Close()
-		return nil, err
+		return nil, fmt.Errorf("%w: arm the cleanup guard: %v", ErrStarted, err)
 	}
 	return t, nil
 }
 
-// Signal forwards sig to the child's group. In a shared terminal group the
-// terminal delivers Ctrl+C itself, so only SIGTERM is passed to the child.
+// reap collects the adopted descendants that end while the command runs.
+func (t *Tree) reap(exited chan os.Signal) {
+	defer t.jobs.Done()
+	defer signal.Stop(exited)
+	root, guard := t.members.root.pid, t.members.guard
+	for {
+		select {
+		case <-t.quit:
+			return
+		case <-exited:
+			reapAdopted(root, guard, int(t.members.sentinel.Load()))
+		}
+	}
+}
+
+// Signal forwards a signal that was sent to us: to the child's group, or to the
+// child alone when it shares ours.
 func (t *Tree) Signal(sig os.Signal) {
 	s, ok := sig.(syscall.Signal)
-	switch {
-	case !ok:
-	case t.ownGroup:
-		_ = syscall.Kill(-t.members.root.pid, s)
-	case s == syscall.SIGTERM:
-		_ = syscall.Kill(t.members.root.pid, s)
+	if !ok {
+		return
 	}
+	// Found first: a worker is only traceable while its parents live.
+	if all, err := listProcesses(); err == nil {
+		_, _ = t.members.find(all)
+	}
+	if t.members.root.replaced() {
+		return
+	}
+	target := t.members.root.pid
+	if t.ownGroup {
+		target = -target
+	}
+	_ = syscall.Kill(target, s)
 }
 
 // Kill sends SIGTERM to the whole tree, then SIGKILL two seconds later.
 func (t *Tree) Kill() error {
 	err := t.members.stop()
-	t.Release()
-	return err
+	return errors.Join(err, t.Release())
 }
 
 // Release stands the guard down, leaving whatever still runs alone.
-func (t *Tree) Release() {
+func (t *Tree) Release() error {
 	if t.guard == nil {
-		return
+		return nil
 	}
 	_, _ = io.WriteString(t.guardIn, "done\n")
 	_ = t.guardIn.Close()
 	_ = t.guard.Wait()
 	t.guard = nil
+	return nil
 }
 
 type procInfo struct {
@@ -276,41 +397,71 @@ type process struct {
 	identity string
 }
 
-func (p process) alive() bool {
+// check reports whether the process is still the one that was found. An error
+// means that could not be told: it may be running, and must not be signalled.
+func (p process) check() (bool, error) {
 	now, err := readProcess(p.pid)
-	return err == nil && now.identity == p.identity
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return now.identity == p.identity, nil
+}
+
+func (p process) alive() bool {
+	same, err := p.check()
+	return same || err != nil
+}
+
+// replaced reports that the number is known to belong to another process now.
+func (p process) replaced() bool {
+	now, err := readProcess(p.pid)
+	return err == nil && p.identity != "" && now.identity != p.identity
+}
+
+// ProcessIdentity tells pid apart from a later process with the same number. It
+// is empty when there is no such process to inspect.
+func ProcessIdentity(pid int) string {
+	p, err := readProcess(pid)
+	if err != nil {
+		return ""
+	}
+	return p.identity
 }
 
 // members says what belongs to one tree. Processes are signalled one by one,
 // each only while it is still the one that was found, never by a group number
 // that could since have been given to a stranger.
 type members struct {
-	root   process
-	group  int    // zero when the root shares our group, or once it is empty
-	mark   string // environment entry everything in the tree inherits
-	parent int    // whose children belong to the tree, when that is us
-	guard  int
+	root     process
+	group    int    // zero when the root shares our group, or once it is empty
+	mark     string // environment entry everything in the tree inherits
+	parent   int    // whose children belong to the tree, when that is us
+	guard    int
+	sentinel atomic.Int64
+	// known keeps what was found, for when the link that showed it is gone.
+	known map[int]string
 }
 
 // independent reports a daemon arboveil itself started, which cancelling leaves
-// running: our own program, leading its own session, with no tree's mark.
+// running: our own program, launched to run on its own, leading its own session,
+// with no tree's mark.
 func independent(pid int, self os.FileInfo) bool {
 	if sid, err := unix.Getsid(pid); err != nil || sid != pid {
 		return false
 	}
 	env := environment(pid)
-	if len(env) == 0 || slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, MarkPrefix) }) {
+	if !slices.Contains(env, DetachedEnv+"=1") || slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, MarkPrefix) }) {
 		return false
 	}
 	other, err := os.Stat(executable(pid))
 	return err == nil && os.SameFile(self, other)
 }
 
-func (m *members) find() ([]process, error) {
-	all, err := listProcesses()
-	if err != nil {
-		return nil, err
-	}
+// find picks the tree's members out of a list of all processes.
+func (m *members) find(all []procInfo) ([]process, error) {
 	path, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -319,6 +470,12 @@ func (m *members) find() ([]process, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A leader's number is only given out again once its group has emptied.
+	if m.group > 1 && slices.ContainsFunc(all, func(p procInfo) bool {
+		return p.pid == m.group && m.root.identity != "" && p.identity != m.root.identity
+	}) {
+		m.group = 0
+	}
 	children := map[int][]procInfo{}
 	var queue []procInfo
 	grouped := false
@@ -326,10 +483,8 @@ func (m *members) find() ([]process, error) {
 		children[p.ppid] = append(children[p.ppid], p)
 		inGroup := m.group > 1 && p.pgid == m.group
 		grouped = grouped || inGroup
-		// The identity was read before the environment, so a number reused in
-		// between fails the check made before signalling.
 		if inGroup || p.pid == m.root.pid && p.identity == m.root.identity ||
-			m.parent > 0 && p.ppid == m.parent || m.mark != "" && slices.Contains(environment(p.pid), m.mark) {
+			m.parent > 0 && p.ppid == m.parent || m.known[p.pid] != "" && m.known[p.pid] == p.identity {
 			queue = append(queue, p)
 		}
 	}
@@ -337,37 +492,78 @@ func (m *members) find() ([]process, error) {
 		m.group = 0
 	}
 	var found []process
-	seen := map[int]bool{os.Getpid(): true, m.guard: true}
-	for i := 0; i < len(queue); i++ {
-		p := queue[i]
-		if p.pid <= 1 || seen[p.pid] {
-			continue
+	seen := map[int]bool{os.Getpid(): true, m.guard: true, int(m.sentinel.Load()): true}
+	walk := func() {
+		for i := 0; i < len(queue); i++ {
+			p := queue[i]
+			if p.pid <= 1 || seen[p.pid] {
+				continue
+			}
+			seen[p.pid] = true
+			// Not looked past: what a daemon runs is its own.
+			if p.pid != m.root.pid && independent(p.pid, self) {
+				continue
+			}
+			found = append(found, process{p.pid, p.identity})
+			queue = append(queue, children[p.pid]...)
 		}
-		seen[p.pid] = true
-		// Not looked past: what a daemon runs is its own.
-		if p.pid != m.root.pid && independent(p.pid, self) {
-			continue
+		queue = queue[:0]
+	}
+	walk()
+	// Environments are read only for what ancestry has not already claimed. An
+	// identity was read before its environment, so a number reused in between
+	// fails the check made before signalling.
+	if m.mark != "" {
+		for _, p := range all {
+			if !seen[p.pid] && slices.Contains(environment(p.pid), m.mark) {
+				queue = append(queue, p)
+			}
 		}
-		found = append(found, process{p.pid, p.identity})
-		queue = append(queue, children[p.pid]...)
+		walk()
+	}
+	if m.known == nil {
+		m.known = map[int]string{}
+	}
+	for _, p := range found {
+		m.known[p.pid] = p.identity
 	}
 	return found, nil
 }
 
 func (m *members) stop() error {
+	_, err := stopTrees([]*members{m})
+	return err
+}
+
+// stopTrees ends the members of every tree under one grace period, and returns
+// the trees that could not be inspected or emptied.
+func stopTrees(trees []*members) (left []*members, err error) {
 	var errs []error
 	// Repeat: what is being stopped can still start processes.
-	for range 5 {
-		found, err := m.find()
+	for pass := 0; len(trees) > 0; pass++ {
+		all, err := listProcesses()
 		if err != nil {
-			return errors.Join(append(errs, err)...)
+			return append(left, trees...), errors.Join(append(errs, err)...)
 		}
-		if len(found) == 0 {
-			return errors.Join(errs...)
+		var found []process
+		var busy []*members
+		for _, m := range trees {
+			of, err := m.find(all)
+			switch {
+			case err != nil:
+				left, errs = append(left, m), append(errs, err)
+			case len(of) > 0:
+				found, busy = append(found, of...), append(busy, m)
+			}
 		}
-		errs = append(errs, stopProcesses(found))
+		if pass == 5 && len(busy) > 0 {
+			return append(left, busy...), errors.Join(append(errs, errors.New("processes kept running"))...)
+		}
+		if trees = busy; len(busy) > 0 {
+			errs = append(errs, stopProcesses(found))
+		}
 	}
-	return errors.Join(append(errs, errors.New("processes kept running"))...)
+	return left, errors.Join(errs...)
 }
 
 // waitEnded polls for at most limit while any of procs is alive.
@@ -383,7 +579,11 @@ func stopProcesses(procs []process) error {
 	var errs []error
 	signalAll := func(sig syscall.Signal) {
 		for _, p := range procs {
-			if !p.alive() {
+			same, err := p.check()
+			if err != nil {
+				errs = append(errs, err)
+			}
+			if !same {
 				continue
 			}
 			if err := syscall.Kill(p.pid, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
@@ -413,6 +613,8 @@ func ExitCode(state *os.ProcessState) int {
 // inspect or stop, for a later try.
 func ReapOrphans(orphans []Orphan) (failed []Orphan, err error) {
 	var errs []error
+	var trees []*members
+	queued := map[*members]Orphan{}
 	for _, o := range orphans {
 		if o.PID <= 1 || o.PID == syscall.Getpgrp() || o.Identity == "" {
 			continue
@@ -423,11 +625,13 @@ func ReapOrphans(orphans []Orphan) (failed []Orphan, err error) {
 		case err != nil:
 			failed, errs = append(failed, o), append(errs, err)
 		case p.pgid == o.PID && p.identity == o.Identity:
-			m := members{root: process{o.PID, o.Identity}, group: o.PID}
-			if err := m.stop(); err != nil {
-				failed, errs = append(failed, o), append(errs, err)
-			}
+			m := &members{root: process{o.PID, o.Identity}, group: o.PID}
+			trees, queued[m] = append(trees, m), o
 		}
 	}
-	return failed, errors.Join(errs...)
+	left, err := stopTrees(trees)
+	for _, m := range left {
+		failed = append(failed, queued[m])
+	}
+	return failed, errors.Join(append(errs, err)...)
 }
