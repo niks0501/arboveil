@@ -315,6 +315,9 @@ func (d *Daemon) handleHydratedEnv(w http.ResponseWriter, r *http.Request) {
 	s.Lock()
 	defer s.Unlock()
 	h, err := d.hydratedEnv(s, req)
+	if err == nil {
+		err = d.checkShadow(r.Context(), h)
+	}
 	if err != nil {
 		d.failure(w, err)
 		return
@@ -436,11 +439,14 @@ func (d *Daemon) hydratedEnv(s *session, req hydrateRequest) (*Hydration, error)
 		if err != nil {
 			return nil, err
 		}
-		if lease == done.lease && done.current(req.Worktree) && done.env.Matches() {
+		// The saved environment was isolated from its caller's database variables, not this one's.
+		mode := req.Config.Database.Mode
+		sameCaller := mode == "" || mode == "none" || callerDatabaseEnv(req) == s.callerDB
+		if sameCaller && lease == done.lease && done.current(req.Worktree) && done.env.Matches() {
 			return &done.h, nil
 		}
 	}
-	return nil, aperr.New("NOT_HYDRATED", "this worktree has not been hydrated by the running daemon for its current checkout, settings, env files and database", "arboveil hydrate --json")
+	return nil, aperr.New("NOT_HYDRATED", "this worktree has not been hydrated by the running daemon for its current checkout, settings, env files, database and shell database variables", "arboveil hydrate --json")
 }
 
 // retireConsumers stops what still runs against a worktree's current lease.

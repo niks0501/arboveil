@@ -323,7 +323,7 @@ If the first setup fails after Arboveil records the database lease, retry with t
 | `--timeout <duration>` | Stop the command and everything it started after `90s`, `5m` and so on. Exits 124 (`EXEC_TIMEOUT` in JSON). |
 | `--service <name>` | Run in that service's directory with its configured environment. |
 | `--port` | Set `PORT` to a currently unused loopback port. |
-| `--no-hydrate` | Never install, migrate or run hooks. Fails with `NOT_HYDRATED` unless the running daemon completed a hydration and the checkout, branch, settings, env files and database file are still the same. A restarted daemon needs one hydration first. |
+| `--no-hydrate` | Never install, migrate or run hooks. Fails with `NOT_HYDRATED` unless the running daemon completed a hydration and the checkout, branch, settings, env files, database file and your shell's database variables are still the same. A restarted daemon needs one hydration first. |
 | `--max-output-bytes <n>` | With `--json`, keep at most `n` bytes of each stream (default 32768), half from the start and half from the end. |
 | `--full-output` | With `--json`, keep everything. |
 

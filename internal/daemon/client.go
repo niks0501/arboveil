@@ -180,7 +180,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, payload any, o
 	}
 	// An older daemon ignores newer isolation settings and still reports success.
 	switch path {
-	case "/hydrate", "/worktree/clean", "/db/reset", "/db/gc", "/redis/flush":
+	case "/hydrate", "/hydrate/env", "/worktree/clean", "/db/reset", "/db/gc", "/redis/flush":
 		if c.meta.Protocol < protocol {
 			return aperr.New("DAEMON_OUTDATED", "the running daemon is from an older arboveil and would skip this version's database and Redis isolation", "arboveil daemon stop --json, then run the command again")
 		}

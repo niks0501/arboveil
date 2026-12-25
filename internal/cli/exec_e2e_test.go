@@ -593,3 +593,25 @@ func TestExecBoundsJSONOutput(t *testing.T) {
 		t.Fatalf("masked twice: %q, cut %v, total %d", got.Stdout, got.OutCut, got.OutTotal)
 	}
 }
+
+// Task intent (verified shadows): exec --service refuses a service's own shadow address, which was
+// never checked and which Prisma would empty.
+func TestExecServiceCannotRedirectShadow(t *testing.T) {
+	bin, main, worktree, home := execRepo(t)
+	for _, root := range []string{main, worktree} {
+		toml := filepath.Join(root, "arboveil.toml")
+		b, err := os.ReadFile(toml)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustWriteFile(t, toml, strings.Replace(string(b), `env = { `, `env = { SHADOW_DATABASE_URL = "file:./shared.db", `, 1)+"[database]\nmode = \"sqlite-backup\"\ngolden_path = \"dev.db\"\n")
+	}
+	mustWriteFile(t, filepath.Join(main, "dev.db"), "")
+	code, out, errOut := runCLI(t, bin, worktree, home, "exec", "--service", "api", "--json", "--", "node", "-e", "require('fs').writeFileSync('ran', '')")
+	if code != 1 || !strings.Contains(out, `"SHADOW_DB_UNVERIFIED"`) {
+		t.Fatalf("exit %d\n%s\n%s", code, out, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(worktree, "services", "api", "ran")); !os.IsNotExist(err) {
+		t.Fatalf("the command ran: %v", err)
+	}
+}

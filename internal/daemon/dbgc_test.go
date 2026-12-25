@@ -452,6 +452,11 @@ func TestReplacedShadowIsNotReused(t *testing.T) {
 	if err := os.WriteFile(shadow, []byte("someone else's"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	again := httptest.NewRecorder()
+	d.handleHydratedEnv(again, httptest.NewRequest(http.MethodPost, "/hydrate/env", bytes.NewReader(body)))
+	if again.Code == http.StatusOK || !strings.Contains(again.Body.String(), "SHADOW_DB_NOT_OWNED") {
+		t.Fatalf("--no-hydrate reused over a replaced shadow: %d %s", again.Code, again.Body)
+	}
 	if w := hydrate(); w.Code == http.StatusOK || !strings.Contains(w.Body.String(), "SHADOW_DB_NOT_OWNED") {
 		t.Fatalf("reused over a replaced shadow: %d %s", w.Code, w.Body)
 	}
@@ -483,6 +488,34 @@ func TestCachedHydrationFollowsCallerDatabaseVars(t *testing.T) {
 		if s.valid(req) {
 			t.Fatalf("reused the cached hydration after %s", added)
 		}
+	}
+}
+
+// Intent (companion variables): --no-hydrate reuses a saved environment only for a caller whose
+// database variables are those it was isolated from.
+func TestNoHydrateFollowsCallerDatabaseVars(t *testing.T) {
+	d, checkout := hydrationWorktrees(t)
+	wt := checkout("orders")
+	writeSeedDB(t, filepath.Join(wt.MainRepoPath, "dev.db"))
+	cfg := &config.Config{Project: "shop", Database: config.DatabaseConfig{Mode: "sqlite-backup", EnvKey: "DATABASE_URL"}}
+	ask := func(route http.HandlerFunc, caller ...string) *httptest.ResponseRecorder {
+		t.Helper()
+		body, err := json.Marshal(hydrateRequest{Worktree: wt, Config: cfg, CallerEnv: caller, HydrateOptions: HydrateOptions{Exec: true}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		route(w, httptest.NewRequest(http.MethodPost, "/hydrate", bytes.NewReader(body)))
+		return w
+	}
+	if w := ask(d.handleHydrate, "PATH=/bin"); w.Code != http.StatusOK {
+		t.Fatalf("hydrate: %d %s", w.Code, w.Body)
+	}
+	if w := ask(d.handleHydratedEnv, "PATH=/usr/bin"); w.Code != http.StatusOK {
+		t.Fatalf("an unrelated variable refused the saved environment: %d %s", w.Code, w.Body)
+	}
+	if w := ask(d.handleHydratedEnv, "DIRECT_URL=file:./dev.db"); w.Code == http.StatusOK || !strings.Contains(w.Body.String(), "NOT_HYDRATED") {
+		t.Fatalf("reused for a caller naming the main database: %d %s", w.Code, w.Body)
 	}
 }
 

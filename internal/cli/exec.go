@@ -205,6 +205,11 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 			origins[name] = fmt.Sprintf("http://%s.%s.%s.localhost:%d", name, out.Worktree.Slug, out.Config.Project, out.ProxyPort)
 		}
 		envMap = supervisor.ServiceEnv(envMap, svc, o.service, out.Worktree.Slug, port, out.Origin, origins, nil)
+		if mode := out.Config.Database.Mode; mode != "" && mode != "none" && !out.Worktree.IsMain {
+			if err := supervisor.CheckServiceShadow(svc, o.service, envMap, out.MergedEnv); err != nil {
+				return err
+			}
+		}
 		for k := range svc.Env {
 			r.Masker.AddEnv(k, envMap[k])
 		}

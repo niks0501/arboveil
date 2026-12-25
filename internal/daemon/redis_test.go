@@ -321,6 +321,11 @@ func TestOlderDaemonIsNotAsked(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "DAEMON_OUTDATED") {
 			t.Fatalf("protocol %v: want DAEMON_OUTDATED, got %v", protocol, err)
 		}
+		// Its saved environment was never isolated from the database settings.
+		_, err = Hydrate(t.Context(), home, &gitwt.Info{WorktreePath: "w"}, &config.Config{}, "", HydrateOptions{NoHydrate: true})
+		if err == nil || !strings.Contains(err.Error(), "DAEMON_OUTDATED") {
+			t.Fatalf("protocol %v: --no-hydrate: want DAEMON_OUTDATED, got %v", protocol, err)
+		}
 		_, err = CollectDB(t.Context(), home, 0, DBGCRequest{})
 		if err == nil || !strings.Contains(err.Error(), "DAEMON_OUTDATED") {
 			t.Fatalf("protocol %v: want DAEMON_OUTDATED, got %v", protocol, err)
@@ -328,7 +333,7 @@ func TestOlderDaemonIsNotAsked(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if slices.Contains(asked, "/worktree/clean") || slices.Contains(asked, "/db/gc") {
+	if slices.Contains(asked, "/worktree/clean") || slices.Contains(asked, "/db/gc") || slices.Contains(asked, "/hydrate/env") {
 		t.Fatalf("the older daemon was asked: %q", asked)
 	}
 }
