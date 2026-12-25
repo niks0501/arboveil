@@ -183,5 +183,8 @@ func scrubEnv(data, rel string, cfg *config.Config, masker *redact.Masker, resul
 		_, blocked := blockedLiveKey(cfg, k, v)
 		return blocked
 	})
+	if cfg.Guard.BlockLiveKeys {
+		doc.scrubNonValues()
+	}
 	return doc.Render()
 }

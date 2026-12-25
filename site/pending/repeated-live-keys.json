@@ -6,7 +6,7 @@
   "example": "Two STRIPE_SECRET lines in the main .env: neither holds a live key in the worktree copy.",
   "guide": "reference/",
   "review": {
-    "limits": "Comment lines and keys listed in [env] share are left as they are. A worktree gets the fix the next time its env files are written.",
+    "limits": "Keys listed in [env] share are left as they are. A worktree gets the fix the next time its env files are written.",
     "guideExemption": "block_live_keys already promises that live keys stay out of worktrees."
   },
   "paths": [

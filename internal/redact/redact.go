@@ -88,6 +88,16 @@ func DetectLiveKey(value string) (string, bool) {
 	return "", false
 }
 
+// RemoveLiveKeys cuts every live-looking credential out of text and keeps the rest.
+func RemoveLiveKeys(text string) string {
+	for _, p := range livePatterns {
+		if len(text) >= p.minLen && strings.Contains(text, p.hint) {
+			text = p.re.ReplaceAllString(text, "")
+		}
+	}
+	return text
+}
+
 // MaskValue returns a safe redacted representation of a secret value without leaking its content.
 func MaskValue(value string) string {
 	v := strings.TrimSpace(value)

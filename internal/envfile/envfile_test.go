@@ -318,3 +318,54 @@ func TestIsolateFileBlanksEveryLineOfARepeatedLiveKey(t *testing.T) {
 		})
 	}
 }
+
+// Intent: with block_live_keys on, a worktree env file holds no live key outside
+// its values either, even one belonging to a shared key.
+func TestIsolateRemovesLiveKeysFromComments(t *testing.T) {
+	const env = "# STRIPE_SECRET=sk_live_commented_11111111\r\n" +
+		"  # old: AKIAABCDEFGHIJKLMNOP, sk_live_commented_22222222\r\n" +
+		"APP_NAME=shop # was sk_live_trailing_33333333\r\n" +
+		"TITLE=\"Shop\" # sk_live_trailing_44444444\r\n" +
+		"sk_live_bare_line_55555555\r\n" +
+		"# SHARED_KEY=sk_live_shared_66666666\r\n" +
+		"SHARED_KEY=sk_live_shared_77777777\r\n" +
+		"# test key sk_test_local stays\r\n"
+	const scrubbed = "# STRIPE_SECRET=\r\n" +
+		"  # old: , \r\n" +
+		"APP_NAME=shop # was \r\n" +
+		"TITLE=\"Shop\" # \r\n" +
+		"\r\n" +
+		"# SHARED_KEY=\r\n" +
+		"SHARED_KEY=sk_live_shared_77777777\r\n" +
+		"# test key sk_test_local stays\r\n"
+	for _, tc := range []struct {
+		name, policy, source string
+		block                bool
+		want                 string
+	}{
+		{"copy-safe", "copy-safe", ".env", true, scrubbed},
+		{"template-only", "template-only", ".env.example", true, scrubbed},
+		{"guard off", "copy-safe", ".env", false, env},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mainDir, wtDir := t.TempDir(), t.TempDir()
+			if err := os.WriteFile(filepath.Join(mainDir, tc.source), []byte(env), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg := &config.Config{
+				Env:   config.EnvConfig{DefaultPolicy: tc.policy, Share: []string{"SHARED_KEY"}},
+				Guard: config.GuardConfig{BlockLiveKeys: tc.block},
+			}
+			if _, err := IsolateFile(mainDir, wtDir, ".env", cfg, RewriteContext{}, nil); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(filepath.Join(wtDir, ".env"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("isolated file:\n%q\nwant:\n%q", got, tc.want)
+			}
+		})
+	}
+}
