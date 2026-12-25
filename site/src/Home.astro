@@ -1,7 +1,7 @@
 ---
 import Icon from './Icon.astro';
 import Prism from './Prism.astro';
-import { limits, repo, stable as latest } from './model.mjs';
+import { base, limits, repo, stable as latest } from './model.mjs';
 import { managers } from './methods.mjs';
 import { flags } from './names.mjs';
 import logo from './logo.png?url';
@@ -38,6 +38,9 @@ const runs = lab.map((run) => {
   <div class="acts">
     <a class="fill primary" href={docs + 'install/'}>Install Arboveil</a>
     <a class="more action" href={docs}>Read the docs<Icon name="right" /></a>
+    <a class="more video-link" href={base + 'arboveil-launch-voiceover.mp4'} data-video-open>
+      <Icon name="play" />Watch launch video
+    </a>
   </div>
   <div class="stage" id="lab" aria-label="Worktree replay" role="region">
     <div class="trio" role="group" aria-label="Worktree">
@@ -310,3 +313,15 @@ const runs = lab.map((run) => {
     <a class="more" href={docs}>Try the {sample.steps.length === 10 ? 'ten' : sample.steps.length}-step guide<Icon name="right" /></a>
   </div>
 </section>
+
+<dialog class="video-dialog" id="launch-video-dialog" aria-labelledby="launch-video-title">
+  <div class="video-head">
+    <p class="video-title" id="launch-video-title">Arboveil launch video</p>
+    <button type="button" class="video-close" data-video-close aria-label="Close video">
+      <Icon name="close" />
+    </button>
+  </div>
+  <div class="video-frame">
+    <video controls playsinline preload="none" data-src={base + 'arboveil-launch-voiceover.mp4'}></video>
+  </div>
+</dialog>
