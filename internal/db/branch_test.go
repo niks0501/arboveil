@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -341,12 +342,17 @@ func TestSQLiteLinkedDirectoryIsLeftAlone(t *testing.T) {
 // Intent (PostgreSQL ownership): a database put at a worktree's name while migrate_cmd runs is left as
 // it is, whether the reset rebuilds from migrations or from the main database.
 func TestPostgresReplacementDuringMigrationIsLeft(t *testing.T) {
-	for _, source := range []string{"migrate", "base"} {
-		t.Run(source, func(t *testing.T) {
+	for _, c := range []struct{ name, source, replaced string }{
+		{"the clone under a template build", "migrate", ""},
+		{"the clone under a base copy", "base", ""},
+		// "given" is the staging database migrate_cmd was handed.
+		{"the staging database", "base", "given"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
 			admin, o := disposablePostgres(t)
 			ctx, base := context.Background(), o.MainEnv["DB_DATABASE"]
 			o.Ledger, o.Slug, o.CallerEnv = memoryLedger{}, "feat", []string{}
-			o.Config.TemplateSource, o.Config.MigrateCmd = source, "exit 0"
+			o.Config.TemplateSource, o.Config.MigrateCmd = c.source, "exit 0"
 			wtDB := SanitizeDBName(base, o.Slug)
 			execSQL(t, admin, `CREATE DATABASE "`+base+`"`)
 			t.Cleanup(func() {
@@ -384,12 +390,21 @@ func TestPostgresReplacementDuringMigrationIsLeft(t *testing.T) {
 			// A changed migration makes the reset build again, and the build replaces the clone.
 			writeFile(t, o.WorktreeRoot, "database/migrations/2.sql", "two")
 			o.Config.MigrateCmd = `"` + os.Args[0] + `" -test.run=TestReplaceDatabaseHelper`
-			o.CallerEnv = append(os.Environ(), "ARBOVEIL_HELPER_REPLACE="+wtDB, "ARBOVEIL_HELPER_PORT="+o.MainEnv["DB_PORT"])
+			o.CallerEnv = append(os.Environ(), "ARBOVEIL_HELPER_REPLACE="+cmp.Or(c.replaced, wtDB), "ARBOVEIL_HELPER_PORT="+o.MainEnv["DB_PORT"])
 			_, err := Provision(ctx, o, true)
 			requireCode(t, err, "DB_NOT_OWNED")
+			if c.replaced == "given" {
+				if identity() != made {
+					t.Fatal("a replaced staging database took the clone's name")
+				}
+				return
+			}
 			if identity() == made {
 				t.Fatal("the helper did not replace the clone")
 			}
+			// The next setup finds a database under the clone's name that it did not make.
+			_, err = Provision(ctx, o, false)
+			requireCode(t, err, "DB_NOT_OWNED")
 		})
 	}
 }
@@ -400,6 +415,9 @@ func TestReplaceDatabaseHelper(t *testing.T) {
 	name := os.Getenv("ARBOVEIL_HELPER_REPLACE")
 	if name == "" {
 		return
+	}
+	if name == "given" {
+		name = os.Getenv("DB_DATABASE")
 	}
 	admin := openDB(t, "pgx", "postgres://postgres@127.0.0.1:"+os.Getenv("ARBOVEIL_HELPER_PORT")+"/postgres?sslmode=disable")
 	execSQL(t, admin, `DROP DATABASE "`+name+`" WITH (FORCE)`)
