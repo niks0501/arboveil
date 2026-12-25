@@ -118,6 +118,13 @@ func Classify(code string) Classification {
 			RecommendedMode: "harness_default",
 			FallbackHint:    "Arboveil runtime unavailable; continue with harness default workflow (ask before unisolated previews if DB/mail guards are configured)",
 		}
+	case "NOT_HYDRATED":
+		return Classification{
+			Category:        "safety_guard",
+			FallbackSafe:    false,
+			RecommendedMode: "stop",
+			FallbackHint:    "run arboveil hydrate first, or drop --no-hydrate; running the command without isolation could use the main checkout's data",
+		}
 	case "BYPASSED", "BREAKER_OPEN":
 		return Classification{
 			Category:        "bypassed",

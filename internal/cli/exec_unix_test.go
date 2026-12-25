@@ -1,0 +1,87 @@
+//go:build !windows
+
+package cli_test
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+	"testing"
+
+	"github.com/niks0501/arboveil/internal/daemon"
+)
+
+// Task intent: exec forwards SIGTERM to the whole tree and exits as a shell
+// would, and a harness that SIGKILLs exec's process group leaves nothing behind.
+func TestExecSignalsReachGrandchildren(t *testing.T) {
+	bin, _, worktree, home := execRepo(t)
+	for _, tc := range []struct {
+		name   string
+		signal syscall.Signal
+		exit   int
+	}{
+		{"sigterm", syscall.SIGTERM, 143},
+		{"group killed", syscall.SIGKILL, -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pidFile := filepath.Join(t.TempDir(), "grand.pid")
+			cmd := exec.Command(bin, "--cwd", worktree, "--home", home, "exec", "--", "node", "tree.js", pidFile)
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			grand := readPID(t, pidFile)
+			target := cmd.Process.Pid
+			if tc.signal == syscall.SIGKILL {
+				target = -target
+			}
+			if err := syscall.Kill(target, tc.signal); err != nil {
+				t.Fatal(err)
+			}
+			var exit *exec.ExitError
+			if err := cmd.Wait(); !errors.As(err, &exit) || exit.ExitCode() != tc.exit {
+				t.Fatalf("exec ended with %v, want exit %d", err, tc.exit)
+			}
+			waitGone(t, grand)
+		})
+	}
+}
+
+// Task intent: a new daemon stops the services a killed daemon left running.
+func TestDaemonStartStopsOrphanedServices(t *testing.T) {
+	bin, _, worktree, home := execRepo(t)
+	mustWriteFile(t, filepath.Join(worktree, "services", "api", "server.js"),
+		`require("http").createServer((q, r) => r.end("ok")).listen(+process.env.PORT, "127.0.0.1")`)
+	code, out, errOut := runCLI(t, bin, worktree, home, "up", "--json")
+	var up struct {
+		Services []struct{ PID int }
+	}
+	if err := json.Unmarshal([]byte(out), &up); code != 0 || err != nil || len(up.Services) != 1 {
+		t.Fatalf("up: exit %d, %v\n%s\n%s", code, err, out, errOut)
+	}
+	orphan := up.Services[0].PID
+	t.Cleanup(func() { _ = syscall.Kill(-orphan, syscall.SIGKILL) })
+	meta, err := daemon.ReadMeta(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proc, err := os.FindProcess(meta.PID)
+	if err == nil {
+		err = proc.Kill()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitGone(t, meta.PID)
+	if err := syscall.Kill(orphan, 0); err != nil {
+		t.Fatalf("service ended with its daemon, so this proves nothing: %v", err)
+	}
+
+	if code, out, errOut := runCLI(t, bin, worktree, home, "hydrate", "--json"); code != 0 {
+		t.Fatalf("hydrate: %s\n%s", out, errOut)
+	}
+	waitGone(t, orphan)
+}

@@ -284,23 +284,18 @@ func (m *Manager) startServiceWithRetry(
 	return ServiceStatus{}, lastErr
 }
 
-func (m *Manager) launchAndProbe(
-	ctx context.Context,
-	grp *worktreeGroup,
-	opts StartOptions,
-	name string,
-	svcCfg config.ServiceConfig,
-	port int,
-	origin string,
-	serviceOrigins map[string]string,
-) (ServiceStatus, bool, error) {
-	vars := make(map[string]string, len(opts.BaseEnv)+16)
-	for k, v := range opts.BaseEnv {
+// ServiceEnv is the environment one service runs with, over base. A port of
+// zero leaves PORT as base has it.
+func ServiceEnv(base map[string]string, svcCfg config.ServiceConfig, name, slug string, port int, origin string, serviceOrigins map[string]string) map[string]string {
+	vars := make(map[string]string, len(base)+16)
+	for k, v := range base {
 		vars[k] = v
 	}
-	vars["PORT"] = fmt.Sprintf("%d", port)
+	if port > 0 {
+		vars["PORT"] = fmt.Sprintf("%d", port)
+	}
 	vars["ORIGIN"] = origin
-	vars["WORKTREE_SLUG"] = opts.Slug
+	vars["WORKTREE_SLUG"] = slug
 	vars["ARBOVEIL_SERVICE"] = name
 	vars["ARBOVEIL_ORIGIN"] = origin
 	vars["ARBOVEIL_SERVICE_ORIGIN"] = serviceOrigins[name]
@@ -311,18 +306,34 @@ func (m *Manager) launchAndProbe(
 	for k, v := range svcCfg.Env {
 		vars[k] = envfile.Interpolate(v, vars, nil)
 	}
+	return vars
+}
 
+// ServiceDir is the working directory a service runs in.
+func ServiceDir(root string, svcCfg config.ServiceConfig) string {
+	switch {
+	case svcCfg.Cwd == "":
+		return root
+	case filepath.IsAbs(svcCfg.Cwd):
+		return svcCfg.Cwd
+	}
+	return filepath.Join(root, filepath.FromSlash(svcCfg.Cwd))
+}
+
+func (m *Manager) launchAndProbe(
+	ctx context.Context,
+	grp *worktreeGroup,
+	opts StartOptions,
+	name string,
+	svcCfg config.ServiceConfig,
+	port int,
+	origin string,
+	serviceOrigins map[string]string,
+) (ServiceStatus, bool, error) {
+	vars := ServiceEnv(opts.BaseEnv, svcCfg, name, opts.Slug, port, origin, serviceOrigins)
 	expandedCmd := envfile.Interpolate(svcCfg.Cmd, vars, nil)
 	expandedReady := envfile.Interpolate(svcCfg.Ready, vars, nil)
-
-	workDir := opts.WorktreePath
-	if svcCfg.Cwd != "" {
-		if filepath.IsAbs(svcCfg.Cwd) {
-			workDir = svcCfg.Cwd
-		} else {
-			workDir = filepath.Join(opts.WorktreePath, filepath.FromSlash(svcCfg.Cwd))
-		}
-	}
+	workDir := ServiceDir(opts.WorktreePath, svcCfg)
 
 	// Build child environment: inherit current OS env, then overlay worktree .env + service vars.
 	envMap := make(map[string]string)

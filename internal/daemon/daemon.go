@@ -140,6 +140,20 @@ func Start(opts Options) (*Daemon, error) {
 		return nil, err
 	}
 
+	// Read before anything below deletes the rows that name them.
+	prior, err := store.ListServices("")
+	if err != nil {
+		_ = store.Close()
+		return nil, err
+	}
+	orphans := make([]supervisor.Orphan, 0, len(prior))
+	for _, s := range prior {
+		orphans = append(orphans, supervisor.Orphan{PID: s.PID, StartedAt: s.StartedAt})
+	}
+	if err := supervisor.ReapOrphans(orphans); err != nil {
+		fmt.Fprintf(os.Stderr, "arboveil: could not stop every orphaned service: %v\n", err)
+	}
+
 	masker := redact.NewMasker()
 	sinkMgr := sink.NewManager(masker)
 	supMgr := supervisor.NewManager(masker)
@@ -215,6 +229,7 @@ func Start(opts Options) (*Daemon, error) {
 	mux.HandleFunc("/db/reset", d.requireAuth(d.handleReset))
 	mux.HandleFunc("/redis/flush", d.requireAuth(d.handleRedisFlush))
 	mux.HandleFunc("/hydrate", d.requireAuth(d.handleHydrate))
+	mux.HandleFunc("/hydrate/env", d.requireAuth(d.handleHydratedEnv))
 	mux.HandleFunc("/worktree/down", d.requireAuth(d.handleDown))
 	mux.HandleFunc("/worktree/clean", d.requireAuth(d.handleClean))
 	mux.HandleFunc("/worktree/logs", d.requireAuth(d.handleLogs))

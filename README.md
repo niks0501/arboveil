@@ -259,10 +259,27 @@ If the first setup fails after Arboveil records the database lease, retry with t
 - `up --json` reports `reused: true` when it reuses a running stack with the same configuration and environment. Use `up --restart` after changing application code that does not hot-reload. Independent services start together; each dependency wave waits for readiness. Windows launches plain executables directly, retaining the shell for scripts and shell operators.
 - `status --json` returns the current lease, services, origins, database, up to five recent 5xx traces with matching stderr, unread inbox count and `browser_profile_dir` without starting application services. Pass this directory to the browser as its user data directory. Close the browser before `clean`: the profile is temporary and lives under `.arboveil`.
 - `ls --json` reconciles orphaned worktrees and fetches service status in one request. It returns the last completed Git dirty and merged checks immediately and, after responding, refreshes snapshots older than one second in the background, one Git process at a time. If a branch has not been checked, `git_checked_at` is absent and the flags are not yet known. Use `ls --refresh` to wait for a new check before acting on branch state.
-- `gc --deps --keep 3` retains the three most recently used **unused** pools and all live pools. Without `--keep`, it removes all unused pools. Background cleanup removes unused pools after 30 days and evicts the oldest unused pools when total size exceeds 5 GB. `clean` removes only the current lease and its managed resources. The daemon alone writes `state.db`, restores SMTP port reservations on startup (or assigns a new port if occupied) and can exit after inactivity when no running or sleeping previews or exec children remain and no unread captures remain. Captures reset the idle timer; listing the inbox marks its messages read, allowing it to exit after inactivity.
+- `gc --deps --keep 3` retains the three most recently used **unused** pools and all live pools. Without `--keep`, it removes all unused pools. Background cleanup removes unused pools after 30 days and evicts the oldest unused pools when total size exceeds 5 GB. `clean` removes only the current lease and its managed resources. On macOS and Linux a starting daemon first stops service process groups that a killed daemon left behind, matching each process ID against its recorded start time. The daemon alone writes `state.db`, restores SMTP port reservations on startup (or assigns a new port if occupied) and can exit after inactivity when no running or sleeping previews or exec children remain and no unread captures remain. Captures reset the idle timer; listing the inbox marks its messages read, allowing it to exit after inactivity.
 - Switching branches in a database-backed worktree replaces its old isolated copy after verifying the original target. Local changes in that old copy do not carry over.
 - Keep database credentials in the main checkout's env files. Cleanup records the server identity and env source, not passwords. If an explicit DSN disappears with the configuration or the server no longer matches, restore the original settings so cleanup can retry safely.
 - `doctor --json` exits 1 for failures, including invalid hook JSON, broken junction writes and unreachable configured databases. Wildcard DNS can differ between the browser and OS, so a failed OS lookup is a warning.
+
+### Running commands in a worktree
+
+`arboveil exec [flags] -- <command>` hydrates the worktree if needed, then runs the command with its isolated environment, including `ARBOVEIL_BROWSER_PROFILE_DIR`. The command starts in your current directory when that is inside the worktree, and at the worktree root otherwise. Its exit code is returned unchanged; on macOS and Linux a command ended by a signal returns 128 plus the signal number.
+
+| Flag | Effect |
+| --- | --- |
+| `--timeout <duration>` | Stop the command and everything it started after `90s`, `5m` and so on. Exits 124 (`EXEC_TIMEOUT` in JSON). |
+| `--service <name>` | Run in that service's directory with its configured environment. |
+| `--port` | Set `PORT` to a currently unused loopback port. |
+| `--no-hydrate` | Never install, migrate or run hooks. Fails with `NOT_HYDRATED` unless an earlier hydration of this branch completed. |
+| `--max-output-bytes <n>` | With `--json`, keep at most `n` bytes of each stream (default 32768), half from the start and half from the end. |
+| `--full-output` | With `--json`, keep everything. |
+
+JSON output reports `stdout_truncated`, `stderr_truncated`, `stdout_total_bytes` and `stderr_total_bytes`. A truncated stream carries a `[... output truncated ...]` line, which is not counted toward the limit.
+
+A timeout, Ctrl+C or SIGTERM stops the whole process tree, so test runners do not leave browsers or workers behind. Processes a command leaves running after it finishes normally are not touched. On macOS and Linux, a command run from a terminal without `--timeout` stays in the terminal's process group so it can prompt and be suspended.
 
 ### Troubleshooting parallel previews
 

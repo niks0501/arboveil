@@ -2,8 +2,10 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -66,6 +68,11 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 	proxyPort := d.meta.ProxyPort
 	rec, err := d.register(ctx, wt, cfg, mainEnv)
 	if err != nil {
+		return nil, err
+	}
+
+	// A hydration that fails part way must not count as hydrated.
+	if err := d.store.SetHydrated(wt.WorktreePath, false); err != nil {
 		return nil, err
 	}
 
@@ -197,25 +204,7 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		}
 		d.standbys.Refill(d.gitContext, opts)
 	}
-	wtEnv["ORIGIN"] = origin
-	wtEnv["ARBOVEIL_ORIGIN"] = origin
-	wtEnv["ARBOVEIL_INBOX_URL"] = inboxURL
-	wtEnv["ARBOVEIL_WEBHOOK_URL"] = webhookURL
-	wtEnv["ARBOVEIL_WORKTREE"] = wt.Slug
-	if rec.SMTPPort > 0 {
-		wtEnv["MAIL_HOST"] = "127.0.0.1"
-		wtEnv["MAIL_PORT"] = strconv.Itoa(rec.SMTPPort)
-	}
-	if cfg.Guard.RedisIsolate && rec.RedisDB > 0 && envfile.LeaseServes(wtEnv, rec.RedisEndpoint) {
-		wtEnv["REDIS_DB"] = strconv.Itoa(rec.RedisDB)
-	}
-	// No env file may carry the prefix, and it is all that separates this worktree.
-	if _, set := wtEnv["REDIS_PREFIX"]; !set && !wt.IsMain && cfg.Guard.RedisIsolate && rec.RedisMode == "prefix" {
-		wtEnv["REDIS_PREFIX"] = envfile.RedisPrefix(wt.Slug)
-	}
-	if dbRes.EnvValue != "" && cfg.Database.EnvKey != "" {
-		wtEnv[cfg.Database.EnvKey] = dbRes.EnvValue
-	}
+	overlayEnv(wtEnv, cfg, wt, rec, origin, inboxURL, webhookURL, dbRes.EnvValue)
 
 	for _, hook := range cfg.Hooks.PostHydrate {
 		if err := shell.RunWithEnv(wt.WorktreePath, hook, wtEnv, callerEnv); err != nil {
@@ -223,8 +212,11 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		}
 	}
 
-	profile := filepath.Join(wt.WorktreePath, ".arboveil", "browser-profile")
+	profile := browserProfile(wt)
 	if err = os.MkdirAll(profile, 0700); err != nil {
+		return nil, err
+	}
+	if err := d.store.SetHydrated(wt.WorktreePath, true); err != nil {
 		return nil, err
 	}
 	return &Hydration{
@@ -248,6 +240,88 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		MergedEnv:         wtEnv,
 		BrowserProfileDir: profile,
 	}, nil
+}
+
+// overlayEnv adds what Arboveil derives for a worktree over its env files.
+func overlayEnv(env map[string]string, cfg *config.Config, wt *gitwt.Info, rec *state.WorktreeRecord, origin, inboxURL, webhookURL, dbValue string) {
+	env["ORIGIN"] = origin
+	env["ARBOVEIL_ORIGIN"] = origin
+	env["ARBOVEIL_INBOX_URL"] = inboxURL
+	env["ARBOVEIL_WEBHOOK_URL"] = webhookURL
+	env["ARBOVEIL_WORKTREE"] = wt.Slug
+	env["ARBOVEIL_BROWSER_PROFILE_DIR"] = browserProfile(wt)
+	if rec.SMTPPort > 0 {
+		env["MAIL_HOST"] = "127.0.0.1"
+		env["MAIL_PORT"] = strconv.Itoa(rec.SMTPPort)
+	}
+	if cfg.Guard.RedisIsolate && rec.RedisDB > 0 && envfile.LeaseServes(env, rec.RedisEndpoint) {
+		env["REDIS_DB"] = strconv.Itoa(rec.RedisDB)
+	}
+	// No env file may carry the prefix, and it is all that separates this worktree.
+	if _, set := env["REDIS_PREFIX"]; !set && !wt.IsMain && cfg.Guard.RedisIsolate && rec.RedisMode == "prefix" {
+		env["REDIS_PREFIX"] = envfile.RedisPrefix(wt.Slug)
+	}
+	if dbValue != "" && cfg.Database.EnvKey != "" {
+		env[cfg.Database.EnvKey] = dbValue
+	}
+}
+
+func browserProfile(wt *gitwt.Info) string {
+	return filepath.Join(wt.WorktreePath, ".arboveil", "browser-profile")
+}
+
+// handleHydratedEnv rebuilds a hydrated worktree's environment without
+// installing, migrating, rewriting files or running hooks. It has its own route
+// so an older daemon refuses the request instead of hydrating.
+func (d *Daemon) handleHydratedEnv(w http.ResponseWriter, r *http.Request) {
+	var req hydrateRequest
+	if json.NewDecoder(r.Body).Decode(&req) != nil || req.Worktree == nil || req.Config == nil {
+		http.Error(w, "invalid hydration", 400)
+		return
+	}
+	s := d.session(req.Worktree.WorktreePath)
+	s.Lock()
+	defer s.Unlock()
+	h, err := d.hydratedEnv(req.Worktree, req.Config)
+	if err != nil {
+		d.failure(w, err)
+		return
+	}
+	writeJSON(w, 200, h)
+}
+
+func (d *Daemon) hydratedEnv(wt *gitwt.Info, cfg *config.Config) (*Hydration, error) {
+	rec, err := d.store.GetWorktree(wt.WorktreePath)
+	if err != nil {
+		return nil, err
+	}
+	done, err := d.store.Hydrated(wt.WorktreePath)
+	if err != nil {
+		return nil, err
+	}
+	if !done || rec == nil || rec.Slug != wt.Slug || rec.Project != cfg.Project || rec.Branch != wt.Branch || config.DatabaseMode(rec.DBMode) != cfg.Database.Mode {
+		return nil, aperr.New("NOT_HYDRATED", "this worktree has not been hydrated for its current branch and settings", "arboveil hydrate --json")
+	}
+	mainEnv, err := envfile.LoadTracked(wt.MainRepoPath, cfg.Env.Files, d.masker, &fileinput.Snapshot{})
+	if err != nil {
+		return nil, fmt.Errorf("read main environment: %w", err)
+	}
+	env, err := envfile.LoadTracked(wt.WorktreePath, cfg.Env.Files, d.masker, &fileinput.Snapshot{})
+	if err != nil {
+		return nil, fmt.Errorf("read worktree environment: %w", err)
+	}
+	opts := db.Options{MainRepoRoot: wt.MainRepoPath, WorktreeRoot: wt.WorktreePath, Project: cfg.Project, Slug: wt.Slug, Config: cfg.Database, MainEnv: mainEnv, WorktreeEnv: env}
+	if !wt.IsMain && cfg.Database.Mode == "mysql" && rec.DBName != "" {
+		if err := d.restoreLease(&opts, *rec); err != nil {
+			return nil, err
+		}
+	}
+	_, _, dbValue := db.ResolveTarget(opts)
+	port := d.meta.ProxyPort
+	origin := fmt.Sprintf("http://%s.%s.localhost:%d", wt.Slug, cfg.Project, port)
+	inboxURL := fmt.Sprintf("http://inbox.%s.%s.localhost:%d", wt.Slug, cfg.Project, port)
+	overlayEnv(env, cfg, wt, rec, origin, inboxURL, proxy.LoopbackWebhookURL(port, cfg.Project, wt.Slug), dbValue)
+	return &Hydration{Worktree: wt, ProxyPort: port, Origin: origin, SMTPPort: rec.SMTPPort, RedisDB: rec.RedisDB, RedisMode: rec.RedisMode, RedisEndpoint: rec.RedisEndpoint, WorktreeSlot: rec.WorktreeSlot, Database: &db.Result{}, MergedEnv: env, BrowserProfileDir: browserProfile(wt)}, nil
 }
 
 // retireConsumers stops what still runs against a worktree's current lease.

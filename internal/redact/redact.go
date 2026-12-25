@@ -144,6 +144,16 @@ func (m *Masker) AddEnv(key, val string) {
 	}
 }
 
+// LongestSecret is the length in bytes of the longest registered secret.
+func (m *Masker) LongestSecret() int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if len(m.sorted) == 0 {
+		return 0
+	}
+	return len(m.sorted[0])
+}
+
 // Scrub replaces all registered secrets and recognized live-key patterns in text with [REDACTED].
 func (m *Masker) Scrub(text string) string {
 	if text == "" {

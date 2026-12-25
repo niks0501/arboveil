@@ -127,6 +127,8 @@ func (s *session) remember(h *Hydration, content *fileinput.Snapshot) {
 type HydrateOptions struct {
 	Fresh, Restart, Exec, Detach bool
 	TimeoutSec                   int
+	// NoHydrate reuses an earlier hydration and fails with NOT_HYDRATED without one.
+	NoHydrate bool
 }
 type hydrateRequest struct {
 	Worktree  *gitwt.Info
@@ -222,7 +224,11 @@ func Hydrate(ctx context.Context, home string, wt *gitwt.Info, cfg *config.Confi
 	if len(cfg.Hooks.PostHydrate) > 0 || cfg.Database.MigrateCmd != "" || len(cfg.Deps.Paths) > 0 && cfg.Deps.Strategy != "none" {
 		req.CallerEnv = os.Environ()
 	}
-	e := request(ctx, home, cfg.Proxy.Port, "/hydrate", req, &out)
+	route := "/hydrate"
+	if opts.NoHydrate {
+		route = "/hydrate/env"
+	}
+	e := request(ctx, home, cfg.Proxy.Port, route, req, &out)
 	if e == nil && out.Worktree == nil {
 		return nil, fmt.Errorf("invalid hydrate response")
 	}

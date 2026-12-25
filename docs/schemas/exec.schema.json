@@ -7,20 +7,24 @@
     {
       "type": "object",
       "additionalProperties": false,
-      "required": ["ok", "exit_code", "worktree", "origin", "stdout", "stderr"],
+      "required": ["ok", "exit_code", "worktree", "origin", "stdout", "stderr", "stdout_truncated", "stderr_truncated", "stdout_total_bytes", "stderr_total_bytes"],
       "properties": {
         "ok": { "type": "boolean", "const": true },
         "exit_code": { "type": "integer", "const": 0 },
         "worktree": { "type": "string" },
         "origin": { "type": "string" },
         "stdout": { "type": "string" },
-        "stderr": { "type": "string" }
+        "stderr": { "type": "string" },
+        "stdout_truncated": { "type": "boolean" },
+        "stderr_truncated": { "type": "boolean" },
+        "stdout_total_bytes": { "type": "integer", "minimum": 0 },
+        "stderr_total_bytes": { "type": "integer", "minimum": 0 }
       }
     },
     {
       "type": "object",
       "additionalProperties": false,
-      "required": ["ok", "exit_code", "worktree", "origin", "stdout", "stderr", "code", "reason", "fix_command"],
+      "required": ["ok", "exit_code", "worktree", "origin", "stdout", "stderr", "stdout_truncated", "stderr_truncated", "stdout_total_bytes", "stderr_total_bytes", "code", "reason", "fix_command"],
       "properties": {
         "ok": { "type": "boolean", "const": false },
         "exit_code": { "type": "integer", "not": { "const": 0 } },
@@ -28,6 +32,10 @@
         "origin": { "type": "string" },
         "stdout": { "type": "string" },
         "stderr": { "type": "string" },
+        "stdout_truncated": { "type": "boolean" },
+        "stderr_truncated": { "type": "boolean" },
+        "stdout_total_bytes": { "type": "integer", "minimum": 0 },
+        "stderr_total_bytes": { "type": "integer", "minimum": 0 },
         "code": { "type": "string", "minLength": 1 },
         "reason": { "type": "string" },
         "fix_command": { "type": "string" }

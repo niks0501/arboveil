@@ -80,6 +80,7 @@ CREATE TABLE IF NOT EXISTS worktrees (
 
 CREATE TABLE IF NOT EXISTS pool_access(name TEXT PRIMARY KEY,last_used INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS pool_links(worktree_path TEXT NOT NULL REFERENCES worktrees(worktree_path) ON DELETE CASCADE,name TEXT NOT NULL,PRIMARY KEY(worktree_path,name));
+CREATE TABLE IF NOT EXISTS hydrations(worktree_path TEXT PRIMARY KEY REFERENCES worktrees(worktree_path) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS cleanup_sources(worktree_path TEXT PRIMARY KEY REFERENCES worktrees(worktree_path) ON DELETE CASCADE,source TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_worktrees_project_slug ON worktrees(project, slug);
 
@@ -554,6 +555,23 @@ func (s *Store) ListServices(worktreePath string) ([]ServiceRecord, error) {
 func (s *Store) DeleteServices(worktreePath string) error {
 	_, err := s.db.Exec(`DELETE FROM services WHERE worktree_path = ?`, gitwt.NormalizePath(worktreePath))
 	return err
+}
+
+// SetHydrated records whether the last hydration of a worktree completed.
+func (s *Store) SetHydrated(worktreePath string, done bool) error {
+	query := `DELETE FROM hydrations WHERE worktree_path = ?`
+	if done {
+		query = `INSERT OR IGNORE INTO hydrations VALUES (?)`
+	}
+	_, err := s.db.Exec(query, gitwt.NormalizePath(worktreePath))
+	return err
+}
+
+// Hydrated reports whether the last hydration of a worktree completed.
+func (s *Store) Hydrated(worktreePath string) (bool, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM hydrations WHERE worktree_path = ?`, gitwt.NormalizePath(worktreePath)).Scan(&n)
+	return n > 0, err
 }
 
 // CleanupSource records how to reload credentials, never the credentials themselves.

@@ -1,0 +1,344 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"net"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/niks0501/arboveil/internal/aperr"
+	"github.com/niks0501/arboveil/internal/daemon"
+	"github.com/niks0501/arboveil/internal/supervisor"
+)
+
+const execUsage = "arboveil exec [--timeout <duration>] [--service <name>] [--port] [--no-hydrate] [--max-output-bytes <n> | --full-output] -- <command> [args...]"
+
+// timeoutExitCode matches timeout(1).
+const timeoutExitCode = 124
+
+const (
+	// signalGrace is how long a command has to leave after a forwarded signal.
+	signalGrace = 2 * time.Second
+	// drainGrace bounds the wait for output a process outside the tree holds open.
+	drainGrace = 3 * time.Second
+)
+
+type execOptions struct {
+	command   []string
+	service   string
+	timeout   time.Duration
+	port      bool
+	noHydrate bool
+	maxOutput int
+}
+
+// parseExec reads exec's own flags, which end at "--" or at the first word that
+// is not one of them.
+func parseExec(args []string) (execOptions, error) {
+	o := execOptions{maxOutput: defaultMaxOutputBytes}
+	invalid := func(format string, a ...any) error {
+		return aperr.New("INVALID_FLAG", fmt.Sprintf(format, a...), execUsage)
+	}
+	separated := false
+	for _, a := range args {
+		if a == "--" {
+			separated = true
+			break
+		}
+	}
+	i := 0
+	for ; i < len(args); i++ {
+		if args[i] == "--" {
+			i++
+			break
+		}
+		name, value, inline := strings.Cut(args[i], "=")
+		switch name {
+		case "--port":
+			o.port = true
+		case "--no-hydrate":
+			o.noHydrate = true
+		case "--full-output":
+			o.maxOutput = math.MaxInt32
+		case "--timeout", "--service", "--max-output-bytes":
+			if !inline {
+				if i+1 >= len(args) || args[i+1] == "--" {
+					return o, invalid("%s requires a value", name)
+				}
+				i++
+				value = args[i]
+			}
+			switch name {
+			case "--service":
+				o.service = value
+			case "--timeout":
+				d, err := time.ParseDuration(value)
+				if n, e := strconv.Atoi(value); e == nil {
+					d, err = time.Duration(n)*time.Second, nil
+				}
+				if err != nil || d <= 0 {
+					return o, invalid("--timeout needs a positive duration such as 90s or 5m, not %q", value)
+				}
+				o.timeout = d
+			default:
+				n, err := strconv.Atoi(value)
+				if err != nil || n <= 0 {
+					return o, invalid("--max-output-bytes needs a positive number, not %q", value)
+				}
+				o.maxOutput = n
+			}
+		default:
+			if separated {
+				return o, invalid("unknown exec flag %q", args[i])
+			}
+			o.command = args[i:]
+			return o, nil
+		}
+	}
+	o.command = args[i:]
+	return o, nil
+}
+
+// execDir keeps the caller's directory when it is inside the worktree.
+func execDir(cwd, root string) string {
+	resolve := func(p string) string {
+		if abs, err := filepath.Abs(p); err == nil {
+			p = abs
+		}
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			p = real
+		}
+		return p
+	}
+	dir := resolve(cwd)
+	rel, err := filepath.Rel(resolve(root), dir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return root
+	}
+	return dir
+}
+
+func freeLoopbackPort() (int, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port, nil
+}
+
+func (r *Runner) cmdExec(ctx context.Context, args []string) error {
+	o, err := parseExec(args)
+	if err != nil {
+		return err
+	}
+	if len(o.command) == 0 {
+		return aperr.New("EXEC_MISSING_COMMAND", "no command provided to exec", execUsage)
+	}
+	out, err := r.performHydrate(ctx, daemon.HydrateOptions{Exec: true, NoHydrate: o.noHydrate})
+	if err != nil {
+		return err
+	}
+
+	envMap := map[string]string{}
+	for _, kv := range os.Environ() {
+		if idx := strings.IndexByte(kv, '='); idx > 0 {
+			envMap[kv[:idx]] = kv[idx+1:]
+		}
+	}
+	for k, v := range out.MergedEnv {
+		envMap[k] = v
+	}
+	port := 0
+	if o.port {
+		if port, err = freeLoopbackPort(); err != nil {
+			return aperr.Wrap(err, "EPHEMERAL_PORT_FAILED", err.Error(), "retry the command")
+		}
+		envMap["PORT"] = strconv.Itoa(port)
+	}
+	dir := execDir(r.Cwd, out.Worktree.WorktreePath)
+	if o.service != "" {
+		svc, ok := out.Config.Services[o.service]
+		if !ok {
+			names := make([]string, 0, len(out.Config.Services))
+			for name := range out.Config.Services {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			return aperr.New("UNKNOWN_SERVICE", fmt.Sprintf("no service %q; configured: %s", o.service, strings.Join(names, ", ")), execUsage)
+		}
+		origins := map[string]string{}
+		for name := range out.Config.Services {
+			origins[name] = fmt.Sprintf("http://%s.%s.%s.localhost:%d", name, out.Worktree.Slug, out.Config.Project, out.ProxyPort)
+		}
+		envMap = supervisor.ServiceEnv(envMap, svc, o.service, out.Worktree.Slug, port, out.Origin, origins)
+		for k := range svc.Env {
+			r.Masker.AddEnv(k, envMap[k])
+		}
+		dir = supervisor.ServiceDir(out.Worktree.WorktreePath, svc)
+	}
+
+	hold, err := daemon.HoldExec(ctx, r.HomeDir)
+	if err != nil {
+		return err
+	}
+	defer hold.Close()
+
+	cmd := exec.Command(o.command[0], o.command[1:]...)
+	cmd.Dir = dir
+	for k, v := range envMap {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	var stdout, stderr *capture
+	if r.JSONOut {
+		stdout = newCapture(o.maxOutput, r.Masker.LongestSecret())
+		stderr = newCapture(o.maxOutput, r.Masker.LongestSecret())
+		cmd.Stdout, cmd.Stderr = stdout, stderr
+	} else {
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = r.Stdin, r.Stdout, r.Stderr
+	}
+
+	res, err := runTree(cmd, o.timeout)
+	if err != nil {
+		return aperr.Wrap(err, "EXEC_FAILED", err.Error(), strings.Join(o.command, " "))
+	}
+	code, reason := res.code, fmt.Sprintf("command exited with code %d", res.code)
+	errCode, fix := "EXEC_NONZERO_EXIT", "inspect stderr in this JSON output"
+	switch {
+	case res.timedOut:
+		errCode, fix = "EXEC_TIMEOUT", "raise --timeout or make the command finish sooner"
+		reason = fmt.Sprintf("command exceeded --timeout %s; its process tree was stopped", o.timeout)
+	case res.interrupted && code != 0:
+		errCode, fix = "EXEC_INTERRUPTED", "run the command again"
+		reason = fmt.Sprintf("command was interrupted and exited with code %d", code)
+	}
+
+	if !r.JSONOut {
+		if res.timedOut {
+			fmt.Fprintf(r.Stderr, "error [%s]: %s\n", errCode, reason)
+		}
+		if code != 0 {
+			return silentExitError{code: code}
+		}
+		return nil
+	}
+	outText, outCut, outTotal := stdout.result(r.Masker)
+	errText, errCut, errTotal := stderr.result(r.Masker)
+	payload := map[string]any{
+		"ok":                 code == 0,
+		"exit_code":          code,
+		"worktree":           out.Worktree.Slug,
+		"origin":             out.Origin,
+		"stdout":             outText,
+		"stderr":             errText,
+		"stdout_truncated":   outCut,
+		"stderr_truncated":   errCut,
+		"stdout_total_bytes": outTotal,
+		"stderr_total_bytes": errTotal,
+	}
+	if code != 0 {
+		payload["code"], payload["reason"], payload["fix_command"] = errCode, reason, fix
+	}
+	r.emitJSON(payload)
+	if code != 0 {
+		return silentExitError{code: code}
+	}
+	return nil
+}
+
+type execResult struct {
+	code                  int
+	timedOut, interrupted bool
+}
+
+// runTree runs cmd to completion, stopping its whole process tree on a timeout
+// or a signal. An error means the command did not run.
+func runTree(cmd *exec.Cmd, timeout time.Duration) (execResult, error) {
+	var res execResult
+	signals := make(chan os.Signal, 2)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(signals)
+
+	// A terminal user keeps job control and prompts; a timeout needs a tree that
+	// can be stopped as one.
+	interactive := supervisor.Interactive(cmd.Stdin) && timeout == 0
+	tree, err := supervisor.StartTree(cmd, !interactive)
+	if err != nil {
+		return res, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+
+	var expired, grace, abandon <-chan time.Time
+	if timeout > 0 {
+		expired = time.After(timeout)
+	}
+	var stopSignal os.Signal
+	forced := false
+	kill := func() {
+		forced = true
+		if err := tree.Kill(); err != nil {
+			fmt.Fprintf(os.Stderr, "arboveil: could not stop every process: %v\n", err)
+		}
+		expired, grace, abandon = nil, nil, time.After(drainGrace)
+	}
+wait:
+	for {
+		select {
+		case err = <-done:
+			var exit *exec.ExitError
+			if err != nil && !errors.As(err, &exit) {
+				tree.Release()
+				return res, err
+			}
+			res.code = supervisor.ExitCode(cmd.ProcessState)
+			break wait
+		case <-abandon:
+			break wait
+		case <-expired:
+			res.timedOut = true
+			kill()
+		case sig := <-signals:
+			// The terminal has already sent Ctrl+C to the whole tree.
+			if interactive && sig == os.Interrupt {
+				continue
+			}
+			res.interrupted, stopSignal = true, sig
+			if interactive || grace != nil {
+				kill()
+			} else if !forced {
+				tree.Signal(sig)
+				grace = time.After(signalGrace)
+			}
+		case <-grace:
+			kill()
+		}
+	}
+
+	switch {
+	case res.timedOut:
+		res.code = timeoutExitCode
+	case res.interrupted && forced:
+		if s, ok := stopSignal.(syscall.Signal); ok {
+			res.code = 128 + int(s)
+		}
+	}
+	switch {
+	case !res.timedOut && !res.interrupted:
+		tree.Release()
+	case !forced:
+		// The command left on its own; its grandchildren may not have.
+		_ = tree.Kill()
+	}
+	return res, nil
+}

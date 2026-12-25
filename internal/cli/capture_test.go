@@ -1,0 +1,31 @@
+package cli
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/niks0501/arboveil/internal/redact"
+)
+
+// Intent: exec --json never prints a registered secret, including one that the
+// output cap cuts in half.
+func TestCaptureRedactsSecretsAtTheCuts(t *testing.T) {
+	const secret = "correct-horse-battery-staple-4471"
+	masker := redact.NewMasker()
+	masker.Add(secret)
+	const limit = 64
+	for offset := range 2 * limit {
+		c := newCapture(limit, masker.LongestSecret())
+		// Small writes, as a pipe delivers them, across both the head and tail cuts.
+		output := strings.Repeat(".", offset) + secret + strings.Repeat(".", 3000) + secret + strings.Repeat(".", offset)
+		for len(output) > 0 {
+			n := min(7, len(output))
+			_, _ = c.Write([]byte(output[:n]))
+			output = output[n:]
+		}
+		got, cut, _ := c.result(masker)
+		if !cut || strings.Contains(got, "correct") || strings.Contains(got, "4471") || strings.Contains(got, "horse") || strings.Contains(got, "staple") {
+			t.Fatalf("offset %d leaked part of the secret: %q", offset, got)
+		}
+	}
+}
