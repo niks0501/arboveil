@@ -631,8 +631,9 @@ func TestPostgresFirstResetShadowAndLeaseServer(t *testing.T) {
 	}
 
 	writeEnv("DATABASE_URL=" + strings.Replace(url, ":"+port+"/", ":1/", 1) + "\n")
-	if _, err := d.provision(t.Context(), wt, cfg, "", false, nil); err == nil {
-		t.Fatal("hydrate accepted another server for the lease")
+	// Nothing listens there, so only the refusal's own words show the lease was checked before connecting.
+	if _, err := d.provision(t.Context(), wt, cfg, "", false, nil); err == nil || !strings.Contains(err.Error(), "original database lease") {
+		t.Fatalf("hydrate with another server for the lease: %v", err)
 	}
 	if src, err := d.store.Source(wt.WorktreePath); err != nil || src.Endpoint != addr {
 		t.Fatalf("lease server = %q, %v", src.Endpoint, err)
