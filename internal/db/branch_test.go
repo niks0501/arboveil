@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -233,31 +235,156 @@ func TestSQLiteFailedBackupKeepsTheClone(t *testing.T) {
 	}
 }
 
-// Intent (guarded resets): a worktree with no lease values yet cannot run migrate_cmd against the main
-// checkout's mail, webhook or Redis service; one that has them, or a project without them, can.
+// Intent (guarded resets): migrate_cmd is never given the main checkout's mail, webhook or Redis
+// service; a reset that only copies data, and a worktree holding its own lease values, are not held up.
 func TestResetEnvRequiresLeaseValues(t *testing.T) {
-	cfg := &config.Config{Database: config.DatabaseConfig{Mode: "sqlite-backup", EnvKey: "DB_DATABASE"},
-		Guard: config.GuardConfig{RedisIsolate: true, MailSink: true, WebhookSink: true}}
+	const hook = "http://127.0.0.1:1355/_arboveil/inbox/shop/feat/webhook"
+	guards := config.GuardConfig{RedisIsolate: true, MailSink: true, WebhookSink: true}
+	mail := map[string]string{"MAIL_HOST": "smtp.internal", "MAIL_PORT": "587"}
+	webhook := map[string]string{"STRIPE_WEBHOOK_SECRET": "x"}
+	redisURL := map[string]string{"REDIS_URL": "redis://127.0.0.1:6379/0"}
+	prefix := envfile.RedisPrefix("feat")
 	for _, tc := range []struct {
 		name           string
 		main, worktree map[string]string
+		copyOnly       bool
 		refused        bool
 	}{
 		{name: "nothing to isolate", main: map[string]string{"APP_NAME": "shop"}},
-		{name: "mail", main: map[string]string{"MAIL_HOST": "smtp.internal", "MAIL_PORT": "587"}, worktree: map[string]string{"MAIL_PORT": "587"}, refused: true},
-		{name: "leased mail", main: map[string]string{"MAIL_HOST": "smtp.internal", "MAIL_PORT": "587"}, worktree: map[string]string{"MAIL_PORT": "2501"}},
-		{name: "webhook", main: map[string]string{"STRIPE_WEBHOOK_SECRET": "x"}, refused: true},
-		{name: "leased webhook", main: map[string]string{"STRIPE_WEBHOOK_SECRET": "x"}, worktree: map[string]string{"ARBOVEIL_WEBHOOK_URL": "http://127.0.0.1:1355/w"}},
+		{name: "mail", main: mail, worktree: mail, refused: true},
+		{name: "another port on the main mail host", main: mail, worktree: map[string]string{"MAIL_HOST": "smtp.internal", "MAIL_PORT": "2501"}, refused: true},
+		{name: "leased mail", main: mail, worktree: map[string]string{"MAIL_HOST": "127.0.0.1", "MAIL_PORT": "2501"}},
+		{name: "a copy alone", main: mail, worktree: mail, copyOnly: true},
+		{name: "webhook", main: webhook, refused: true},
+		{name: "another webhook catcher", main: webhook, worktree: map[string]string{"ARBOVEIL_WEBHOOK_URL": "http://127.0.0.1:1355/w"}, refused: true},
+		{name: "leased webhook", main: webhook, worktree: map[string]string{"ARBOVEIL_WEBHOOK_URL": hook}},
 		{name: "redis", main: map[string]string{"REDIS_HOST": "127.0.0.1"}, refused: true},
-		{name: "leased redis", main: map[string]string{"REDIS_HOST": "127.0.0.1"}, worktree: map[string]string{"CACHE_PREFIX": envfile.RedisPrefix("feat")}},
+		{name: "leased redis", main: map[string]string{"REDIS_HOST": "127.0.0.1"}, worktree: map[string]string{"CACHE_PREFIX": prefix}},
+		{name: "cache prefix over the main Redis URL", main: redisURL, worktree: map[string]string{"REDIS_URL": redisURL["REDIS_URL"], "CACHE_PREFIX": prefix}, refused: true},
+		{name: "cache prefix and another database", main: redisURL, worktree: map[string]string{"REDIS_URL": "redis://127.0.0.1:6379/3", "CACHE_PREFIX": prefix}},
+		{name: "application prefix", main: redisURL, worktree: map[string]string{"REDIS_URL": redisURL["REDIS_URL"], "REDIS_PREFIX": prefix}},
 	} {
-		o := Options{MainRepoRoot: t.TempDir(), WorktreeRoot: t.TempDir(), Slug: "feat", Config: cfg.Database, MainEnv: tc.main, WorktreeEnv: tc.worktree, CallerEnv: []string{}}
-		_, err := ResetEnv(o, cfg, redact.NewMasker())
-		var coded *aperr.Error
-		if tc.refused != (errors.As(err, &coded) && coded.Code == "DB_RESET_NEEDS_HYDRATE") || !tc.refused && err != nil {
+		cfg := &config.Config{Database: config.DatabaseConfig{Mode: "sqlite-backup", EnvKey: "DB_DATABASE", MigrateCmd: "exit 0"}, Guard: guards}
+		if tc.copyOnly {
+			cfg.Database.MigrateCmd = ""
+		}
+		// A claimed spare's database is named by its own slug; its lease values are the worktree's.
+		o := Options{MainRepoRoot: t.TempDir(), WorktreeRoot: t.TempDir(), Slug: "warm_1", Config: cfg.Database, MainEnv: tc.main, WorktreeEnv: tc.worktree, CallerEnv: []string{}}
+		env, err := ResetEnv(o, cfg, "feat", hook, redact.NewMasker())
+		if tc.refused {
+			var coded *aperr.Error
+			if !errors.As(err, &coded) || coded.Code != "DB_RESET_NEEDS_HYDRATE" {
+				t.Errorf("%s: %v", tc.name, err)
+			}
+			continue
+		}
+		if err != nil {
 			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		for key, value := range tc.worktree {
+			if env[key] != value {
+				t.Errorf("%s: migrations are given %s=%q", tc.name, key, env[key])
+			}
 		}
 	}
+}
+
+// Intent (SQLite clones): a database directory linked out of the worktree is refused before anything
+// at the far end of the link is removed.
+func TestSQLiteLinkedDirectoryIsLeftAlone(t *testing.T) {
+	wt, outside := t.TempDir(), t.TempDir()
+	o := Options{MainRepoRoot: t.TempDir(), WorktreeRoot: wt, Project: "shop", Slug: "feat", CallerEnv: []string{},
+		Config:  config.DatabaseConfig{Mode: "sqlite-backup", EnvKey: "DB_DATABASE", MigrateCmd: "exit 0", TemplateSource: "migrate"},
+		MainEnv: map[string]string{}}
+	link := filepath.Join(wt, ".arboveil", "db")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Windows lets any account make a junction, but not a symbolic link.
+	if runtime.GOOS == "windows" {
+		if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, outside).CombinedOutput(); err != nil {
+			t.Fatalf("mklink: %v %s", err, out)
+		}
+	} else if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, outside, "feat.sqlite", "someone else's")
+	for _, reset := range []bool{false, true} {
+		_, err := Provision(context.Background(), o, reset)
+		requireCode(t, err, "SQLITE_PATH_REDIRECTED")
+	}
+	if body, err := os.ReadFile(filepath.Join(outside, "feat.sqlite")); err != nil || string(body) != "someone else's" {
+		t.Fatalf("the file behind the link = %q, %v", body, err)
+	}
+}
+
+// Intent (PostgreSQL ownership): a database put at a worktree's name while migrate_cmd runs is left as
+// it is, whether the reset rebuilds from migrations or from the main database.
+func TestPostgresReplacementDuringMigrationIsLeft(t *testing.T) {
+	for _, source := range []string{"migrate", "base"} {
+		t.Run(source, func(t *testing.T) {
+			admin, o := disposablePostgres(t)
+			ctx, base := context.Background(), o.MainEnv["DB_DATABASE"]
+			o.Ledger, o.Slug, o.CallerEnv = memoryLedger{}, "feat", []string{}
+			o.Config.TemplateSource, o.Config.MigrateCmd = source, "exit 0"
+			wtDB := SanitizeDBName(base, o.Slug)
+			execSQL(t, admin, `CREATE DATABASE "`+base+`"`)
+			t.Cleanup(func() {
+				rows, err := admin.Query(`SELECT datname FROM pg_database WHERE datname LIKE $1`, base+"%")
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				var names []string
+				for rows.Next() {
+					var name string
+					if err := rows.Scan(&name); err != nil {
+						t.Error(err)
+					}
+					names = append(names, name)
+				}
+				rows.Close()
+				for _, name := range names {
+					if _, err := admin.Exec(`DROP DATABASE IF EXISTS "` + name + `" WITH (FORCE)`); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+			if _, err := Provision(ctx, o, false); err != nil {
+				t.Fatal(err)
+			}
+			identity := func() (oid string) {
+				t.Helper()
+				if err := admin.QueryRow(`SELECT oid::text FROM pg_database WHERE datname = $1`, wtDB).Scan(&oid); err != nil {
+					t.Fatal(err)
+				}
+				return oid
+			}
+			made := identity()
+			// A changed migration makes the reset build again, and the build replaces the clone.
+			writeFile(t, o.WorktreeRoot, "database/migrations/2.sql", "two")
+			o.Config.MigrateCmd = `"` + os.Args[0] + `" -test.run=TestReplaceDatabaseHelper`
+			o.CallerEnv = append(os.Environ(), "ARBOVEIL_HELPER_REPLACE="+wtDB, "ARBOVEIL_HELPER_PORT="+o.MainEnv["DB_PORT"])
+			_, err := Provision(ctx, o, true)
+			requireCode(t, err, "DB_NOT_OWNED")
+			if identity() == made {
+				t.Fatal("the helper did not replace the clone")
+			}
+		})
+	}
+}
+
+// TestReplaceDatabaseHelper is the migrate_cmd of a reset during which someone else recreates the
+// clone.
+func TestReplaceDatabaseHelper(t *testing.T) {
+	name := os.Getenv("ARBOVEIL_HELPER_REPLACE")
+	if name == "" {
+		return
+	}
+	admin := openDB(t, "pgx", "postgres://postgres@127.0.0.1:"+os.Getenv("ARBOVEIL_HELPER_PORT")+"/postgres?sslmode=disable")
+	execSQL(t, admin, `DROP DATABASE "`+name+`" WITH (FORCE)`)
+	execSQL(t, admin, `CREATE DATABASE "`+name+`"`)
 }
 
 // Intent (moving migrations): a migration edited while its template is being built is not cached under

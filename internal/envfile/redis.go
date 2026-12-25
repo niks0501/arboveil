@@ -11,7 +11,7 @@ import (
 )
 
 // The order picks the server a worktree's database is scoped to.
-var redisURLKeys = []string{"REDIS_URL", "REDIS_URI", "SIDEKIQ_REDIS_URL", "CELERY_BROKER_URL", "CELERY_RESULT_BACKEND"}
+var RedisURLKeys = []string{"REDIS_URL", "REDIS_URI", "SIDEKIQ_REDIS_URL", "CELERY_BROKER_URL", "CELERY_RESULT_BACKEND"}
 
 var redisPrefixKeys = []string{"REDIS_PREFIX", "HORIZON_PREFIX", "BULLMQ_PREFIX", "CELERY_PREFIX"}
 
@@ -120,7 +120,7 @@ func ReadRedis(env map[string]string) RedisSettings {
 	s.Identified = valid && named != ""
 	// REDIS_URL outranks the host, the host outranks a queue's URL, and a broken
 	// URL leaves the server unknown.
-	for _, key := range redisURLKeys {
+	for _, key := range RedisURLKeys {
 		if host != "" && key != "REDIS_URL" && key != "REDIS_URI" {
 			break
 		}

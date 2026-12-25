@@ -240,6 +240,11 @@ func (c *Config) Validate() error {
 			fmt.Sprintf("invalid database.mode %q (must be none, sqlite-backup, pg-template, or mysql)", c.Database.Mode),
 			"set mode = \"sqlite-backup\" or \"none\" in arboveil.toml")
 	}
+	if strings.EqualFold(c.Database.EnvKey, "SHADOW_DATABASE_URL") {
+		return aperr.New("CONFIG_INVALID_ENV_KEY",
+			"database.env_key cannot be SHADOW_DATABASE_URL, which names a database that migrations empty",
+			"set env_key to the variable your application reads, such as DATABASE_URL")
+	}
 	switch c.Database.TemplateSource {
 	case "", "auto", "migrate", "base":
 	default:

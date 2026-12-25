@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -14,7 +15,6 @@ import (
 	"github.com/niks0501/arboveil/internal/daemon/internal/state"
 	"github.com/niks0501/arboveil/internal/db"
 	"github.com/niks0501/arboveil/internal/deps"
-	"github.com/niks0501/arboveil/internal/envfile"
 	"github.com/niks0501/arboveil/internal/gitwt"
 	"github.com/niks0501/arboveil/internal/proxy"
 	"github.com/niks0501/arboveil/internal/supervisor"
@@ -275,29 +275,20 @@ func (d *Daemon) drop(ctx context.Context, wt state.WorktreeRecord) error {
 	if e != nil {
 		return e
 	}
-	cfg := config.DatabaseConfig{Mode: wt.DBMode, EnvKey: src.Key}
-	if src.ExplicitDSN {
-		c, _, e := config.Load(wt.WorktreePath, wt.MainRepoPath, src.ConfigPath)
-		if e != nil {
-			return e
-		}
-		cfg.DSN = c.Database.DSN
-	}
-	env := envfile.Load(wt.MainRepoPath, src.Files, d.masker)
-	o := db.Options{Config: cfg, Project: wt.Project, Slug: wt.Slug, MainRepoRoot: wt.MainRepoPath, WorktreeRoot: wt.WorktreePath, MainEnv: env}
-	endpoint, e := db.Endpoint(o)
+	o, _, e := d.recordedOptions(state.DBTarget{
+		Mode: wt.DBMode, Key: src.Key, ExplicitDSN: src.ExplicitDSN, ConfigPath: src.ConfigPath, Files: src.Files,
+		Project: wt.Project, MainRepoPath: wt.MainRepoPath,
+	}, wt.WorktreePath)
 	if e != nil {
-		return e
+		return fmt.Errorf("cannot verify original database target for %s: %w", wt.Slug, e)
 	}
+	o.Slug = wt.Slug
 	if e := d.own(&o, src.Files, src.ConfigPath); e != nil {
 		return e
 	}
-	if src.StandbySlug != "" && config.DatabaseMode(wt.DBMode) == "mysql" {
-		o.Slug = src.StandbySlug
-	}
-	name, path, _ := db.ResolveTarget(o)
-	if name != wt.DBName || path != wt.DBPath || src.Endpoint != "" && src.Endpoint != endpoint || endpoint != "" && len(env) == 0 && cfg.DSN == "" {
-		return fmt.Errorf("cannot verify original database target for %s; restore its connection settings", wt.Slug)
+	e = d.restoreLease(&o, wt)
+	if _, path, _ := db.ResolveTarget(o); e != nil || path != wt.DBPath {
+		return errors.Join(fmt.Errorf("cannot verify original database target for %s; restore its connection settings", wt.Slug), e)
 	}
 	return db.Drop(ctx, o, wt.DBName, wt.DBPath)
 }

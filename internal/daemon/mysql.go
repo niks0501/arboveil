@@ -14,6 +14,7 @@ import (
 	"github.com/niks0501/arboveil/internal/db"
 	"github.com/niks0501/arboveil/internal/envfile"
 	"github.com/niks0501/arboveil/internal/gitwt"
+	"github.com/niks0501/arboveil/internal/proxy"
 )
 
 // A warm lease has a random physical name. Derive it from the recorded slug
@@ -103,6 +104,10 @@ func (d *Daemon) handleReset(w http.ResponseWriter, r *http.Request) {
 		WorktreeEnv: envfile.Load(wt.WorktreePath, cfg.Env.Files, d.masker),
 		CallerEnv:   req.CallerEnv,
 	}
+	// A request without an environment must not be filled from the daemon's own.
+	if o.CallerEnv == nil {
+		o.CallerEnv = []string{}
+	}
 	if leased {
 		if e = d.restoreLease(&o, *rec); e != nil {
 			d.failure(w, e)
@@ -114,7 +119,7 @@ func (d *Daemon) handleReset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Settings that cannot be isolated refuse the reset before it leaves a lease.
-	env, e := db.ResetEnv(o, cfg, d.masker)
+	env, e := db.ResetEnv(o, cfg, wt.Slug, proxy.LoopbackWebhookURL(d.meta.ProxyPort, cfg.Project, wt.Slug), d.masker)
 	if e != nil {
 		d.failure(w, e)
 		return

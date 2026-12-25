@@ -11,6 +11,7 @@ import (
 	"github.com/niks0501/arboveil/internal/db"
 	"github.com/niks0501/arboveil/internal/envfile"
 	"github.com/niks0501/arboveil/internal/gitwt"
+	"github.com/niks0501/arboveil/internal/proxy"
 )
 
 func (r *Runner) cmdDB(ctx context.Context, args []string) error {
@@ -48,7 +49,11 @@ func (r *Runner) cmdDB(ctx context.Context, args []string) error {
 			WorktreeEnv:  wtEnv,
 		}
 		if !wt.IsMain {
-			if opts.WorktreeEnv, err = db.ResetEnv(opts, cfg, r.Masker); err != nil {
+			port, err := config.MachinePort(r.HomeDir, cfg.Proxy.Port)
+			if err != nil {
+				return err
+			}
+			if opts.WorktreeEnv, err = db.ResetEnv(opts, cfg, wt.Slug, proxy.LoopbackWebhookURL(port, cfg.Project, wt.Slug), r.Masker); err != nil {
 				return err
 			}
 		}

@@ -512,6 +512,9 @@ func TestSpareCleanupOutlivesShutdownsCancel(t *testing.T) {
 	}
 }
 
+// daemonVar is one of the daemon's own variables that no migration may see.
+const daemonVar = "MYSQL_PWD"
+
 // Intent (worktree migrations and verified targets): a first reset migrates with the settings hydrate
 // would write, hydrate refuses a shadow it did not make before any file names it, and a lease keeps the
 // server it was made on.
@@ -563,9 +566,11 @@ func TestPostgresFirstResetShadowAndLeaseServer(t *testing.T) {
 		}
 	}
 	writeEnv("DATABASE_URL=" + url + "\nDIRECT_URL=" + url + "\n")
-	record := `echo "$DIRECT_URL" >direct.txt`
+	// The request below sends no environment, so the daemon's own password must not fill it.
+	t.Setenv(daemonVar, t.Name())
+	record := "echo \"$DIRECT_URL $" + daemonVar + "\" >direct.txt"
 	if runtime.GOOS == "windows" {
-		record = `echo %DIRECT_URL% > direct.txt`
+		record = "echo %DIRECT_URL% %" + daemonVar + "% > direct.txt"
 	}
 	cfg := &config.Config{Project: "shop", Env: config.EnvConfig{Files: []string{".env"}}, Database: config.DatabaseConfig{Mode: "pg-template", EnvKey: "DATABASE_URL", MigrateCmd: record}}
 	body, err := json.Marshal(hydrateRequest{Worktree: fresh, Config: cfg})
@@ -578,7 +583,7 @@ func TestPostgresFirstResetShadowAndLeaseServer(t *testing.T) {
 		t.Fatalf("first reset: %d %s", w.Code, w.Body)
 	}
 	seen, err := os.ReadFile(filepath.Join(fresh.WorktreePath, "direct.txt"))
-	if err != nil || !strings.HasPrefix(string(seen), "postgres://") || !strings.Contains(string(seen), base+"_av_") {
+	if err != nil || !strings.HasPrefix(string(seen), "postgres://") || !strings.Contains(string(seen), base+"_av_") || strings.Contains(string(seen), t.Name()) {
 		t.Fatalf("the first reset migrated with DIRECT_URL %q, %v", seen, err)
 	}
 
@@ -631,5 +636,31 @@ func TestPostgresFirstResetShadowAndLeaseServer(t *testing.T) {
 	}
 	if src, err := d.store.Source(wt.WorktreePath); err != nil || src.Endpoint != addr {
 		t.Fatalf("lease server = %q, %v", src.Endpoint, err)
+	}
+}
+
+// Intent (explicit credentials): a hydrate request that sends no environment is not given the daemon's,
+// so migrate_cmd never sees a password the daemon was started with.
+func TestHydrateWithoutEnvironmentTakesNoneOfTheDaemons(t *testing.T) {
+	d, checkout := hydrationWorktrees(t)
+	wt := checkout("billing")
+	t.Setenv(daemonVar, t.Name())
+	record := "echo \"seen:$" + daemonVar + "\" >seen.txt"
+	if runtime.GOOS == "windows" {
+		record = "echo seen:%" + daemonVar + "% > seen.txt"
+	}
+	cfg := &config.Config{Project: "shop", Database: config.DatabaseConfig{Mode: "sqlite-backup", EnvKey: "DB_DATABASE", MigrateCmd: record}}
+	body, err := json.Marshal(hydrateRequest{Worktree: wt, Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	d.handleHydrate(w, httptest.NewRequest(http.MethodPost, "/hydrate", bytes.NewReader(body)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("hydrate: %d %s", w.Code, w.Body)
+	}
+	seen, err := os.ReadFile(filepath.Join(wt.WorktreePath, "seen.txt"))
+	if err != nil || !strings.HasPrefix(string(seen), "seen:") || strings.Contains(string(seen), t.Name()) {
+		t.Fatalf("migrate_cmd saw %q, %v", seen, err)
 	}
 }

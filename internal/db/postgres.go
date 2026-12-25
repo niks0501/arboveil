@@ -112,6 +112,19 @@ func recordCreated(ctx context.Context, conn *sql.Conn, opts Options, name strin
 	return opts.created(name, oid)
 }
 
+// pgStillOwned refuses a database put at name since it was recorded, which a long migration leaves
+// time for. A name with nothing at it passes.
+func pgStillOwned(ctx context.Context, conn *sql.Conn, opts Options, name string) error {
+	oid, exists, err := pgIdentity(ctx, conn, name)
+	if err != nil || !exists {
+		return err
+	}
+	if ok, err := opts.owns(name, oid); err != nil || !ok {
+		return errors.Join(taken("DB_NOT_OWNED", name), err)
+	}
+	return nil
+}
+
 // fileCopyClause asks for PostgreSQL 18's cloned-file copy where the server is set to make one.
 func fileCopyClause(ctx context.Context, conn *sql.Conn) string {
 	var version int
@@ -169,13 +182,26 @@ func buildPostgres(ctx context.Context, conn *sql.Conn, opts Options, baseDB, fr
 		}
 		return aperr.Wrap(err, "PG_TEMPLATE_CREATE_FAILED", fmt.Sprintf("failed to create staging database %s: %v", stage, err), "check PostgreSQL CREATEDB privilege")
 	}
+	made, _, err := pgIdentity(ctx, conn, stage)
+	if err != nil {
+		return err
+	}
 	done := false
 	defer func() {
 		if done {
 			return
 		}
 		// The record stays only while the database may, for gc to find.
-		if _, err := conn.ExecContext(context.Background(), fmt.Sprintf(`DROP DATABASE IF EXISTS "%s" WITH (FORCE)`, stage)); err == nil && opts.Ledger != nil {
+		now, exists, err := pgIdentity(context.Background(), conn, stage)
+		if err != nil {
+			return
+		}
+		if exists && now == made {
+			if _, err := conn.ExecContext(context.Background(), fmt.Sprintf(`DROP DATABASE IF EXISTS "%s" WITH (FORCE)`, stage)); err != nil {
+				return
+			}
+		}
+		if opts.Ledger != nil {
 			_ = opts.Ledger.Forget(stage)
 		}
 	}()
@@ -188,6 +214,10 @@ func buildPostgres(ctx context.Context, conn *sql.Conn, opts Options, baseDB, fr
 			return aperr.Wrap(merr, "PG_TEMPLATE_MIGRATE_FAILED", fmt.Sprintf("failed to migrate database %s: %v", target, merr), migrateFix)
 		}
 	}
+	// migrate_cmd can replace even the database it was given.
+	if now, _, err := pgIdentity(ctx, conn, stage); err != nil || now != made {
+		return errors.Join(taken("DB_NOT_OWNED", stage), err)
+	}
 	if err := terminateBackends(ctx, conn, stage); err != nil {
 		return err
 	}
@@ -198,6 +228,9 @@ func buildPostgres(ctx context.Context, conn *sql.Conn, opts Options, baseDB, fr
 		}
 	}
 	if replace {
+		if err := pgStillOwned(ctx, conn, opts, target); err != nil {
+			return err
+		}
 		if err := terminateAndDropPGConn(ctx, conn, target); err != nil {
 			return err
 		}
@@ -330,6 +363,9 @@ func provisionPostgres(ctx context.Context, opts Options, forceReset bool) (*Res
 	}
 
 	if wtExists {
+		if err := pgStillOwned(ctx, lockConn, opts, wtDB); err != nil {
+			return nil, err
+		}
 		if err := terminateAndDropPGConn(ctx, lockConn, wtDB); err != nil {
 			return nil, err
 		}

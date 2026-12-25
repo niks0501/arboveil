@@ -284,17 +284,12 @@ func overlayEnv(env map[string]string, cfg *config.Config, wt *gitwt.Info, rec *
 		env["REDIS_PREFIX"] = envfile.RedisPrefix(wt.Slug)
 	}
 	if dbValue != "" && cfg.Database.EnvKey != "" {
-		value := dbValue
 		if !wt.IsMain {
 			// Hooks, services and exec also inherit variables no env file holds.
-			inherited := db.Inherited(callerEnv, env)
-			maps.Copy(env, envfile.ChildDatabaseVars(inherited, server, cfg.Database.EnvKey, cfg.Database.Mode, value))
-			// A URL stays a URL, naming the worktree's database.
-			if rewritten, ok := envfile.RewriteDatabaseURL(inherited[cfg.Database.EnvKey], value); ok {
-				value = rewritten
-			}
+			maps.Copy(env, envfile.ChildDatabaseVars(db.Inherited(callerEnv, env), server, cfg.Database.EnvKey, cfg.Database.Mode, dbValue))
+		} else {
+			env[cfg.Database.EnvKey] = dbValue
 		}
-		env[cfg.Database.EnvKey] = value
 	}
 }
 

@@ -155,7 +155,9 @@ type StartOptions struct {
 	ProxyPort    int
 	Config       *config.Config
 	BaseEnv      map[string]string
-	Timeout      time.Duration
+	// Main marks the main checkout, whose database settings are the user's own.
+	Main    bool
+	Timeout time.Duration
 }
 
 // Manager supervises all worktree process trees inside the arboveil daemon.
@@ -371,6 +373,19 @@ func ServiceEnv(base map[string]string, svcCfg config.ServiceConfig, name, slug 
 	return vars
 }
 
+// CheckServiceShadow refuses a service's own shadow address: checked holds the only one that was
+// verified, and Prisma empties what it names.
+func CheckServiceShadow(svcCfg config.ServiceConfig, name string, vars, checked map[string]string) error {
+	for k := range svcCfg.Env {
+		if strings.EqualFold(k, "SHADOW_DATABASE_URL") && vars[k] != checked["SHADOW_DATABASE_URL"] {
+			return aperr.New("SHADOW_DB_UNVERIFIED",
+				fmt.Sprintf("service %s sets %s, which arboveil cannot check", name, k),
+				"remove it from the service's env in arboveil.toml")
+		}
+	}
+	return nil
+}
+
 func ServiceDir(root string, svcCfg config.ServiceConfig) string {
 	switch {
 	case svcCfg.Cwd == "":
@@ -393,6 +408,13 @@ func (m *Manager) launchAndProbe(
 ) (ServiceStatus, bool, error) {
 	port := ports[name]
 	vars := ServiceEnv(opts.BaseEnv, svcCfg, name, opts.Slug, port, origin, serviceOrigins, ports)
+	mode := opts.Config.Database.Mode
+	database := mode != "" && mode != "none"
+	if database && !opts.Main {
+		if err := CheckServiceShadow(svcCfg, name, vars, opts.BaseEnv); err != nil {
+			return ServiceStatus{}, false, err
+		}
+	}
 	expandedCmd := envfile.Interpolate(svcCfg.Cmd, vars, nil)
 	expandedReady := envfile.Interpolate(svcCfg.Ready, vars, nil)
 	workDir := ServiceDir(opts.WorktreePath, svcCfg)
@@ -402,8 +424,8 @@ func (m *Manager) launchAndProbe(
 	// The daemon's database variables came from whichever shell started it, so a service of a project
 	// with a database gets only what this worktree's settings give it.
 	var private []string
-	if db := opts.Config.Database; db.Mode != "" && db.Mode != "none" {
-		private = append(slices.Clone(envfile.DatabaseKeys), db.EnvKey, "DB_DATABASE")
+	if database {
+		private = slices.Concat(envfile.DatabaseKeys, envfile.DatabaseSecretKeys, []string{opts.Config.Database.EnvKey, "DB_DATABASE"})
 	}
 	for _, kv := range os.Environ() {
 		if idx := strings.IndexByte(kv, '='); idx > 0 && !slices.ContainsFunc(private, func(k string) bool { return strings.EqualFold(k, kv[:idx]) }) {

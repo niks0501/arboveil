@@ -127,20 +127,31 @@ func (d *Daemon) own(o *db.Options, files []string, cfgPath string) error {
 	return nil
 }
 
-// targetOptions rebuilds a target's connection from the main checkout's settings and refuses one that
-// now names another server or database.
-func (d *Daemon) targetOptions(t state.DBTarget) (db.Options, error) {
+// recordedOptions rebuilds the connection a database was made through from the main checkout's
+// settings as they read now, and refuses settings that are gone. worktree is where an explicit DSN's
+// configuration is read.
+func (d *Daemon) recordedOptions(t state.DBTarget, worktree string) (db.Options, string, error) {
 	cfg := config.DatabaseConfig{Mode: t.Mode, EnvKey: t.Key}
 	if t.ExplicitDSN {
-		c, _, err := config.Load(t.MainRepoPath, t.MainRepoPath, t.ConfigPath)
+		c, _, err := config.Load(worktree, t.MainRepoPath, t.ConfigPath)
 		if err != nil {
-			return db.Options{}, err
+			return db.Options{}, "", err
 		}
 		cfg.DSN = c.Database.DSN
 	}
 	env := envfile.Load(t.MainRepoPath, t.Files, d.masker)
-	o := db.Options{Config: cfg, Project: t.Project, MainRepoRoot: t.MainRepoPath, WorktreeRoot: t.MainRepoPath, MainEnv: env}
+	o := db.Options{Config: cfg, Project: t.Project, MainRepoRoot: t.MainRepoPath, WorktreeRoot: worktree, MainEnv: env}
 	endpoint, err := db.Endpoint(o)
+	if err == nil && endpoint != "" && len(env) == 0 && cfg.DSN == "" {
+		err = fmt.Errorf("its connection settings are gone")
+	}
+	return o, endpoint, err
+}
+
+// targetOptions is recordedOptions for a target, refusing settings that now name another server or
+// database.
+func (d *Daemon) targetOptions(t state.DBTarget) (db.Options, error) {
+	o, endpoint, err := d.recordedOptions(t, t.MainRepoPath)
 	if err != nil {
 		return o, err
 	}
@@ -148,7 +159,7 @@ func (d *Daemon) targetOptions(t state.DBTarget) (db.Options, error) {
 	if err != nil {
 		return o, err
 	}
-	if endpoint != t.Endpoint || base != t.Base || len(env) == 0 && cfg.DSN == "" {
+	if endpoint != t.Endpoint || base != t.Base {
 		return o, fmt.Errorf("its connection settings no longer name the recorded server and database")
 	}
 	return o, d.own(&o, t.Files, t.ConfigPath)
@@ -254,7 +265,7 @@ func (d *Daemon) collectTarget(ctx context.Context, t state.DBTarget, q DBGCRequ
 			return err
 		}
 	}
-	// MySQL gives a database no identity, so a spare a stopped daemon left is reported and never dropped.
+	// A spare a stopped daemon left is reported and never dropped.
 	// A spare a lease claimed is that lease's database now.
 	held, err := d.store.HeldElsewhere(t.Endpoint, t.Base, d.dbOwner())
 	if err != nil || config.DatabaseMode(t.Mode) != "mysql" {
@@ -269,7 +280,7 @@ func (d *Daemon) collectTarget(ctx context.Context, t state.DBTarget, q DBGCRequ
 		case err != nil:
 			skip(name, err.Error())
 		case found:
-			skip(name, "MySQL cannot show it is still the spare arboveil made; drop it yourself if it is unused")
+			skip(name, "a MySQL spare a stopped daemon left is not removed; drop it yourself if it is unused")
 		case !q.DryRun:
 			if err := d.store.ForgetOwned(ctx, t.Endpoint, name); err != nil {
 				return err

@@ -148,9 +148,9 @@ func (p *Standbys) Refill(ctx context.Context, o Options) {
 		o.Slug = "warm_" + hex.EncodeToString(id[:])
 		o.standby = true
 		var created string
-		o.onCreate = func(name string) error {
+		o.onCreate = func(name, identity string) error {
 			// A name only planned proves nothing: the database under it may be someone else's.
-			if err := o.created(name, ""); err != nil {
+			if err := o.created(name, identity); err != nil {
 				return err
 			}
 			created = name

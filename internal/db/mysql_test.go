@@ -236,42 +236,59 @@ func TestMySQLFailedSpareLeavesNothing(t *testing.T) {
 		}
 	}
 	spare := ledger.spare
-	if spare == "" || !ledger.existed || there(spare) || there(envfile.ShadowName(spare)) {
-		t.Fatalf("recorded %q (existed %v), spare left %v, shadow left %v", spare, ledger.existed, there(spare), there(envfile.ShadowName(spare)))
+	if spare == "" || !ledger.existed || !ledger.standing || there(spare) || there(envfile.ShadowName(spare)) {
+		t.Fatalf("recorded %q (existed %v, standing %v), spare left %v, shadow left %v", spare, ledger.existed, ledger.standing, there(spare), there(envfile.ShadowName(spare)))
 	}
 }
 
-// Intent (uncertain ownership): MySQL gives a database no identity, so removing a worktree takes its
-// database and leaves the shadow, which may by then be someone else's.
-func TestMySQLDropLeavesTheShadow(t *testing.T) {
+// Intent (MySQL ownership): a database keeps its proof when its tables are dropped, as a fresh migration
+// drops them, and loses it when something else makes it again under the same name, the shadow too.
+func TestMySQLRecreatedDatabaseIsLeft(t *testing.T) {
 	admin, o := disposableMySQL(t)
-	ctx, ledger := context.Background(), memoryLedger{}
-	o.Ledger, o.CallerEnv = ledger, []string{}
+	ctx := context.Background()
+	o.Ledger, o.CallerEnv = memoryLedger{}, []string{}
 	wtDB := SanitizeDBName(o.MainEnv["DB_DATABASE"], o.Slug)
 	shadow := envfile.ShadowName(wtDB)
 	o.WorktreeEnv = map[string]string{"SHADOW_DATABASE_URL": "mysql://root@127.0.0.1:" + o.MainEnv["DB_PORT"] + "/" + shadow}
-	t.Cleanup(func() { _, _ = admin.Exec("DROP DATABASE IF EXISTS `" + shadow + "`") })
+	dropAfter(t, admin, wtDB)
+	dropAfter(t, admin, shadow)
+	exec := func(queries ...string) {
+		t.Helper()
+		for _, q := range queries {
+			if _, err := admin.Exec(q); err != nil {
+				t.Fatalf("%s: %v", q, err)
+			}
+		}
+	}
+	there := func(name string) int {
+		t.Helper()
+		var n int
+		if err := admin.QueryRow("SELECT COUNT(*) FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = ?", name).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
 	if _, err := Provision(ctx, o, false); err != nil {
 		t.Fatal(err)
+	}
+	exec("CREATE TABLE `"+wtDB+"`.mine (id INT)", "DROP TABLE `"+wtDB+"`.mine")
+	if _, err := Provision(ctx, o, false); err != nil {
+		t.Fatalf("the repeat run: %v", err)
+	}
+
+	exec("DROP DATABASE `"+shadow+"`", "CREATE DATABASE `"+shadow+"`")
+	_, err := Provision(ctx, o, false)
+	requireCode(t, err, "SHADOW_DB_NOT_OWNED")
+	exec("DROP DATABASE `"+wtDB+"`", "CREATE DATABASE `"+wtDB+"`")
+	for _, reset := range []bool{false, true} {
+		_, err = Provision(ctx, o, reset)
+		requireCode(t, err, "DB_NOT_OWNED")
 	}
 	if err := Drop(ctx, o, wtDB, ""); err != nil {
 		t.Fatal(err)
 	}
-	var left []string
-	rows, err := admin.Query("SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME IN (?,?)", wtDB, shadow)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			t.Fatal(err)
-		}
-		left = append(left, name)
-	}
-	if err := rows.Err(); err != nil || len(left) != 1 || left[0] != shadow {
-		t.Fatalf("databases left = %v, %v", left, err)
+	if there(wtDB) != 1 || there(shadow) != 1 {
+		t.Fatalf("recreated databases left: %d, shadow %d", there(wtDB), there(shadow))
 	}
 }
 
@@ -282,12 +299,13 @@ func TestMySQLUnrecordedDatabaseIsLeft(t *testing.T) {
 	ctx := context.Background()
 	o.CallerEnv = []string{}
 	wtDB := SanitizeDBName(o.MainEnv["DB_DATABASE"], o.Slug)
-	for _, q := range []string{"CREATE DATABASE `" + wtDB + "`", "CREATE TABLE `" + wtDB + "`.theirs (id INT)"} {
-		if _, err := admin.Exec(q); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := admin.Exec("CREATE DATABASE `" + wtDB + "`"); err != nil {
+		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = admin.Exec("DROP DATABASE IF EXISTS `" + wtDB + "`") })
+	dropAfter(t, admin, wtDB)
+	if _, err := admin.Exec("CREATE TABLE `" + wtDB + "`.theirs (id INT)"); err != nil {
+		t.Fatal(err)
+	}
 	for _, reset := range []bool{false, true} {
 		_, err := Provision(ctx, o, reset)
 		requireCode(t, err, "DB_NOT_OWNED")
@@ -301,13 +319,24 @@ func TestMySQLUnrecordedDatabaseIsLeft(t *testing.T) {
 	}
 }
 
+func dropAfter(t *testing.T, admin *sql.DB, name string) {
+	t.Helper()
+	t.Cleanup(func() {
+		if _, err := admin.Exec("DROP DATABASE IF EXISTS `" + name + "`"); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
 // spareLedger notes whether the spare existed when it was recorded, and each record retired.
 type spareLedger struct {
 	memoryLedger
 	there   func(string) bool
 	spare   string
 	existed bool
-	retired chan string
+	// standing is whether the spare was still there when its cleanup asked for it.
+	standing bool
+	retired  chan string
 }
 
 func (l *spareLedger) Created(name, identity string) error {
@@ -315,6 +344,14 @@ func (l *spareLedger) Created(name, identity string) error {
 		l.spare, l.existed = name, l.there(name)
 	}
 	return l.memoryLedger.Created(name, identity)
+}
+
+// Owns is what a cleanup asks before its DROP, so a spare already gone by then was dropped twice.
+func (l *spareLedger) Owns(name, identity string) (bool, error) {
+	if name == l.spare {
+		l.standing = l.there(name)
+	}
+	return l.memoryLedger.Owns(name, identity)
 }
 
 func (l *spareLedger) Forget(name string) error {

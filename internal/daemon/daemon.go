@@ -480,6 +480,7 @@ func (d *Daemon) start(ctx context.Context, session *session, h *Hydration, opts
 		ProxyPort:    d.meta.ProxyPort,
 		Config:       h.Config,
 		BaseEnv:      h.MergedEnv,
+		Main:         h.Worktree.IsMain,
 		Timeout:      timeout,
 	})
 	if err != nil {

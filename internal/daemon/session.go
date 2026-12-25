@@ -165,6 +165,10 @@ func (d *Daemon) handleHydrate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A request without an environment must not be filled from the daemon's own.
+	if req.CallerEnv == nil {
+		req.CallerEnv = []string{}
+	}
 	s := d.session(req.Worktree.WorktreePath)
 	s.Lock()
 	defer s.Unlock()

@@ -633,7 +633,7 @@ func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Conf
 		if _, suffixed := suffixSet["CACHE_PREFIX"]; !suffixed {
 			doc.Set("CACHE_PREFIX", prefix)
 		}
-		for _, k := range redisURLKeys {
+		for _, k := range RedisURLKeys {
 			v, ok := doc.Get(k)
 			if !ok {
 				continue

@@ -17,6 +17,9 @@ import (
 // A migration or app reading one that still names the main database would write to it.
 var DatabaseKeys = []string{"DATABASE_URL", "DIRECT_URL", "SHADOW_DATABASE_URL", "GOOSE_DBSTRING", "SQLALCHEMY_DATABASE_URI", "PGDATABASE"}
 
+// DatabaseSecretKeys hold a database password on its own, outside any address.
+var DatabaseSecretKeys = []string{"PGPASSWORD", "DB_PASSWORD", "MYSQL_PASSWORD", "MYSQL_PWD"}
+
 // DatabaseFamily names the server family of a URL scheme, ignoring a +driver sub-scheme.
 func DatabaseFamily(scheme string) string {
 	base, _, _ := strings.Cut(strings.ToLower(scheme), "+")
@@ -226,6 +229,12 @@ func IsolatedDatabaseVars(env map[string]string, server, envKey, mode, target st
 // inherits still names the main database.
 func ChildDatabaseVars(env map[string]string, server, envKey, mode, target string) map[string]string {
 	out := IsolatedDatabaseVars(env, server, envKey, mode, target)
+	if envKey != "" {
+		out[envKey] = target
+		if rewritten, ok := RewriteDatabaseURL(env[envKey], target); ok {
+			out[envKey] = rewritten
+		}
+	}
 	if v := env["DB_DATABASE"]; v != "" && envKey != "DB_DATABASE" {
 		if rewritten, ok := RewriteDatabaseURL(v, target); ok {
 			out["DB_DATABASE"] = rewritten

@@ -66,7 +66,7 @@ func taken(code, name string) error {
 // Options configures database provisioning, reset, or teardown for one worktree.
 type Options struct {
 	// onCreate runs once a new MySQL database exists and before anything else uses it.
-	onCreate         func(name string) error
+	onCreate         func(name, identity string) error
 	standby, claimed bool
 	CallerEnv        []string
 	MainRepoRoot     string
@@ -442,8 +442,19 @@ func insideWorktree(worktree, dir string) error {
 	if err != nil {
 		return err
 	}
+	redirected := aperr.New("SQLITE_PATH_REDIRECTED", fmt.Sprintf("refusing SQLite directory %s that leads outside the worktree", dir), "remove the link and run arboveil hydrate --json")
 	if rel, err := filepath.Rel(root, real); err != nil || !filepath.IsLocal(rel) {
-		return aperr.New("SQLITE_PATH_REDIRECTED", fmt.Sprintf("refusing SQLite directory %s that leads outside the worktree", dir), "remove the link and run arboveil hydrate --json")
+		return redirected
+	}
+	// EvalSymlinks does not follow a Windows junction, which Lstat reports as irregular.
+	for p := dir; p != filepath.Clean(worktree) && p != filepath.Dir(p); p = filepath.Dir(p) {
+		info, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeIrregular != 0 {
+			return redirected
+		}
 	}
 	return nil
 }
@@ -482,6 +493,10 @@ func provisionSQLite(ctx context.Context, opts Options, forceReset bool) (*Resul
 		Reset:    forceReset,
 	}
 	if err := ClaimShadow(ctx, opts); err != nil {
+		return nil, err
+	}
+	// A linked directory would have the removals below reach files outside the worktree.
+	if err := insideWorktree(opts.WorktreeRoot, filepath.Dir(dest)); err != nil {
 		return nil, err
 	}
 	_, goldenErr := os.Stat(golden)
@@ -636,10 +651,9 @@ func provisionMySQL(ctx context.Context, opts Options, forceReset bool) (*Result
 	if existing != "" && opts.standby {
 		return nil, fmt.Errorf("standby name already in use")
 	}
-	// The name is computed from the branch, so whatever already has it may be anyone's. MySQL gives a
-	// database no identity: the record of creating the name is the only proof there is.
+	// The name is computed from the branch, so whatever already has it may be anyone's.
 	if existing != "" {
-		if ok, err := opts.owns(wtDB, ""); err != nil || !ok {
+		if ok, err := ownsMySQL(ctx, conn, opts, wtDB); err != nil || !ok {
 			return nil, errors.Join(taken("DB_NOT_OWNED", wtDB), err)
 		}
 	}
@@ -687,21 +701,32 @@ func provisionMySQL(ctx context.Context, opts Options, forceReset bool) (*Result
 	if _, err := conn.ExecContext(ctx, fmt.Sprintf("CREATE DATABASE `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci", wtDB)); err != nil {
 		return nil, aperr.Wrap(err, "MYSQL_CREATE_FAILED", fmt.Sprintf("failed to create MySQL DB %s: %v", wtDB, err), "check MySQL CREATE privilege")
 	}
+	recorded := false
 	dropOnFail := func() {
-		// A spare keeps its record: the standby drops it again along with its shadow.
+		// A recorded spare is the standby's to drop, with its shadow: a second DROP of the name could
+		// take what was made there since.
+		if opts.standby && recorded {
+			return
+		}
 		if _, err := conn.ExecContext(context.Background(), fmt.Sprintf("DROP DATABASE IF EXISTS `%s`", wtDB)); err == nil && !opts.standby && opts.Ledger != nil {
 			_ = opts.Ledger.Forget(wtDB)
 		}
 	}
 
-	record := opts.onCreate
-	if record == nil {
-		record = func(name string) error { return opts.created(name, "") }
-	}
-	if err := record(wtDB); err != nil {
+	token, err := markMySQL(ctx, conn, wtDB)
+	if err != nil {
 		dropOnFail()
 		return nil, err
 	}
+	record := opts.onCreate
+	if record == nil {
+		record = opts.created
+	}
+	if err := record(wtDB, token); err != nil {
+		dropOnFail()
+		return nil, err
+	}
+	recorded = true
 	if shadow != "" && opts.standby {
 		if err := ensureMySQLShadow(ctx, conn, opts, shadow); err != nil {
 			dropOnFail()
@@ -739,15 +764,43 @@ func mysqlExists(ctx context.Context, conn *sql.DB, name string) (bool, error) {
 	return count > 0, err
 }
 
-// ensureMySQLShadow creates the shadow database, or accepts one arboveil recorded creating. MySQL has
-// no identifier for a database, so the record is its server, base and name.
+// mysqlMarker is the routine arboveil leaves in each database it makes. MySQL gives a database no ID, so
+// the token in the routine's comment is what tells it from one made later under the same name. A routine
+// and not a table: tools that rebuild a schema drop its tables, and some refuse a database holding one.
+const mysqlMarker = "_arboveil_owner"
+
+// markMySQL marks a database just made and returns the token its record has to carry.
+func markMySQL(ctx context.Context, conn *sql.DB, name string) (string, error) {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	token := hex.EncodeToString(b[:])
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf("CREATE PROCEDURE `%s`.`%s`() COMMENT '%s' DO 0", name, mysqlMarker, token)); err != nil {
+		return "", aperr.Wrap(err, "MYSQL_MARK_FAILED", fmt.Sprintf("failed to mark database %s as arboveil's: %v", name, err), "grant CREATE ROUTINE on the worktree databases, then run the command again")
+	}
+	return token, nil
+}
+
+// ownsMySQL reports whether name still carries the token recorded when arboveil made it.
+func ownsMySQL(ctx context.Context, conn *sql.DB, opts Options, name string) (bool, error) {
+	var token string
+	err := conn.QueryRowContext(ctx, `SELECT ROUTINE_COMMENT FROM INFORMATION_SCHEMA.ROUTINES WHERE ROUTINE_SCHEMA = ? AND ROUTINE_NAME = ? AND ROUTINE_TYPE = 'PROCEDURE'`, name, mysqlMarker).Scan(&token)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && token == "" {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return opts.owns(name, token)
+}
+
+// ensureMySQLShadow creates the shadow database, or accepts one arboveil made.
 func ensureMySQLShadow(ctx context.Context, conn *sql.DB, opts Options, name string) error {
 	found, err := mysqlExists(ctx, conn, name)
 	if err != nil {
 		return err
 	}
 	if found {
-		if ok, err := opts.owns(name, ""); err != nil || !ok {
+		if ok, err := ownsMySQL(ctx, conn, opts, name); err != nil || !ok {
 			return errors.Join(shadowTaken(name), err)
 		}
 		return nil
@@ -755,7 +808,12 @@ func ensureMySQLShadow(ctx context.Context, conn *sql.DB, opts Options, name str
 	if _, err := conn.ExecContext(ctx, fmt.Sprintf("CREATE DATABASE `%s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci", name)); err != nil {
 		return aperr.Wrap(err, "MYSQL_CREATE_FAILED", fmt.Sprintf("failed to create shadow database %s: %v", name, err), "check MySQL CREATE privilege")
 	}
-	return opts.created(name, "")
+	token, err := markMySQL(ctx, conn, name)
+	if err != nil {
+		_, derr := conn.ExecContext(context.Background(), fmt.Sprintf("DROP DATABASE IF EXISTS `%s`", name))
+		return errors.Join(err, derr)
+	}
+	return opts.created(name, token)
 }
 
 func dropMySQL(ctx context.Context, opts Options, dbName string) error {
@@ -774,24 +832,21 @@ func dropMySQL(ctx context.Context, opts Options, dbName string) error {
 		return err
 	}
 	defer conn.Close()
-	var names []string
-	if ok, err := opts.owns(dbName, ""); err != nil {
-		return err
-	} else if ok {
-		names = append(names, dbName)
-	}
-	// MySQL gives a database no identity, so a shadow is dropped only by the standby that just made it:
-	// later, the one under its recorded name may be someone else's.
-	if shadow := envfile.ShadowName(dbName); opts.standby {
-		if ok, err := opts.owns(shadow, ""); err != nil {
+	for _, name := range []string{dbName, envfile.ShadowName(dbName)} {
+		found, err := mysqlExists(ctx, conn, name)
+		if err != nil {
 			return err
-		} else if ok {
-			names = append(names, shadow)
 		}
-	}
-	for _, name := range names {
-		if _, err := conn.ExecContext(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS `%s`", name)); err != nil {
-			return err
+		// A database already gone leaves only its record to retire.
+		if found {
+			if ok, err := ownsMySQL(ctx, conn, opts, name); err != nil {
+				return err
+			} else if !ok {
+				continue
+			}
+			if _, err := conn.ExecContext(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS `%s`", name)); err != nil {
+				return err
+			}
 		}
 		if opts.Ledger != nil {
 			if err := opts.Ledger.Forget(name); err != nil {
@@ -803,34 +858,13 @@ func dropMySQL(ctx context.Context, opts Options, dbName string) error {
 }
 
 func migrateEnv(mode, envKey, dbName, server string, baseEnv map[string]string, caller []string) map[string]string {
-	envMap := make(map[string]string)
-	for _, kv := range caller {
-		if idx := strings.IndexByte(kv, '='); idx > 0 {
-			envMap[kv[:idx]] = kv[idx+1:]
-		}
+	env := Inherited(caller, baseEnv)
+	// Migration tools read DB_DATABASE whatever env_key names.
+	if env["DB_DATABASE"] == "" {
+		env["DB_DATABASE"] = dbName
 	}
-	for k, v := range baseEnv {
-		envMap[k] = v
-	}
-	isolated := envfile.IsolatedDatabaseVars(envMap, server, envKey, mode, dbName)
-	if envKey != "" {
-		if rewritten, ok := envfile.RewriteDatabaseURL(envMap[envKey], dbName); ok {
-			envMap[envKey] = rewritten
-		} else {
-			envMap[envKey] = dbName
-		}
-	}
-	for k, v := range isolated {
-		envMap[k] = v
-	}
-	if envKey != "DB_DATABASE" {
-		if rewritten, ok := envfile.RewriteDatabaseURL(envMap["DB_DATABASE"], dbName); ok {
-			envMap["DB_DATABASE"] = rewritten
-		} else {
-			envMap["DB_DATABASE"] = dbName
-		}
-	}
-	return envMap
+	maps.Copy(env, envfile.ChildDatabaseVars(env, server, envKey, mode, dbName))
+	return env
 }
 
 // Inherited is what a worktree's processes can see: the caller's environment, or this process's when no
@@ -857,7 +891,7 @@ const shadowKey = "SHADOW_DATABASE_URL"
 func shadowFor(opts Options, dbName string) (string, error) {
 	env := Inherited(opts.CallerEnv, opts.WorktreeEnv)
 	value := env[shadowKey]
-	if strings.TrimSpace(value) == "" || opts.Config.EnvKey == shadowKey {
+	if strings.TrimSpace(value) == "" {
 		return "", nil
 	}
 	if _, ok := envfile.IsolatedDatabaseVars(env, Server(opts), opts.Config.EnvKey, opts.Config.Mode, dbName)[shadowKey]; !ok {
@@ -1033,32 +1067,51 @@ func scrubOutput(env map[string]string, out string) string {
 }
 
 // ResetEnv is the environment a reset migrates with: what hydrate would write, beneath what the
-// worktree's files already hold. A worktree never hydrated has only the former.
-func ResetEnv(o Options, cfg *config.Config, masker *redact.Masker) (map[string]string, error) {
-	if guard := unsetGuard(o, cfg); guard != "" {
-		return nil, aperr.New("DB_RESET_NEEDS_HYDRATE", fmt.Sprintf("this worktree has no isolated %s settings yet, so migrate_cmd could reach the main checkout's", guard), "arboveil hydrate --json")
-	}
+// worktree's files already hold. A worktree never hydrated has only the former. slug and webhookURL are
+// the lease's own, which o.Slug is not for a claimed spare.
+func ResetEnv(o Options, cfg *config.Config, slug, webhookURL string, masker *redact.Masker) (map[string]string, error) {
 	_, _, value := ResolveTarget(o)
-	env, err := envfile.Isolated(o.MainRepoRoot, o.WorktreeRoot, cfg, envfile.RewriteContext{WorktreeSlug: o.Slug, DBDatabase: value, MainEnv: o.MainEnv, DBServer: Server(o)}, masker)
+	env, err := envfile.Isolated(o.MainRepoRoot, o.WorktreeRoot, cfg, envfile.RewriteContext{WorktreeSlug: slug, DBDatabase: value, MainEnv: o.MainEnv, DBServer: Server(o)}, masker)
 	if err != nil {
 		return nil, err
 	}
 	maps.Copy(env, o.WorktreeEnv)
+	// Without migrate_cmd a reset only copies data, which reaches none of the guarded services.
+	if strings.TrimSpace(o.Config.MigrateCmd) != "" {
+		if guard := unsetGuard(o, cfg, env, slug, webhookURL); guard != "" {
+			return nil, aperr.New("DB_RESET_NEEDS_HYDRATE", fmt.Sprintf("this worktree has no isolated %s settings, so migrate_cmd could reach the main checkout's", guard), "arboveil hydrate --json")
+		}
+	}
 	return env, nil
 }
 
-// unsetGuard names an enabled guard whose lease values only a hydrate writes and the worktree's files
-// still lack, or nothing.
-func unsetGuard(o Options, cfg *config.Config) string {
-	main := Inherited(o.CallerEnv, o.MainEnv)
-	wt, prefix := o.WorktreeEnv, envfile.RedisPrefix(o.Slug)
-	if cfg.Guard.RedisIsolate && envfile.ReadRedis(main).Present && wt["CACHE_PREFIX"] != prefix && wt["REDIS_PREFIX"] != prefix {
-		return "Redis"
+// unsetGuard names an enabled guard under which a migration given env would still reach a service of
+// the main checkout, or nothing.
+func unsetGuard(o Options, cfg *config.Config, env map[string]string, slug, webhookURL string) string {
+	main, got := Inherited(o.CallerEnv, o.MainEnv), Inherited(o.CallerEnv, env)
+	prefix := envfile.RedisPrefix(slug)
+	if redis := envfile.ReadRedis(main); cfg.Guard.RedisIsolate && redis.Present && got["REDIS_PREFIX"] != prefix {
+		if got["CACHE_PREFIX"] != prefix {
+			return "Redis"
+		}
+		// CACHE_PREFIX separates only the cache, so a connection URL has to differ as well.
+		for _, key := range envfile.RedisURLKeys {
+			u, err := url.Parse(got[key])
+			if err != nil || !strings.HasPrefix(u.Scheme, "redis") && !strings.HasPrefix(u.Scheme, "valkey") {
+				continue
+			}
+			if envfile.RedisEndpoint(u.Hostname(), u.Port()) == redis.Endpoint && (env[key] == "" || env[key] == main[key]) {
+				return "Redis"
+			}
+		}
 	}
-	if cfg.Guard.MailSink && (main["MAIL_HOST"] != "" || main["MAIL_MAILER"] != "") && (wt["MAIL_PORT"] == "" || wt["MAIL_PORT"] == main["MAIL_PORT"]) {
-		return "mail"
+	if cfg.Guard.MailSink && (main["MAIL_HOST"] != "" || main["MAIL_MAILER"] != "") {
+		local := got["MAIL_HOST"] == "127.0.0.1" || got["MAIL_HOST"] == "localhost"
+		if !local || got["MAIL_PORT"] == "" || got["MAIL_PORT"] == main["MAIL_PORT"] {
+			return "mail"
+		}
 	}
-	if cfg.Guard.WebhookSink && wt["ARBOVEIL_WEBHOOK_URL"] == "" {
+	if cfg.Guard.WebhookSink && got["ARBOVEIL_WEBHOOK_URL"] != webhookURL {
 		for key := range main {
 			if strings.Contains(key, "WEBHOOK") && !strings.HasPrefix(key, "ARBOVEIL_") {
 				return "webhook"
