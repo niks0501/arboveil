@@ -19,6 +19,13 @@ if (menu) {
     }
   });
 }
+document.addEventListener('keydown', (e) => {
+  if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input,textarea,select')) return;
+  e.preventDefault();
+  const field = one('#search')?.elements.q;
+  if (field) field.focus();
+  else location.assign(docs + 'search/#q');
+});
 const theme = one('#theme');
 function themeLabel() {
   theme.dataset.next = getComputedStyle(html).colorScheme === 'dark' ? 'light' : 'dark';
@@ -70,8 +77,10 @@ for (const pre of all('[data-copy]')) {
       window.getSelection()?.selectAllChildren(pre);
     }
   };
-  pre.before(button);
-  pre.after(status);
+  const box = document.createElement('div');
+  box.className = 'cmd-box';
+  pre.before(box);
+  box.append(button, pre, status);
 }
 if (one('#lab')) home();
 if (one('#filters')) {
@@ -224,3 +233,5 @@ window.addEventListener('afterprint', () => {
   printClosed = [];
 });
 html.classList.add('enhanced');
+// Arriving by the / key. The form is hidden until the line above, and a hidden field takes no focus.
+if (location.hash === '#q') one('#search')?.elements.q.focus();

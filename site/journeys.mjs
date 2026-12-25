@@ -185,6 +185,10 @@ try {
         await toggle.click();
         assert.equal(await el('#guide-steps > details.step[open]').count(), 0, 'Collapse all closes all 10 steps');
         assert.equal(await toggle.textContent(), 'Expand all');
+        // The approved docs layout: / opens search with the field ready for typing.
+        await page.keyboard.press('/');
+        await page.waitForURL(base + 'docs/search/#q');
+        await page.waitForFunction(() => document.activeElement?.name === 'q');
         await open('docs/#step-5');
         assert.equal(await el('#step-5').evaluate((d) => d.open), true, 'Deep link opens folded step 5');
         assert(await el('#cleanup').isVisible(), 'Optional cleanup stays visible');

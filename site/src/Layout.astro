@@ -101,30 +101,27 @@ const active = home
         <a class="fill" href={docs + 'install/'}>Install</a>
       </div>
     </header>
-    <div class:list={['frame', { home }]}>
+    <div class:list={['frame', home ? 'home' : 'docs']}>
       {!home && (
         <aside class="sidebar">
           <details class="topics-drawer" open>
             <summary class="topics-toggle">Guide topics</summary>
             <nav aria-label="Guide topics">
-              <span class="edition-label">
-                {prefix ? 'Pinned' : 'Stable'} · {stable}
-              </span>
+              <a class="find" href={docs + 'search/'} aria-current={topic === 'search/' ? 'page' : undefined}>
+                <Icon name="search" />
+                {topics['search/']}
+                <kbd aria-hidden="true">/</kbd>
+              </a>
               {topicGroups.map(([group, keys]) => (
                 <div class="topic-group">
                   <div class="topic-heading">{group}</div>
                   {keys.map((key) => (
-                    <a href={docs + key} aria-current={key === topic ? 'page' : undefined}>
+                    <a href={docs + key} aria-current={key === topic && !Astro.props.title ? 'page' : undefined}>
                       {topics[key]}
                     </a>
                   ))}
                 </div>
               ))}
-              <div class="topic-group topic-group-search">
-                <a href={docs + 'search/'} aria-current={topic === 'search/' ? 'page' : undefined}>
-                  {topics['search/']}
-                </a>
-              </div>
             </nav>
           </details>
         </aside>
@@ -147,7 +144,7 @@ const active = home
       {!home && (
         <aside class="toc">
           <nav aria-label="On this page">
-            <span class="kicker">On this page</span>
+            <span class="toc-title">On this page</span>
           </nav>
         </aside>
       )}
@@ -162,6 +159,7 @@ const active = home
       <a href={docs + 'whats-new/'}>What’s new</a>
       <a href={repo + '/tree/' + stable}>GitHub ↗</a>
     </footer>
+    {!home && <template id="copy-icon"><Icon name="copy" /></template>}
     <script src="./client.js"></script>
   </body>
 </html>
