@@ -718,7 +718,7 @@ body:has(.frame.home) .site-header {
   align-items: center;
   gap: 12px;
   padding: 13px 16px;
-  border-radius: 14px;
+  border-radius: 10px;
   background: var(--tint);
   color: var(--fg);
   font: 600 14px/1.4 var(--mono);
@@ -749,7 +749,7 @@ body:has(.frame.home) .site-header {
 }
 .pool span {
   padding: 13px 16px;
-  border-radius: 14px;
+  border-radius: 10px;
   background: var(--tint);
   font: 600 14px/1.4 var(--mono);
   text-align: center;
@@ -766,7 +766,7 @@ body:has(.frame.home) .site-header {
 .pool b {
   grid-column: 1 / -1;
   padding: 15px 18px;
-  border-radius: 14px;
+  border-radius: 10px;
   background: var(--glow);
   font: 650 15px/1.4 var(--face);
   text-align: center;
@@ -980,7 +980,7 @@ body:has(.frame.home) .site-header {
   min-height: 38px;
   padding: 0 13px;
   border: 0;
-  border-radius: 12px;
+  border-radius: 999px;
   color: var(--code-fg);
   background: color-mix(in srgb, var(--code-fg) 13%, transparent);
   font: 650 14px/1 var(--face);
@@ -1123,7 +1123,7 @@ body:has(.frame.home) .site-header {
     padding: 4px 8px;
   }
   .pick .response {
-    font-size: 12px;
+    font-size: 12.5px;
     white-space: nowrap;
   }
   .stage .prism {
@@ -1159,7 +1159,7 @@ body:has(.frame.home) .site-header {
     padding-inline: 2px;
   }
   .pick .response {
-    font-size: 11.5px;
+    font-size: 12.5px;
     white-space: nowrap;
   }
 }

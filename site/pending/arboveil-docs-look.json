@@ -1,0 +1,22 @@
+{
+  "id": "arboveil-docs-look",
+  "category": "Documentation",
+  "title": "Give every documentation page the website design",
+  "impact": "Guides, reference, limits, release notes, search, review and not found pages in every edition use the design recorded in DESIGN.md: a topic column with a search button, rounded panels for steps, release entries and diagrams, commands with the Copy button inside the block, and one column with Guide topics below 940px. Pressing / opens search. The install page puts the method links above the note about the agent’s environment. The home page takes smaller tile row corners, capsule Copy buttons and slightly larger phone labels. Text, commands, limits and addresses are unchanged. Arboveil CLI behavior is unchanged.",
+  "example": "Open /arboveil/docs/ and /arboveil/docs/limits/ at 1280px and 390px, then press /.",
+  "guide": "",
+  "review": {
+    "limits": "The private review index has no navigation bar. Release diagrams keep their own colours.",
+    "guideExemption": "Website presentation only; CLI commands, TOML settings, JSON schemas and release behavior are unchanged."
+  },
+  "paths": [
+    "site/automation/review.json",
+    "site/journeys.mjs",
+    "site/src/Install.astro",
+    "site/src/Layout.astro",
+    "site/src/client.js",
+    "site/src/home.css",
+    "site/src/pages/review.astro",
+    "site/src/style.css"
+  ]
+}

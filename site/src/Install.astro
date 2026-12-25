@@ -16,10 +16,10 @@ const methods = [
 ].filter(m => m.direct || (!historical && m.install));
 ---
 <h1>Install Arboveil</h1>
-<p class="callout">{prefix ? 'Pinned edition' : 'Current stable'} · <strong>{stable}</strong> · x64 and ARM64.
+<p class="lead">{prefix ? 'Pinned edition' : 'Current stable'} · <strong>{stable}</strong> · x64 and ARM64.
   {prefix ? <a href={base + 'docs/install/'}> Use current stable for updates and package managers →</a> : ' Choose one method. Update with the same method, not a second copy.'}</p>
-<p>Run as the agent’s user, inside its machine, container or remote session. The CLI includes the agent guide, not Git, agents or project dependencies. Nothing enables hooks.</p>
 <div class="tiles">{methods.map(m => <a href={'#' + m.id}>{m.title}</a>)}{historical && <a href="#archives">Manual archives</a>}</div>
+<p class="callout">Run as the agent’s user, inside its machine, container or remote session. The CLI includes the agent guide, not Git, agents or project dependencies. Nothing enables hooks.</p>
 {historical && installers.shell && <p>Direct commands check the script and archive with SHA-256, not a publisher signature. Inspect before pasting. Use a private writable directory.</p>}
 {methods.map(m => (
   <section>
