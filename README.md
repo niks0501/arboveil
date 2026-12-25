@@ -280,7 +280,7 @@ After 15 minutes without preview traffic the daemon stops the worktree's service
 | `migrate` | Built by `migrate_cmd` alone, empty without one. |
 | `base` | A copy of the main database, then `migrate_cmd` if set. A missing main database is an error. |
 
-PostgreSQL copies a database only while nothing else is connected to it. Arboveil never ends those sessions: it stops with `PG_BASE_BUSY`, so stop the app or set `template_source = "migrate"`. On PostgreSQL 18 with `file_copy_method = clone`, copies use `STRATEGY = FILE_COPY`.
+PostgreSQL copies a database only while nothing else is connected to it. Arboveil never ends those sessions: it stops with `PG_BASE_BUSY`, so stop the app or set `template_source = "migrate"`. On PostgreSQL 18 with `file_copy_method = clone`, copies use `STRATEGY = FILE_COPY`. A `db reset` before the first hydrate migrates with the settings hydrate would write.
 
 PostgreSQL templates are keyed by `migrate_cmd`, `env_key`, `template_source`, local script arguments, `database/{migrations,seeders,schema}`, `migrations`, `prisma`, `drizzle`, `alembic`, `db/migrate`, `db/schema.rb`, `db/structure.sql`, `supabase/migrations`, `schema.sql` and `schema_paths`.
 
@@ -290,7 +290,7 @@ In a linked worktree, URL values keep their scheme (including `+driver`), creden
 
 `gc --db` removes databases nothing uses: templates no worktree came from, staging databases of interrupted builds and spares left by a stopped daemon. `--dry-run` lists them; `--keep-templates N` keeps the N most recently used unused templates. The daemon does the same hourly, keeping templates used in the last 24 hours. Only databases Arboveil recorded creating are dropped, and only while the main checkout's settings still name that server and database. Databases with open sessions stay, and others that merely look like its own, including those made by earlier versions, are reported as skipped. Removing a left-behind MySQL or MariaDB spare needs the `PROCESS` privilege, without which other accounts' sessions cannot be seen. `gc --db` leaves the databases of worktrees to `clean` and the daemon's own cleanup.
 
-Arboveil likewise uses or drops a shadow database or file only if it created it: an existing one under that name stops hydration with `SHADOW_DB_NOT_OWNED`. `db reset` on PostgreSQL and MySQL runs through the daemon. Stop an older daemon after upgrading.
+Arboveil likewise uses or drops a shadow database or file only if it created it: an existing one under that name stops hydration with `SHADOW_DB_NOT_OWNED` before any env file names it. A database that only has a template's name is left as it is, and the worktree's database is built by itself. `db reset` on PostgreSQL and MySQL runs through the daemon. Stop an older daemon after upgrading.
 
 ### MySQL and MariaDB
 

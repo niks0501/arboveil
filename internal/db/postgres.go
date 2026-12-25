@@ -171,8 +171,12 @@ func buildPostgres(ctx context.Context, conn *sql.Conn, opts Options, baseDB, fr
 	}
 	done := false
 	defer func() {
-		if !done {
-			_, _ = conn.ExecContext(context.Background(), fmt.Sprintf(`DROP DATABASE IF EXISTS "%s" WITH (FORCE)`, stage))
+		if done {
+			return
+		}
+		// The record stays only while the database may, for gc to find.
+		if _, err := conn.ExecContext(context.Background(), fmt.Sprintf(`DROP DATABASE IF EXISTS "%s" WITH (FORCE)`, stage)); err == nil && opts.Ledger != nil {
+			_ = opts.Ledger.Forget(stage)
 		}
 	}()
 	// Recorded before the migration, which is where a build is interrupted.
@@ -264,8 +268,18 @@ func provisionPostgres(ctx context.Context, opts Options, forceReset bool) (*Res
 	if wtExists && !forceReset {
 		return res, nil
 	}
-	res.Rebuilt = true
 	res.Reset = forceReset
+	// Recorded only once the database is made, and under the template's lock, so a failure keeps the
+	// old lineage and no collection sees the template used but unpinned.
+	built := func(template string) (*Result, error) {
+		if opts.Ledger != nil {
+			if err := opts.Ledger.Built(template); err != nil {
+				return nil, err
+			}
+		}
+		res.TemplateDB = template
+		return res, nil
+	}
 
 	// A copy of the main database is made fresh each time: a cached one would hold stale data.
 	source := opts.Config.TemplateSource
@@ -283,11 +297,11 @@ func provisionPostgres(ctx context.Context, opts Options, forceReset bool) (*Res
 			if err := clonePostgresBase(ctx, lockConn, opts, baseDB, wtDB, wtExists); err != nil {
 				return nil, err
 			}
-			return res, nil
+			return built("")
 		}
 	}
 
-	tplExists, err := pgExists(ctx, lockConn, tplDB)
+	identity, tplExists, err := pgIdentity(ctx, lockConn, tplDB)
 	if err != nil {
 		return nil, err
 	}
@@ -295,13 +309,15 @@ func provisionPostgres(ctx context.Context, opts Options, forceReset bool) (*Res
 		if err := buildPostgres(ctx, lockConn, opts, baseDB, "", tplDB, false, true); err != nil {
 			return nil, err
 		}
-	}
-	res.TemplateDB = tplDB
-	// Marked used under the template's lock, so a collection waiting on it sees the use.
-	if opts.Ledger != nil {
-		if err := opts.Ledger.Used(tplDB); err != nil {
+	} else if ours, err := opts.owns(tplDB, identity); err != nil {
+		return nil, err
+	} else if !ours {
+		// A database that only has the template's name is someone else's: it is neither copied nor
+		// disconnected, and this worktree's database is built by itself.
+		if err := buildPostgres(ctx, lockConn, opts, baseDB, "", wtDB, wtExists, false); err != nil {
 			return nil, err
 		}
+		return built("")
 	}
 
 	if wtExists {
@@ -316,7 +332,7 @@ func provisionPostgres(ctx context.Context, opts Options, forceReset bool) (*Res
 	if err := createDatabase(ctx, lockConn, wtDB, tplDB); err != nil {
 		return nil, aperr.Wrap(err, "PG_CLONE_FAILED", fmt.Sprintf("CREATE DATABASE %s WITH TEMPLATE %s failed: %v", wtDB, tplDB, err), "arboveil db reset --json")
 	}
-	return res, nil
+	return built(tplDB)
 }
 
 // clonePostgresBase copies the main database under a staging name, then applies the branch's migrations.

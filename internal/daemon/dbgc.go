@@ -79,7 +79,8 @@ func (d *Daemon) retireSpare(o db.Options, name string) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(d.gitContext, 5*time.Second)
+	// Spares are retired during shutdown, after the daemon's work is canceled.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(d.gitContext), 5*time.Second)
 	defer cancel()
 	return d.store.ForgetWarm(ctx, endpoint, name)
 }
@@ -92,9 +93,10 @@ type dbLedger struct {
 	worktree string
 }
 
-// context is the daemon's: a caller giving up must not lose the record of a database already created.
+// context outlasts both the caller, who must not lose the record of a database already created, and
+// shutdown, which cancels the daemon's work before its spares are dropped.
 func (l dbLedger) context() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(l.d.gitContext, 5*time.Second)
+	return context.WithTimeout(context.WithoutCancel(l.d.gitContext), 5*time.Second)
 }
 
 func (l dbLedger) Created(name, identity string) error {
@@ -110,18 +112,19 @@ func (l dbLedger) Owns(name, identity string) (bool, error) {
 	return ok, err
 }
 
-func (l dbLedger) Used(name string) error {
+func (l dbLedger) Built(template string) error {
 	ctx, cancel := l.context()
 	defer cancel()
-	if err := l.d.store.TouchOwned(ctx, l.endpoint, name); err != nil {
-		return err
+	if template != "" {
+		if err := l.d.store.TouchOwned(ctx, l.endpoint, template); err != nil {
+			return err
+		}
 	}
-	// Pinned while the template is still locked, so no collection can see it used and unpinned.
 	rec, err := l.d.store.GetWorktree(l.worktree)
 	if err != nil || rec == nil {
 		return err
 	}
-	return l.d.store.PinTemplate(ctx, l.worktree, l.endpoint, name)
+	return l.d.store.PinTemplate(ctx, l.worktree, l.endpoint, template)
 }
 
 func (l dbLedger) Forget(name string) error {
@@ -142,17 +145,6 @@ func (d *Daemon) own(o *db.Options) error {
 	}
 	o.Ledger = dbLedger{d, endpoint, base, o.WorktreeRoot}
 	return nil
-}
-
-// pinTemplate keeps the template a lease's database was made from. A reused database keeps its pin.
-func (d *Daemon) pinTemplate(ctx context.Context, worktreePath, endpoint string, res *db.Result) error {
-	if res.TemplateDB == "" && !res.Rebuilt {
-		return nil
-	}
-	// A caller giving up must not leave a built database without its lineage.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	return d.store.PinTemplate(ctx, worktreePath, endpoint, res.TemplateDB)
 }
 
 // trackTarget records the server and base a lease derives from. Only server databases leave others behind.
@@ -370,7 +362,7 @@ func (d *Daemon) collectTarget(ctx context.Context, t state.DBTarget, q DBGCRequ
 		if owner == d.dbOwner() || referenced[name] {
 			continue
 		}
-		found, busy, err := db.SpareState(ctx, o, name)
+		drops, busy, err := db.SpareState(ctx, o, name)
 		if err != nil {
 			skip(name, "its sessions cannot be checked: "+err.Error())
 			continue
@@ -386,9 +378,7 @@ func (d *Daemon) collectTarget(ctx context.Context, t state.DBTarget, q DBGCRequ
 				continue
 			}
 		}
-		if found {
-			out.Removed = append(out.Removed, name)
-		}
+		out.Removed = append(out.Removed, drops...)
 		if q.DryRun {
 			continue
 		}

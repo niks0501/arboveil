@@ -150,7 +150,7 @@ func TestPostgresPgTemplateProvisionResetDrop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reused.TemplateDB != "" || reused.Rebuilt {
+	if reused.TemplateDB != "" {
 		t.Fatalf("reused clone reported %+v", reused)
 	}
 

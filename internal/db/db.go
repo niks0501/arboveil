@@ -34,7 +34,8 @@ import (
 type Ledger interface {
 	Created(name, identity string) error
 	Owns(name, identity string) (bool, error)
-	Used(name string) error
+	// Built records what the worktree's database was just made from: a template, or nothing.
+	Built(template string) error
 	Forget(name string) error
 }
 
@@ -86,8 +87,6 @@ type Result struct {
 	EnvValue   string `json:"env_value"`
 	DurationMS int64  `json:"duration_ms"`
 	Reset      bool   `json:"reset,omitempty"`
-	// Rebuilt says the database was made now rather than found.
-	Rebuilt bool `json:"-"`
 }
 
 var validIdentRe = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]{0,62}$`)
@@ -246,7 +245,7 @@ func Drop(ctx context.Context, opts Options, dbName, dbPath string) error {
 			return e
 		}
 		shadow := envfile.ShadowName(expected)
-		if m, e := os.Lstat(shadow + sqliteOwned); e != nil || !m.Mode().IsRegular() {
+		if !shadowOwned(shadow) {
 			return nil
 		}
 		if e := removeSQLite(shadow); e != nil {
@@ -417,10 +416,8 @@ func removeSQLite(path string) error {
 	return nil
 }
 
-// placeMarker creates path anew inside the worktree, refusing a directory that leads elsewhere. A link
-// already at path is removed, never written through.
-func placeMarker(worktree, path string) error {
-	dir := filepath.Dir(path)
+// insideWorktree creates dir, refusing one that leads outside the worktree.
+func insideWorktree(worktree, dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -434,6 +431,15 @@ func placeMarker(worktree, path string) error {
 	}
 	if rel, err := filepath.Rel(root, real); err != nil || !filepath.IsLocal(rel) {
 		return aperr.New("SQLITE_PATH_REDIRECTED", fmt.Sprintf("refusing SQLite directory %s that leads outside the worktree", dir), "remove the link and run arboveil hydrate --json")
+	}
+	return nil
+}
+
+// placeMarker creates path anew inside the worktree. A link already at path is removed, never written
+// through.
+func placeMarker(worktree, path string) error {
+	if err := insideWorktree(worktree, filepath.Dir(path)); err != nil {
+		return err
 	}
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return err
@@ -462,7 +468,7 @@ func provisionSQLite(ctx context.Context, opts Options, forceReset bool) (*Resul
 		EnvValue: dest,
 		Reset:    forceReset,
 	}
-	if err := ClaimShadow(opts); err != nil {
+	if err := ClaimShadow(ctx, opts); err != nil {
 		return nil, err
 	}
 	_, goldenErr := os.Stat(golden)
@@ -686,7 +692,6 @@ func provisionMySQL(ctx context.Context, opts Options, forceReset bool) (*Result
 		DBName:   wtDB,
 		EnvValue: wtDB,
 		Reset:    forceReset,
-		Rebuilt:  true,
 	}, nil
 }
 
@@ -775,20 +780,25 @@ func migrateEnv(mode, envKey, dbName, server string, baseEnv map[string]string, 
 	return envMap
 }
 
+// Inherited is what a worktree's processes can see: services inherit the daemon's environment beneath
+// the caller's, and the worktree's own files over both.
+func Inherited(caller []string, worktree map[string]string) map[string]string {
+	env := map[string]string{}
+	for _, list := range [][]string{os.Environ(), caller} {
+		for _, pair := range list {
+			if k, v, ok := strings.Cut(pair, "="); ok && k != "" {
+				env[k] = v
+			}
+		}
+	}
+	maps.Copy(env, worktree)
+	return env
+}
+
 // shadowFor names the shadow database a migration or the app is given, or nothing. It reads the same
 // variables they do, so what they are handed is what gets created and checked.
 func shadowFor(opts Options, dbName string) string {
-	env := map[string]string{}
-	caller := opts.CallerEnv
-	if caller == nil {
-		caller = os.Environ()
-	}
-	for _, pair := range caller {
-		if k, v, ok := strings.Cut(pair, "="); ok {
-			env[k] = v
-		}
-	}
-	maps.Copy(env, opts.WorktreeEnv)
+	env := Inherited(opts.CallerEnv, opts.WorktreeEnv)
 	if _, ok := envfile.IsolatedDatabaseVars(env, Server(opts), opts.Config.EnvKey, opts.Config.Mode, dbName)["SHADOW_DATABASE_URL"]; ok {
 		return envfile.ShadowName(dbName)
 	}
@@ -804,41 +814,95 @@ func Server(o Options) string {
 	return strings.TrimPrefix(endpoint, "tcp:")
 }
 
-// sqliteOwned marks a shadow file arboveil made.
+// sqliteOwned is a second link to a shadow file arboveil made. It shows that the file is that one, not
+// something put at its name since.
 const sqliteOwned = ".owned"
 
-// ClaimShadow creates the file that stands in for a SQLite SHADOW_DATABASE_URL, which Prisma empties.
-// Anything else already at that name is left alone and refused.
-func ClaimShadow(o Options) error {
-	if o.Config.Mode != "sqlite-backup" {
-		return nil
+func shadowOwned(path string) bool {
+	file, err := os.Lstat(path)
+	marker, markerErr := os.Lstat(path + sqliteOwned)
+	return err == nil && markerErr == nil && file.Mode().IsRegular() && os.SameFile(file, marker)
+}
+
+// ClaimShadow makes the database or file a worktree's SHADOW_DATABASE_URL will name, which Prisma
+// empties. Anything else already at that name is left alone and refused.
+func ClaimShadow(ctx context.Context, o Options) error {
+	switch o.Config.Mode {
+	case "sqlite-backup":
+		return claimSQLiteShadow(o)
+	case "pg-template":
+		wtDB, _, _ := ResolveTarget(o)
+		if shadowFor(o, wtDB) == "" {
+			return nil
+		}
+		dsn, _, err := postgresAdminDSN(o)
+		if err != nil {
+			return err
+		}
+		pool, err := sql.Open("pgx", dsn)
+		if err != nil {
+			return err
+		}
+		defer pool.Close()
+		conn, err := pool.Conn(ctx)
+		if err != nil {
+			return aperr.Wrap(err, "PG_UNREACHABLE", fmt.Sprintf("cannot reach PostgreSQL server: %v", err), "start PostgreSQL or check [database].dsn")
+		}
+		defer conn.Close()
+		return ensurePostgresShadow(ctx, conn, o, wtDB)
+	case "mysql", "mysql-pool", "mysql-schema":
+		wtDB, _, _ := ResolveTarget(o)
+		name := shadowFor(o, wtDB)
+		if name == "" {
+			return nil
+		}
+		dsn, _, err := mysqlAdminDSN(o)
+		if err != nil {
+			return err
+		}
+		conn, err := sql.Open("mysql", dsn)
+		if err != nil {
+			return err
+		}
+		defer conn.Close()
+		if err := conn.PingContext(ctx); err != nil {
+			return aperr.Wrap(err, "MYSQL_UNREACHABLE", fmt.Sprintf("cannot reach MySQL/MariaDB server: %v", err), "start MySQL/MariaDB or check DB_HOST/DB_PORT in .env")
+		}
+		return ensureMySQLShadow(ctx, conn, o, name)
 	}
+	return nil
+}
+
+func claimSQLiteShadow(o Options) error {
 	path := shadowFor(o, sqliteDestPath(o.WorktreeRoot, o.Slug))
 	if path == "" {
 		return nil
 	}
-	marker := path + sqliteOwned
-	found, err := os.Lstat(path)
-	if err != nil && !os.IsNotExist(err) {
+	_, statErr := os.Lstat(path)
+	if statErr != nil && !os.IsNotExist(statErr) {
+		return statErr
+	}
+	if statErr == nil && !shadowOwned(path) {
+		return shadowTaken(path)
+	}
+	if err := insideWorktree(o.WorktreeRoot, filepath.Dir(path)); err != nil {
 		return err
 	}
-	if err == nil {
-		if m, merr := os.Lstat(marker); merr != nil || !m.Mode().IsRegular() || !found.Mode().IsRegular() {
-			return shadowTaken(path)
-		}
-	}
-	// The marker goes down first: it also refuses a directory that leads outside the worktree.
-	if err := placeMarker(o.WorktreeRoot, marker); err != nil {
-		return err
-	}
-	if found != nil {
+	if statErr == nil {
 		return nil
+	}
+	// A marker left by a file that is gone proves nothing about the next one.
+	if err := os.Remove(path + sqliteOwned); err != nil && !os.IsNotExist(err) {
+		return err
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
-	return f.Close()
+	if err := errors.Join(f.Close(), os.Link(path, path+sqliteOwned)); err != nil {
+		return errors.Join(err, os.Remove(path))
+	}
+	return nil
 }
 
 var keywordPassword = regexp.MustCompile(`(?:^|\s)password\s*=\s*('[^']*'|\S+)`)
@@ -884,6 +948,18 @@ func scrubOutput(env map[string]string, out string) string {
 		}
 	}
 	return m.Scrub(out)
+}
+
+// ResetEnv is the environment a reset migrates with: what hydrate would write, beneath what the
+// worktree's files already hold. A worktree never hydrated has only the former.
+func ResetEnv(o Options, cfg *config.Config, masker *redact.Masker) (map[string]string, error) {
+	_, _, value := ResolveTarget(o)
+	env, err := envfile.Isolated(o.MainRepoRoot, o.WorktreeRoot, cfg, envfile.RewriteContext{WorktreeSlug: o.Slug, DBDatabase: value, MainEnv: o.MainEnv, DBServer: Server(o)}, masker)
+	if err != nil {
+		return nil, err
+	}
+	maps.Copy(env, o.WorktreeEnv)
+	return env, nil
 }
 
 // runMigrateCmd runs migrate_cmd in the worktree, so it applies that branch's migrations.

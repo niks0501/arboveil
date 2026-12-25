@@ -251,4 +251,16 @@ func TestIsolateKeepsTheURLOfALaterFile(t *testing.T) {
 	if got := Load(wtDir, files, masker)["DATABASE_URL"]; got != "postgres://user:pass@127.0.0.1:5432/shop_av_wt?sslmode=disable" {
 		t.Fatalf("merged DATABASE_URL = %q", got)
 	}
+
+	// Intent (env policy): a strict file takes over no URL, or password, that is not shared.
+	cfg.Env.DefaultPolicy = "strict"
+	strictDir := t.TempDir()
+	for _, name := range files {
+		if _, err := IsolateFile(mainDir, strictDir, name, cfg, rctx, masker); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := Load(strictDir, files, masker)["DATABASE_URL"]; got != "shop_av_wt" {
+		t.Fatalf("strict DATABASE_URL = %q", got)
+	}
 }

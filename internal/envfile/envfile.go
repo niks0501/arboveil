@@ -325,6 +325,9 @@ type RewriteContext struct {
 	RedisMode     string // "db", "prefix", or empty without isolation
 	WorktreeSlot  int
 	StoragePath   string
+	// Approve sees what a file will hold before it is written and may refuse it.
+	Approve func(values map[string]string) error
+	preview bool
 }
 
 // RewriteResult summarizes what happened while isolating a single .env file.
@@ -356,6 +359,27 @@ func Interpolate(tmpl string, vars map[string]string, fallback map[string]string
 		}
 		return match
 	})
+}
+
+// Isolated is what IsolateTracked would write across cfg's env files, merged as Load merges them,
+// without writing any.
+func Isolated(mainRepoRoot, worktreeRoot string, cfg *config.Config, rctx RewriteContext, masker *redact.Masker) (map[string]string, error) {
+	out := map[string]string{}
+	rctx.preview = true
+	rctx.Approve = func(values map[string]string) error {
+		for k, v := range values {
+			if _, ok := out[k]; !ok {
+				out[k] = v
+			}
+		}
+		return nil
+	}
+	for _, rel := range cfg.Env.Files {
+		if _, err := IsolateFile(mainRepoRoot, worktreeRoot, rel, cfg, rctx, masker); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // IsolateFile generates an isolated .env file in worktreeRoot from mainRepoRoot according to cfg.
@@ -477,15 +501,35 @@ func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Conf
 		Source: sourceUsed,
 	}
 
+	blocked := func(k, v string) (string, bool) {
+		pattern, isLive := redact.DetectLiveKey(v)
+		_, explicitlyShared := shareSet[k]
+		return pattern, cfg.Guard.BlockLiveKeys && isLive && (cfg.Env.DefaultPolicy == "strict" || !explicitlyShared)
+	}
+	// passed is the main value of k when the policy would write it into a worktree file.
+	passed := func(k string) string {
+		_, shared := shareSet[k]
+		_, suffixed := suffixSet[k]
+		switch cfg.Env.DefaultPolicy {
+		case "template-only":
+			if !shared {
+				return ""
+			}
+		case "strict":
+			if !shared && !suffixed {
+				return ""
+			}
+		}
+		if _, no := blocked(k, rctx.MainEnv[k]); no {
+			return ""
+		}
+		return rctx.MainEnv[k]
+	}
+
 	if cfg.Guard.BlockLiveKeys {
 		for _, k := range doc.Keys() {
 			v, _ := doc.Get(k)
-			pattern, isLive := redact.DetectLiveKey(v)
-			if !isLive {
-				continue
-			}
-			_, explicitlyShared := shareSet[k]
-			if cfg.Env.DefaultPolicy == "strict" || !explicitlyShared {
+			if pattern, no := blocked(k, v); no {
 				res.BlockedLiveKeys = append(res.BlockedLiveKeys, redact.LiveKeyFinding{
 					File:    relPath,
 					Key:     k,
@@ -548,7 +592,7 @@ func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Conf
 			} else {
 				doc.Set(cfg.Database.EnvKey, rctx.DBDatabase)
 			}
-		} else if rewritten, ok := RewriteDatabaseURL(rctx.MainEnv[cfg.Database.EnvKey], rctx.DBDatabase); ok {
+		} else if rewritten, ok := RewriteDatabaseURL(passed(cfg.Database.EnvKey), rctx.DBDatabase); ok {
 			// The first file wins the merge, so a bare name here would hide the URL a later file holds.
 			doc.Set(cfg.Database.EnvKey, rewritten)
 		} else {
@@ -645,6 +689,14 @@ func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Conf
 		if dest, e := os.Stat(destPath); e == nil && os.SameFile(src, dest) {
 			return nil, fmt.Errorf("refusing to rewrite main environment through %s", destPath)
 		}
+	}
+	if rctx.Approve != nil {
+		if err := rctx.Approve(doc.Map()); err != nil {
+			return nil, err
+		}
+	}
+	if rctx.preview {
+		return res, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
 		return nil, err

@@ -106,15 +106,16 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 	}
 	var standby string
 	claimed := false
-	if !wt.IsMain && cfg.Database.Mode == "mysql" {
+	if !wt.IsMain && (cfg.Database.Mode == "mysql" || cfg.Database.Mode == "pg-template") {
 		if rec.DBName != "" {
+			// Cleanup goes by the recorded server, so changed settings are refused rather than recorded over it.
 			if err := d.restoreLease(&opts, *rec); err != nil {
 				return nil, err
 			}
 			if opts.Slug != wt.Slug {
 				standby = opts.Slug
 			}
-		} else if cfg.Database.MigrateCmd != "" {
+		} else if cfg.Database.Mode == "mysql" && cfg.Database.MigrateCmd != "" {
 			standby = d.standbys.Claim(&opts)
 			if standby != "" {
 				opts.Slug = standby
@@ -162,18 +163,6 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 			}
 		}
 	}
-	// Claimed before any env file points at it, over the variables those files will hold.
-	if !wt.IsMain {
-		claim := opts
-		claim.WorktreeEnv = maps.Clone(mainEnv)
-		if claim.WorktreeEnv == nil {
-			claim.WorktreeEnv = map[string]string{}
-		}
-		maps.Copy(claim.WorktreeEnv, envfile.Load(wt.WorktreePath, cfg.Env.Files, d.masker))
-		if err := db.ClaimShadow(claim); err != nil {
-			return nil, err
-		}
-	}
 	rctx := envfile.RewriteContext{
 		WorktreeSlug:   wt.Slug,
 		Origin:         origin,
@@ -191,6 +180,14 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		WorktreeSlot:   rec.WorktreeSlot,
 		StoragePath:    storagePath,
 	}
+	if !wt.IsMain {
+		// A shadow that is not arboveil's is refused before any file names it.
+		rctx.Approve = func(values map[string]string) error {
+			claim := opts
+			claim.WorktreeEnv = values
+			return db.ClaimShadow(ctx, claim)
+		}
+	}
 	var envResults []*envfile.RewriteResult
 	for _, rel := range cfg.Env.Files {
 		if wt.IsMain {
@@ -203,6 +200,10 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		}
 		er, err := envfile.IsolateTracked(wt.MainRepoPath, wt.WorktreePath, rel, cfg, rctx, d.masker, inputs)
 		if err != nil {
+			var refused *aperr.Error
+			if errors.As(err, &refused) {
+				return nil, err
+			}
 			return nil, aperr.Wrap(err, "ENV_ISOLATE_FAILED", fmt.Sprintf("failed to isolate %s: %v", rel, err), "check [env] settings in arboveil.toml")
 		}
 		envResults = append(envResults, er)
@@ -230,9 +231,6 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		rec.GoldenPath = dbRes.GoldenPath
 
 		if err := saveLease(); err != nil {
-			return nil, err
-		}
-		if err := d.pinTemplate(ctx, rec.WorktreePath, endpoint, dbRes); err != nil {
 			return nil, err
 		}
 		d.standbys.Refill(d.gitContext, opts)
@@ -301,8 +299,7 @@ func overlayEnv(env map[string]string, cfg *config.Config, wt *gitwt.Info, rec *
 		value := dbValue
 		if !wt.IsMain {
 			// Hooks, services and exec also inherit variables no env file holds.
-			inherited := environment(os.Environ(), callerEnv)
-			maps.Copy(inherited, env)
+			inherited := db.Inherited(callerEnv, env)
 			maps.Copy(env, envfile.ChildDatabaseVars(inherited, server, cfg.Database.EnvKey, cfg.Database.Mode, value))
 			// A URL stays a URL, naming the worktree's database.
 			if rewritten, ok := envfile.RewriteDatabaseURL(inherited[cfg.Database.EnvKey], value); ok {

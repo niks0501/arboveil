@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -231,8 +232,8 @@ func TestMySQLSpareStateNeedsTheProcessPrivilege(t *testing.T) {
 			}
 		}
 	})
-	if found, busy, err := SpareState(context.Background(), o, base); err != nil || !found || busy {
-		t.Fatalf("with PROCESS: found %v busy %v, %v", found, busy, err)
+	if drops, busy, err := SpareState(context.Background(), o, base); err != nil || !slices.Equal(drops, []string{base}) || busy {
+		t.Fatalf("with PROCESS: drops %v busy %v, %v", drops, busy, err)
 	}
 	o.MainEnv = maps.Clone(o.MainEnv)
 	o.MainEnv["DB_USERNAME"] = user

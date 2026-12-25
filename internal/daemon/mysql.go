@@ -121,22 +121,15 @@ func (d *Daemon) handleReset(w http.ResponseWriter, r *http.Request) {
 			d.failure(w, e)
 			return
 		}
-		leased = true
+	}
+	if o.WorktreeEnv, e = db.ResetEnv(o, cfg, d.masker); e != nil {
+		d.failure(w, e)
+		return
 	}
 	res, e := db.Provision(r.Context(), o, true)
 	if e != nil {
 		d.failure(w, e)
 		return
-	}
-	if leased {
-		endpoint, e := db.Endpoint(o)
-		if e == nil {
-			e = d.pinTemplate(r.Context(), wt.WorktreePath, endpoint, res)
-		}
-		if e != nil {
-			d.failure(w, e)
-			return
-		}
 	}
 	writeJSON(w, 200, res)
 }

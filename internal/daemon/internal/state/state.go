@@ -19,6 +19,8 @@ import (
 type Store struct {
 	db   *sql.DB
 	path string
+	// Now stamps when a database was last used; nil means the wall clock.
+	Now func() time.Time
 }
 
 // WorktreeRecord stores persistent lease metadata for one hydrated worktree.

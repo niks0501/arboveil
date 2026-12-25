@@ -38,7 +38,7 @@ func (r *Runner) cmdDB(ctx context.Context, args []string) error {
 	} else {
 		mainEnv := envfile.Load(wt.MainRepoPath, cfg.Env.Files, r.Masker)
 		wtEnv := envfile.Load(wt.WorktreePath, cfg.Env.Files, r.Masker)
-		res, err = db.Provision(ctx, db.Options{
+		opts := db.Options{
 			MainRepoRoot: wt.MainRepoPath,
 			WorktreeRoot: wt.WorktreePath,
 			Project:      cfg.Project,
@@ -46,7 +46,13 @@ func (r *Runner) cmdDB(ctx context.Context, args []string) error {
 			Config:       cfg.Database,
 			MainEnv:      mainEnv,
 			WorktreeEnv:  wtEnv,
-		}, true)
+		}
+		if !wt.IsMain {
+			if opts.WorktreeEnv, err = db.ResetEnv(opts, cfg, r.Masker); err != nil {
+				return err
+			}
+		}
+		res, err = db.Provision(ctx, opts, true)
 	}
 	if err != nil {
 		return err

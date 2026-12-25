@@ -66,7 +66,7 @@ func (l memoryLedger) Owns(name, identity string) (bool, error) {
 	recorded, ok := l[name]
 	return ok && recorded == identity, nil
 }
-func (l memoryLedger) Used(string) error        { return nil }
+func (l memoryLedger) Built(string) error       { return nil }
 func (l memoryLedger) Forget(name string) error { delete(l, name); return nil }
 
 // withHelper points o's migrate_cmd at TestMigrateHelper.
@@ -544,6 +544,12 @@ func TestShadowIsNamedOnlyOnTheWorktreesServer(t *testing.T) {
 	if got := shadowFor(o, "shop_av_feat"); got != "" {
 		t.Fatalf("shadow on another server = %q", got)
 	}
+	// Services inherit the daemon's environment beneath the caller's.
+	t.Setenv("SHADOW_DATABASE_URL", "postgres://u@db.internal:6000/shadow")
+	o.CallerEnv, o.WorktreeEnv = []string{}, nil
+	if got := shadowFor(o, "shop_av_feat"); got != "shop_av__sh_feat" {
+		t.Fatalf("shadow from the daemon = %q", got)
+	}
 }
 
 // Intent (SQLite shadow): Prisma empties the shadow file, so only one arboveil made is ever handed out
@@ -591,5 +597,122 @@ func TestSQLiteShadowIsArboveilsOwnFile(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("a file arboveil did not make was removed: %v", err)
+	}
+	// A file put where arboveil's was is not arboveil's, whatever the marker beside it says.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Provision(ctx, o, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, wt, shadow, "another database")
+	_, err = Provision(ctx, o, true)
+	requireCode(t, err, "SHADOW_DB_NOT_OWNED")
+	if err := Drop(ctx, o, res.DBName, res.DBPath); err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := os.ReadFile(path); err != nil || string(kept) != "another database" {
+		t.Fatalf("the replacement was changed: %q, %v", kept, err)
+	}
+}
+
+// lineageLedger notes each template it is told a database was made from, and whether that database was
+// there by then.
+type lineageLedger struct {
+	memoryLedger
+	built func(template string)
+}
+
+func (l lineageLedger) Built(template string) error { l.built(template); return nil }
+
+// Intent (verified templates and lineage): a database that only has a template's name is neither copied
+// nor disconnected, lineage is recorded for a database that exists, and a failed build leaves no record.
+func TestPostgresTemplateProofAndRecords(t *testing.T) {
+	admin, o := disposablePostgres(t)
+	ctx := context.Background()
+	exists := func(name string) bool {
+		var found bool
+		if err := admin.QueryRow(`SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname = $1)`, name).Scan(&found); err != nil {
+			t.Error(err)
+		}
+		return found
+	}
+	owned := memoryLedger{}
+	var lineage []string
+	o.Ledger = lineageLedger{owned, func(template string) {
+		lineage = append(lineage, fmt.Sprintf("%s %v", template, exists(SanitizeDBName(o.MainEnv["DB_DATABASE"], o.Slug))))
+	}}
+	t.Cleanup(func() {
+		rows, err := admin.Query(`SELECT datname FROM pg_database WHERE datname LIKE $1`, o.MainEnv["DB_DATABASE"]+"_av_%")
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		var names []string
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				t.Error(err)
+			}
+			names = append(names, name)
+		}
+		rows.Close()
+		for _, name := range names {
+			if _, err := admin.Exec(fmt.Sprintf(`DROP DATABASE IF EXISTS "%s" WITH (FORCE)`, name)); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	first, err := Provision(ctx, o, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{first.TemplateDB + " true"}; first.TemplateDB == "" || !slices.Equal(lineage, want) {
+		t.Fatalf("lineage = %q, want %q", lineage, want)
+	}
+
+	// The same name, but no longer a database arboveil has a record of.
+	delete(owned, first.TemplateDB)
+	other, err := sql.Open("pgx", fmt.Sprintf("postgres://postgres@%s:%s/%s?sslmode=disable", o.MainEnv["DB_HOST"], o.MainEnv["DB_PORT"], first.TemplateDB))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	session, err := other.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if _, err := session.ExecContext(ctx, `CREATE TABLE theirs (id int)`); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Provision(ctx, o, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.PingContext(ctx); err != nil {
+		t.Fatalf("the other app's session was ended: %v", err)
+	}
+	clone, err := sql.Open("pgx", fmt.Sprintf("postgres://postgres@%s:%s/%s?sslmode=disable", o.MainEnv["DB_HOST"], o.MainEnv["DB_PORT"], again.DBName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var copied bool
+	err = clone.QueryRow(`SELECT to_regclass('theirs') IS NOT NULL`).Scan(&copied)
+	clone.Close()
+	if err != nil || copied || again.TemplateDB != "" {
+		t.Fatalf("copied their data %v, template %q, %v", copied, again.TemplateDB, err)
+	}
+
+	recorded, published := len(owned), len(lineage)
+	o.Config.MigrateCmd = "exit 1"
+	if _, err := Provision(ctx, o, true); err == nil {
+		t.Fatal("a failing migration was accepted")
+	}
+	if len(owned) != recorded || len(lineage) != published {
+		t.Fatalf("after a failed build: records %v, lineage %q", owned, lineage)
 	}
 }

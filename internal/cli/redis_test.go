@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -305,15 +306,23 @@ func TestSQLiteResetNeedsNoDaemon(t *testing.T) {
 	home, repo := t.TempDir(), t.TempDir()
 	t.Setenv("ARBOVEIL_PROXY_PORT", strconv.Itoa(pickFreePort(t)))
 	runGitClean(t, repo, "init", "-b", "main")
+	record := `echo "$DIRECT_URL" > direct.txt`
+	if runtime.GOOS == "windows" {
+		record = `echo %DIRECT_URL%> direct.txt`
+	}
 	mustWriteFile(t, filepath.Join(repo, "arboveil.toml"), `version=2
 project="shop"
 [database]
 mode="sqlite-backup"
 golden_path="shop.sqlite"
+migrate_cmd='`+record+`'
+[env]
+files=[".env"]
 [deps]
 strategy="none"
 `)
 	mustWriteFile(t, filepath.Join(repo, "shop.sqlite"), "")
+	mustWriteFile(t, filepath.Join(repo, ".env"), "DIRECT_URL=file:./shop.sqlite\n")
 	runGitClean(t, repo, "add", "arboveil.toml")
 	runGitClean(t, repo, "commit", "-m", "shop")
 	dir := filepath.Join(t.TempDir(), "a")
@@ -326,5 +335,10 @@ strategy="none"
 	}
 	if _, err := os.Stat(filepath.Join(home, "daemon.json")); !os.IsNotExist(err) {
 		t.Fatalf("a SQLite reset started a daemon: %v", err)
+	}
+	// A worktree never hydrated is migrated with the settings hydrate would write.
+	seen, err := os.ReadFile(filepath.Join(dir, "direct.txt"))
+	if err != nil || !strings.Contains(string(seen), ".arboveil") {
+		t.Fatalf("reset migrated with DIRECT_URL %q, %v", seen, err)
 	}
 }

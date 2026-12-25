@@ -58,10 +58,17 @@ func (s *Store) DBTargets() ([]DBTarget, error) {
 	return out, rows.Err()
 }
 
+func (s *Store) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
 // RecordOwned keeps the evidence that arboveil created a database: its server, base, name and the
 // server's own identifier for it. A name alone never shows that.
 func (s *Store) RecordOwned(ctx context.Context, endpoint, base, name, identity string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO db_owned(endpoint,name,base,identity,last_used) VALUES(?,?,?,?,?)`, endpoint, name, base, identity, time.Now().UnixNano())
+	_, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO db_owned(endpoint,name,base,identity,last_used) VALUES(?,?,?,?,?)`, endpoint, name, base, identity, s.now().UnixNano())
 	return err
 }
 
@@ -76,7 +83,7 @@ func (s *Store) Owned(ctx context.Context, endpoint, base, name, identity string
 }
 
 func (s *Store) TouchOwned(ctx context.Context, endpoint, name string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE db_owned SET last_used=? WHERE endpoint=? AND name=?`, time.Now().UnixNano(), endpoint, name)
+	_, err := s.db.ExecContext(ctx, `UPDATE db_owned SET last_used=? WHERE endpoint=? AND name=?`, s.now().UnixNano(), endpoint, name)
 	return err
 }
 

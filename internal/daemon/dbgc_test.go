@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"github.com/niks0501/arboveil/internal/config"
 	"github.com/niks0501/arboveil/internal/daemon/internal/state"
 	"github.com/niks0501/arboveil/internal/db"
+	"github.com/niks0501/arboveil/internal/envfile"
 	"github.com/niks0501/arboveil/internal/fileinput"
 	"github.com/niks0501/arboveil/internal/gitwt"
 	"github.com/niks0501/arboveil/internal/redact"
@@ -187,6 +189,16 @@ func TestCollectAbandonedMySQLSpares(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A spare that is gone can leave the shadow arboveil made for it.
+	gone := db.SanitizeDBName(target.Base, "warm_eeee")
+	shadow := envfile.ShadowName(gone)
+	create(t, admin, "`", shadow)
+	if err := d.store.RecordWarm(ctx, target.Endpoint, target.Base, gone, "1@earlier"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.store.RecordOwned(ctx, target.Endpoint, target.Base, shadow, ""); err != nil {
+		t.Fatal(err)
+	}
 	conn, err := admin.Conn(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -195,9 +207,14 @@ func TestCollectAbandonedMySQLSpares(t *testing.T) {
 	if _, err := conn.ExecContext(ctx, "USE `"+busy+"`"); err != nil {
 		t.Fatal(err)
 	}
-	out, err := d.collectDatabases(ctx, DBGCRequest{}, true)
-	if err != nil || !slices.Equal(out.Removed, []string{dead}) || len(out.Skipped) != 1 || out.Skipped[0].Name != busy {
-		t.Fatalf("collect = %+v, %v", out, err)
+	want := []string{shadow, dead}
+	slices.Sort(want)
+	for _, q := range []DBGCRequest{{DryRun: true}, {}} {
+		out, err := d.collectDatabases(ctx, q, true)
+		slices.Sort(out.Removed)
+		if err != nil || !slices.Equal(out.Removed, want) || len(out.Skipped) != 1 || out.Skipped[0].Name != busy {
+			t.Fatalf("collect %+v = %+v, %v", q, out, err)
+		}
 	}
 	var left int
 	if err := admin.QueryRow(`SELECT COUNT(*) FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME IN (?,?,?,?)`, dead, mine, unrecorded, busy).Scan(&left); err != nil || left != 3 {
@@ -396,22 +413,19 @@ func TestUsingATemplatePinsItToTheLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	ledger := dbLedger{d, "127.0.0.1:5432", "shop", wt.WorktreePath}
+	// Two uses a nanosecond apart, inside one second.
+	at := time.Unix(1_800_000_000, 1)
+	d.store.Now = func() time.Time { return at }
 	if err := ledger.Created("shop_av_tpl_1", "7"); err != nil {
 		t.Fatal(err)
 	}
-	listed, _, err := d.store.Owned(t.Context(), ledger.endpoint, ledger.base, "shop_av_tpl_1", "7")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Longer than any clock's step, far shorter than a second.
-	for start := time.Now(); time.Since(start) < 20*time.Millisecond; {
-	}
-	if err := ledger.Used("shop_av_tpl_1"); err != nil {
+	at = at.Add(time.Nanosecond)
+	if err := ledger.Built("shop_av_tpl_1"); err != nil {
 		t.Fatal(err)
 	}
 	used, _, err := d.store.Owned(t.Context(), ledger.endpoint, ledger.base, "shop_av_tpl_1", "7")
-	if err != nil || !used.After(listed) {
-		t.Fatalf("use at %v is not after %v (%v)", used, listed, err)
+	if err != nil || !used.Equal(at) {
+		t.Fatalf("use recorded at %v, want %v (%v)", used, at, err)
 	}
 	if pins, err := d.store.PinnedTemplates(ledger.endpoint); err != nil || !pins["shop_av_tpl_1"] {
 		t.Fatalf("pins = %v, %v", pins, err)
@@ -436,5 +450,135 @@ func TestCachedHydrationFollowsCallerDatabaseVars(t *testing.T) {
 		if s.valid(req) {
 			t.Fatalf("reused the cached hydration after %s", added)
 		}
+	}
+}
+
+// Intent (normal shutdown): spares dropped after the daemon's work is canceled still prove their shadow
+// and are retired.
+func TestSpareCleanupOutlivesShutdownsCancel(t *testing.T) {
+	store, err := state.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	d := &Daemon{store: store, masker: redact.NewMasker(), gitContext: ctx}
+	o := db.Options{Project: "shop", Config: config.DatabaseConfig{Mode: "mysql", EnvKey: "DB_DATABASE"}, MainEnv: map[string]string{"DB_DATABASE": "shop"}}
+	endpoint, err := db.Endpoint(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledger := dbLedger{d, endpoint, "shop", t.TempDir()}
+	if err := ledger.Created("shop_av__sh_warm", ""); err != nil {
+		t.Fatal(err)
+	}
+	if ours, err := ledger.Owns("shop_av__sh_warm", ""); err != nil || !ours {
+		t.Fatalf("owns = %v, %v", ours, err)
+	}
+	if err := store.RecordWarm(t.Context(), endpoint, "shop", "shop_av_warm", "1@now"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.retireSpare(o, "shop_av_warm"); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := store.WarmSpares(endpoint, "shop"); err != nil || len(left) != 0 {
+		t.Fatalf("spares left = %v, %v", left, err)
+	}
+}
+
+// Intent (worktree migrations and verified targets): a first reset migrates with the settings hydrate
+// would write, hydrate refuses a shadow it did not make before any file names it, and a lease keeps the
+// server it was made on.
+func TestPostgresFirstResetShadowAndLeaseServer(t *testing.T) {
+	addr := os.Getenv("ARBOVEIL_TEST_POSTGRES")
+	if addr == "" {
+		t.Skip("set ARBOVEIL_TEST_POSTGRES to a disposable loopback server")
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || host != "127.0.0.1" {
+		t.Fatal("expected 127.0.0.1:port")
+	}
+	admin, err := sql.Open("pgx", "postgres://postgres@"+addr+"/postgres?sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { admin.Close() })
+	var id [8]byte
+	rand.Read(id[:])
+	base := fmt.Sprintf("shop_%x", id)
+	t.Cleanup(func() {
+		rows, err := admin.Query(`SELECT datname FROM pg_database WHERE datname LIKE $1`, base+"%")
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		var names []string
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				t.Error(err)
+			}
+			names = append(names, name)
+		}
+		rows.Close()
+		for _, name := range names {
+			if _, err := admin.Exec(`DROP DATABASE IF EXISTS "` + name + `" WITH (FORCE)`); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	d, checkout := hydrationWorktrees(t)
+	fresh, wt := checkout("billing"), checkout("orders")
+	url := "postgres://postgres@" + addr + "/" + base + "?sslmode=disable"
+	writeEnv := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(wt.MainRepoPath, ".env"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeEnv("DATABASE_URL=" + url + "\nDIRECT_URL=" + url + "\n")
+	record := `echo "$DIRECT_URL" > direct.txt`
+	if runtime.GOOS == "windows" {
+		record = `echo %DIRECT_URL%> direct.txt`
+	}
+	cfg := &config.Config{Project: "shop", Env: config.EnvConfig{Files: []string{".env"}}, Database: config.DatabaseConfig{Mode: "pg-template", EnvKey: "DATABASE_URL", MigrateCmd: record}}
+	body, err := json.Marshal(hydrateRequest{Worktree: fresh, Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	d.handleReset(w, httptest.NewRequest(http.MethodPost, "/db/reset", bytes.NewReader(body)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("first reset: %d %s", w.Code, w.Body)
+	}
+	seen, err := os.ReadFile(filepath.Join(fresh.WorktreePath, "direct.txt"))
+	if err != nil || !strings.HasPrefix(string(seen), "postgres://") || !strings.Contains(string(seen), base+"_av_") {
+		t.Fatalf("the first reset migrated with DIRECT_URL %q, %v", seen, err)
+	}
+
+	writeEnv("DATABASE_URL=" + url + "\nSHADOW_DATABASE_URL=postgres://postgres@" + addr + "/shadow?sslmode=disable\n")
+	theirs := envfile.ShadowName(db.SanitizeDBName(base, wt.Slug))
+	create(t, admin, `"`, theirs)
+	_, err = d.provision(t.Context(), wt, cfg, "", false, nil)
+	if err == nil || !strings.Contains(err.Error(), theirs) {
+		t.Fatalf("hydrate over another's shadow database: %v", err)
+	}
+	if written, err := os.ReadFile(filepath.Join(wt.WorktreePath, ".env")); !os.IsNotExist(err) {
+		t.Fatalf("the refused hydrate wrote an env file: %q, %v", written, err)
+	}
+	if _, err := admin.Exec(`DROP DATABASE "` + theirs + `"`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.provision(t.Context(), wt, cfg, "", false, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	writeEnv("DATABASE_URL=" + strings.Replace(url, ":"+port+"/", ":1/", 1) + "\n")
+	if _, err := d.provision(t.Context(), wt, cfg, "", false, nil); err == nil {
+		t.Fatal("hydrate accepted another server for the lease")
+	}
+	if src, err := d.store.Source(wt.WorktreePath); err != nil || src.Endpoint != addr {
+		t.Fatalf("lease server = %q, %v", src.Endpoint, err)
 	}
 }
