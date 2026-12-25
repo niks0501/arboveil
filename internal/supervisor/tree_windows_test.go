@@ -48,9 +48,35 @@ func init() {
 	os.Exit(0)
 }
 
+// The debug privilege opens a process whatever its access list says, and some
+// CI accounts run with it on.
+func dropDebugPrivilege(t *testing.T) {
+	var token windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = token.Close() })
+	name, err := windows.UTF16PtrFromString("SeDebugPrivilege")
+	if err != nil {
+		t.Fatal(err)
+	}
+	off := windows.Tokenprivileges{PrivilegeCount: 1}
+	if err := windows.LookupPrivilegeValue(nil, name, &off.Privileges[0].Luid); err != nil {
+		t.Fatal(err)
+	}
+	// An account without the privilege has nothing to drop or restore.
+	var was windows.Tokenprivileges
+	var size uint32
+	if err := windows.AdjustTokenPrivileges(token, false, &off, uint32(unsafe.Sizeof(was)), &was, &size); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = windows.AdjustTokenPrivileges(token, false, &was, 0, nil, nil) })
+}
+
 // Task intent: a member that cannot be inspected may be a daemon, so the job is
 // not ended atomically over it; it is retried, and reported if it stays so.
 func TestStopReportsAMemberItCannotInspect(t *testing.T) {
+	dropDebugPrivilege(t)
 	for _, tc := range []struct {
 		name, hold string
 		recovers   bool
