@@ -1,0 +1,25 @@
+{
+  "id": "compose-stack-lints",
+  "category": "Added",
+  "title": "Warnings for Compose stacks that collide between worktrees",
+  "impact": "inspect and doctor --parallel read the root Compose file, list its backing services and warn about a fixed container name, host port or volume name, host networking and an uncapped Meilisearch.",
+  "example": "Run arboveil doctor --parallel in a repository whose compose.yaml publishes 5432:5432.",
+  "guide": "reference/",
+  "review": {
+    "limits": "Static and advisory: override files, include and extends are not followed.",
+    "guideExemption": "The repository README documents the change; the shipped guides cover earlier binaries until the first edition with it."
+  },
+  "paths": [
+    "internal/onboarding/compose.go",
+    "internal/onboarding/compose_test.go",
+    "internal/onboarding/onboarding.go",
+    "internal/config/compose.go",
+    "internal/cli/doctor_parallel.go",
+    "internal/cli/onboarding.go",
+    "internal/cli/compose_test.go",
+    "testdata/fixtures/compose-stack/",
+    "docs/schemas/inspect.schema.json",
+    "docs/schemas/doctor.schema.json",
+    "README.md"
+  ]
+}

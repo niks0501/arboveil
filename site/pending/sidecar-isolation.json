@@ -1,0 +1,15 @@
+{
+  "id": "sidecar-isolation",
+  "category": "Added",
+  "title": "Separate Compose project, bucket, search prefix and LocalStack account",
+  "impact": "Linked worktrees get their own COMPOSE_PROJECT_NAME when the repository uses Compose. With storage_isolate on, local S3 buckets, Meilisearch prefixes and the LocalStack account are renamed per worktree.",
+  "example": "A worktree of a project with AWS_ENDPOINT on 127.0.0.1 gets AWS_BUCKET=uploads-av-<slug>.",
+  "guide": "reference/",
+  "review": {
+    "limits": "Names only: the application or a hook creates the new bucket, which starts empty. Remote endpoints are left as they are.",
+    "guideExemption": "The repository README documents the change; the shipped guides cover earlier binaries until the first edition with it."
+  },
+  "paths": [
+    "internal/envfile/"
+  ]
+}
