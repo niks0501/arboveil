@@ -72,6 +72,8 @@ func (r *Runner) cmdHydrate(ctx context.Context, args []string) error {
 			"webhook_url":         out.WebhookURL,
 			"smtp_port":           out.SMTPPort,
 			"redis_db":            out.RedisDB,
+			"redis_mode":          out.RedisMode,
+			"worktree_slot":       out.WorktreeSlot,
 			"storage_path":        out.StoragePath,
 			"browser_profile_dir": out.BrowserProfileDir,
 			"database":            out.Database,
@@ -125,6 +127,8 @@ func (r *Runner) cmdUp(ctx context.Context, args []string) error {
 			"webhook_url":         out.WebhookURL,
 			"smtp_port":           out.SMTPPort,
 			"redis_db":            out.RedisDB,
+			"redis_mode":          out.RedisMode,
+			"worktree_slot":       out.WorktreeSlot,
 			"storage_path":        out.StoragePath,
 			"browser_profile_dir": out.BrowserProfileDir,
 			"database":            out.Database,
@@ -184,7 +188,11 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 		return err
 	}
 
-	hold, err := daemon.HoldExec(ctx, r.HomeDir)
+	var leases []daemon.ExecLease
+	if out.RedisDB > 0 {
+		leases = append(leases, daemon.ExecLease{Worktree: out.Worktree.WorktreePath, Branch: out.Worktree.Branch, Endpoint: out.RedisEndpoint, DB: out.RedisDB})
+	}
+	hold, err := daemon.HoldExec(ctx, r.HomeDir, leases...)
 	if err != nil {
 		return err
 	}

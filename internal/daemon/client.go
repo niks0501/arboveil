@@ -177,6 +177,13 @@ func (c *Client) doJSON(ctx context.Context, method, path string, payload any, o
 		ctx, cancel = context.WithTimeout(ctx, t)
 		defer cancel()
 	}
+	// An older daemon ignores Redis settings and still reports success.
+	switch path {
+	case "/hydrate", "/worktree/clean", "/db/reset", "/redis/flush":
+		if c.meta.Protocol < protocol {
+			return aperr.New("DAEMON_OUTDATED", "the running daemon is from an older arboveil and would skip Redis isolation", "arboveil daemon stop --json, then run the command again")
+		}
+	}
 	var body io.Reader
 	if payload != nil {
 		b, err := json.Marshal(payload)
@@ -231,8 +238,9 @@ func (c *Client) Down(ctx context.Context, worktreePath string) error {
 }
 
 type CleanResult struct {
-	DBName   string
-	Unlinked []string
+	DBName     string
+	Unlinked   []string
+	RedisFlush string // empty when the worktree held no Redis lease
 }
 
 func Clean(ctx context.Context, home string, port int, path string) (CleanResult, error) {
@@ -338,20 +346,30 @@ func (c *Client) Shutdown(ctx context.Context) error {
 }
 
 // HoldExec keeps an authenticated request active until the child exits or its caller disconnects.
-func HoldExec(ctx context.Context, home string) (io.ReadCloser, error) {
+func HoldExec(ctx context.Context, home string, leases ...ExecLease) (io.ReadCloser, error) {
 	meta, e := ReadMeta(home)
 	if e != nil {
 		return nil, e
 	}
-	req, e := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+meta.ControlAddr+"/exec/hold", nil)
+	query, wait := url.Values{}, defaultRPCTimeout
+	for _, l := range leases {
+		query = url.Values{"worktree": {l.Worktree}, "branch": {l.Branch}, "endpoint": {l.Endpoint}, "db": {strconv.Itoa(l.DB)}}
+		// The answer waits for a hydrate of the same worktree, which may migrate.
+		wait = 10 * time.Minute
+	}
+	req, e := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+meta.ControlAddr+"/exec/hold?"+query.Encode(), nil)
 	if e != nil {
 		return nil, e
 	}
 	req.Header.Set("Authorization", "Bearer "+meta.Token)
-	client := http.Client{Transport: &http.Transport{ResponseHeaderTimeout: defaultRPCTimeout, DisableKeepAlives: true}}
+	client := http.Client{Transport: &http.Transport{ResponseHeaderTimeout: wait, DisableKeepAlives: true}}
 	resp, e := client.Do(req)
 	if e != nil {
 		return nil, e
+	}
+	if resp.StatusCode == http.StatusConflict {
+		resp.Body.Close()
+		return nil, aperr.New("LEASE_CHANGED", "the worktree's Redis lease changed before the command could start", "run the command again")
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()

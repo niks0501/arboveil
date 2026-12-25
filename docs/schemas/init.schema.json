@@ -176,6 +176,7 @@
         "mail_sink": { "type": "boolean" },
         "webhook_sink": { "type": "boolean" },
         "redis_isolate": { "type": "boolean" },
+        "redis_mode": { "type": "string", "enum": ["auto", "db", "prefix"] },
         "storage_isolate": { "type": "boolean" },
         "block_live_keys": { "type": "boolean" }
       }

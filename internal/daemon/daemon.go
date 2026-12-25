@@ -32,6 +32,9 @@ import (
 	"github.com/niks0501/arboveil/internal/supervisor"
 )
 
+// protocol rises when an older daemon would carry out a request wrongly.
+const protocol = 1
+
 // Meta is written to <ARBOVEIL_HOME>/daemon.json so CLI invocations locate and authenticate to the running daemon.
 type Meta struct {
 	PID         int    `json:"pid"`
@@ -39,6 +42,7 @@ type Meta struct {
 	ProxyPort   int    `json:"proxy_port"`
 	Token       string `json:"token"`
 	StartedAt   string `json:"started_at"`
+	Protocol    int    `json:"protocol,omitempty"`
 }
 
 // Options configures a daemon instance.
@@ -51,22 +55,26 @@ type Options struct {
 
 // Daemon hosts the *.localhost reverse proxy, Flight Recorder, process supervisor, SMTP/webhook sink, SQLite WAL state, and orphan GC.
 type Daemon struct {
-	standbys   db.Standbys
-	writer     *os.File
-	active     int
-	closing    bool
-	sessions   sync.Map
-	previews   atomic.Int64
-	pools      sync.RWMutex
-	opts       Options
-	store      *state.Store
-	masker     *redact.Masker
-	sinkMgr    *sink.Manager
-	supMgr     *supervisor.Manager
-	proxySrv   *proxy.Server
-	controlLn  net.Listener
-	controlSrv *http.Server
-	meta       Meta
+	standbys db.Standbys
+	writer   *os.File
+	active   int
+	closing  bool
+	sessions sync.Map
+	// pins holds an *execPin per running arboveil exec command.
+	pins sync.Map
+	// redisGrants is held from reading the leases to storing a new one.
+	redisGrants sync.Mutex
+	previews    atomic.Int64
+	pools       sync.RWMutex
+	opts        Options
+	store       *state.Store
+	masker      *redact.Masker
+	sinkMgr     *sink.Manager
+	supMgr      *supervisor.Manager
+	proxySrv    *proxy.Server
+	controlLn   net.Listener
+	controlSrv  *http.Server
+	meta        Meta
 
 	mu           sync.Mutex
 	lastActivity time.Time
@@ -179,12 +187,22 @@ func Start(opts Options) (*Daemon, error) {
 			ProxyPort:   actualProxyPort,
 			Token:       token,
 			StartedAt:   time.Now().UTC().Format(time.RFC3339Nano),
+			Protocol:    protocol,
 		},
 	}
 
 	sinkMgr.BeginCapture = d.beginActivity
 	mux := http.NewServeMux()
 	mux.HandleFunc("/exec/hold", d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if q := r.URL.Query(); q.Has("worktree") {
+			db, _ := strconv.Atoi(q.Get("db"))
+			release, ok := d.pin(ExecLease{q.Get("worktree"), q.Get("branch"), q.Get("endpoint"), db})
+			if !ok {
+				http.Error(w, "the Redis lease changed", http.StatusConflict)
+				return
+			}
+			defer release()
+		}
 		if http.NewResponseController(w).Flush() != nil {
 			return
 		}
@@ -195,6 +213,7 @@ func Start(opts Options) (*Daemon, error) {
 	}))
 	mux.HandleFunc("/health", d.handleHealth)
 	mux.HandleFunc("/db/reset", d.requireAuth(d.handleReset))
+	mux.HandleFunc("/redis/flush", d.requireAuth(d.handleRedisFlush))
 	mux.HandleFunc("/hydrate", d.requireAuth(d.handleHydrate))
 	mux.HandleFunc("/worktree/down", d.requireAuth(d.handleDown))
 	mux.HandleFunc("/worktree/clean", d.requireAuth(d.handleClean))
@@ -544,17 +563,15 @@ func (d *Daemon) handleClean(w http.ResponseWriter, r *http.Request) {
 		d.failure(w, e)
 		return
 	}
-	var unlinked []string
-	var name string
+	var out CleanResult
 	if wt != nil {
-		unlinked, e = d.remove(r.Context(), *wt, false)
+		out, e = d.removeLease(r.Context(), *wt, false)
 		if e != nil {
 			d.failure(w, e)
 			return
 		}
-		name = wt.DBName
 	}
-	writeJSON(w, 200, CleanResult{DBName: name, Unlinked: unlinked})
+	writeJSON(w, 200, out)
 }
 
 func (d *Daemon) handleLogs(w http.ResponseWriter, r *http.Request) {

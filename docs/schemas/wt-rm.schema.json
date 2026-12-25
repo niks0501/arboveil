@@ -13,6 +13,7 @@
     "worktree_path": { "type": "string" },
     "slug": { "type": "string" },
     "db_dropped": { "type": "string" },
+    "redis_flush": { "type": "string", "pattern": "^(flushed$|skipped: |failed: )" },
     "unlinked_paths": {
       "type": ["array", "null"],
       "items": { "type": "string" }

@@ -32,7 +32,7 @@ Open `auth.shop.localhost:1355` and `billing.shop.localhost:1355` side by side, 
 | Preview routing | Add a `<service>.` prefix to `<worktree>.<project>.localhost:1355` to reach a specific service. |
 | Request history | Keeps 200 requests per worktree. `arboveil trace --errors --json` pairs error responses with backend logs. |
 | Service supervision | Checks HTTP, TCP or regex readiness and reaps orphaned process trees when worktrees disappear. |
-| Runtime state | Tracks leases, routes, database clones and Redis slots 1–15 in `~/.arboveil/state.db` (or `$ARBOVEIL_HOME/state.db`). |
+| Runtime state | Tracks leases, routes, database clones, worktree slots and Redis databases in `~/.arboveil/state.db` (or `$ARBOVEIL_HOME/state.db`). |
 | Test data | Uses SQLite backups, PostgreSQL templates or separate MySQL/MariaDB databases. |
 | Side effects | Routes `MAIL_PORT` and `ARBOVEIL_WEBHOOK_URL` to the local inbox and redacts secrets. |
 
@@ -216,6 +216,26 @@ redis_isolate = true
 storage_isolate = true
 block_live_keys = true
 ```
+
+## Redis isolation
+
+With `redis_isolate = true`, each linked worktree is kept apart on the server the main environment names with a Redis URL or `REDIS_HOST`. The main checkout is never rewritten. `redis_mode` picks how:
+
+| `redis_mode` | A worktree gets |
+| --- | --- |
+| `auto` (default) | A numbered database from 1 to 15, or the key prefix `av_<slug>_` when none can be given: none is free and empty, the server cannot be asked, it is a Redis Cluster or it has fewer databases. |
+| `db` | A numbered database, or `REDIS_SLOTS_EXHAUSTED`. |
+| `prefix` | The key prefix only. |
+
+A database is newly given to a worktree only when the server reports it empty. That needs a running server on a loopback address without TLS; a remote, TLS, unnamed or offline server gets the prefix (or an error under `db`). A worktree keeps what it was given until it is cleaned, its settings change or its path takes another branch. A number stored by an older release is kept only if its database is empty at the first hydrate. Cluster detection works only on a server that can be asked in this way, or from `REDIS_CLUSTER` settings.
+
+Databases are shared out across every project on one server, skipping those any of a main checkout's env files names (and database 1 for Laravel, which caches there by default). Database mode sets `REDIS_DB` and `REDIS_CACHE_DB` and moves `REDIS_URL`, `REDIS_URI`, `SIDEKIQ_REDIS_URL`, `CELERY_BROKER_URL` and `CELERY_RESULT_BACKEND`; a URL that names another server is left alone. Both modes set `CACHE_PREFIX` and any `REDIS_PREFIX`, `HORIZON_PREFIX`, `BULLMQ_PREFIX` and `CELERY_PREFIX` present. Prefix mode also adds `REDIS_PREFIX`. It isolates only apps that read one of those prefixes; others share the main database. `[env.rewrite]` can use `${REDIS_URL}`, `${REDIS_PREFIX}` and `${WORKTREE_SLOT}`, a small number unique to each worktree on the machine.
+
+`clean`, `wt rm` and `db reset` empty the worktree's own database with `FLUSHDB ASYNC` and report it as `redis_flush`. **A database given to a worktree is that worktree's**: keys another app writes there afterwards are deleted with it. Only a loopback server without TLS that the main environment names is flushed, never database 0, and a clean is never blocked when the server is down. A database left behind that way still holds keys, so it is not given out again until you empty it. Prefix-mode keys are not deleted. While an `arboveil exec` command runs, its database is given to no other worktree and `clean` leaves its keys. That hold lives in the daemon: it ends if the daemon stops or the command loses its connection to it, even if a process the command started keeps running, so stop such processes before you clean.
+
+After an upgrade, stop an older daemon with `arboveil daemon stop`; requests that depend on these rules refuse it with `DAEMON_OUTDATED`.
+
+Set `redis_isolate = false` for projects that do not use Redis.
 
 ## Sleeping previews and fleet status
 

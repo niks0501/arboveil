@@ -35,6 +35,9 @@ type Hydration struct {
 	WebhookURL        string                     `json:"webhook_url"`
 	SMTPPort          int                        `json:"smtp_port"`
 	RedisDB           int                        `json:"redis_db"`
+	RedisMode         string                     `json:"redis_mode"`
+	RedisEndpoint     string                     `json:"redis_endpoint"`
+	WorktreeSlot      int                        `json:"worktree_slot"`
 	StoragePath       string                     `json:"storage_path,omitempty"`
 	Database          *db.Result                 `json:"database"`
 	Deps              *deps.ProvisionResult      `json:"deps"`
@@ -61,7 +64,7 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		return nil, fmt.Errorf("read main environment: %w", err)
 	}
 	proxyPort := d.meta.ProxyPort
-	rec, err := d.register(ctx, wt, cfg)
+	rec, err := d.register(ctx, wt, cfg, mainEnv)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +122,13 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		}
 		return e
 	}
-	if !wt.IsMain {
+	if wt.IsMain {
+		// Other projects' leases read these files to stay off this checkout's databases.
+		rec.Source = &state.CleanupSource{Files: cfg.Env.Files, Key: cfg.Database.EnvKey}
+		if err := saveLease(); err != nil {
+			return nil, err
+		}
+	} else {
 		rec.Source = &state.CleanupSource{StandbySlug: standby, Files: cfg.Env.Files, Key: cfg.Database.EnvKey, Endpoint: endpoint, ConfigPath: cfgPath, ExplicitDSN: cfg.Database.DSN != ""}
 		// A failed retry with edited settings must not redirect cleanup.
 		if rec.DBName == "" && plannedName != "" {
@@ -146,6 +155,9 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		InboxURL:       inboxURL,
 		WebhookURL:     webhookURL,
 		RedisDB:        rec.RedisDB,
+		RedisEndpoint:  rec.RedisEndpoint,
+		RedisMode:      rec.RedisMode,
+		WorktreeSlot:   rec.WorktreeSlot,
 		StoragePath:    storagePath,
 	}
 	var envResults []*envfile.RewriteResult
@@ -194,8 +206,12 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		wtEnv["MAIL_HOST"] = "127.0.0.1"
 		wtEnv["MAIL_PORT"] = strconv.Itoa(rec.SMTPPort)
 	}
-	if rec.RedisDB > 0 {
+	if cfg.Guard.RedisIsolate && rec.RedisDB > 0 && envfile.LeaseServes(wtEnv, rec.RedisEndpoint) {
 		wtEnv["REDIS_DB"] = strconv.Itoa(rec.RedisDB)
+	}
+	// No env file may carry the prefix, and it is all that separates this worktree.
+	if _, set := wtEnv["REDIS_PREFIX"]; !set && !wt.IsMain && cfg.Guard.RedisIsolate && rec.RedisMode == "prefix" {
+		wtEnv["REDIS_PREFIX"] = envfile.RedisPrefix(wt.Slug)
 	}
 	if dbRes.EnvValue != "" && cfg.Database.EnvKey != "" {
 		wtEnv[cfg.Database.EnvKey] = dbRes.EnvValue
@@ -212,26 +228,42 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		return nil, err
 	}
 	return &Hydration{
-		Worktree:    wt,
-		Config:      cfg,
-		ConfigPath:  cfgPath,
-		ProxyPort:   proxyPort,
-		Origin:      origin,
-		InboxURL:    inboxURL,
-		WebhookURL:  webhookURL,
-		SMTPPort:    rec.SMTPPort,
-		RedisDB:     rec.RedisDB,
-		StoragePath: storagePath,
-		Database:    dbRes,
-		Deps:        depRes,
-		EnvFiles:    envResults,
+		Worktree:      wt,
+		Config:        cfg,
+		ConfigPath:    cfgPath,
+		ProxyPort:     proxyPort,
+		Origin:        origin,
+		InboxURL:      inboxURL,
+		WebhookURL:    webhookURL,
+		SMTPPort:      rec.SMTPPort,
+		RedisDB:       rec.RedisDB,
+		RedisMode:     rec.RedisMode,
+		RedisEndpoint: rec.RedisEndpoint,
+		WorktreeSlot:  rec.WorktreeSlot,
+		StoragePath:   storagePath,
+		Database:      dbRes,
+		Deps:          depRes,
+		EnvFiles:      envResults,
 
 		MergedEnv:         wtEnv,
 		BrowserProfileDir: profile,
 	}, nil
 }
 
-func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Config) (*state.WorktreeRecord, error) {
+// retireConsumers stops what still runs against a worktree's current lease.
+func (d *Daemon) retireConsumers(wtKey string) error {
+	d.standbys.CancelWorktree(wtKey)
+	s := d.session(wtKey)
+	d.disarm(s)
+	s.running = [32]byte{}
+	d.proxySrv.ClearServices(wtKey)
+	if err := d.supMgr.StopWorktree(wtKey); err != nil {
+		return err
+	}
+	return d.store.DeleteServices(wtKey)
+}
+
+func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Config, mainEnv ...map[string]string) (*state.WorktreeRecord, error) {
 	wtKey := wt.WorktreePath
 	old, err := d.store.GetWorktree(wtKey)
 	if err != nil {
@@ -244,15 +276,7 @@ func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Confi
 	// An empty stored branch predates branch tracking and is not treated as a switch.
 	sameLease := old != nil && old.Slug == wt.Slug && old.Project == cfg.Project && (old.Branch == "" || old.Branch == wt.Branch)
 	if old != nil && !sameLease {
-		d.standbys.CancelWorktree(wtKey)
-		s := d.session(wtKey)
-		d.disarm(s)
-		s.running = [32]byte{}
-		d.proxySrv.ClearServices(wtKey)
-		if err := d.supMgr.StopWorktree(wtKey); err != nil {
-			return nil, err
-		}
-		if err := d.store.DeleteServices(wtKey); err != nil {
+		if err := d.retireConsumers(wtKey); err != nil {
 			return nil, err
 		}
 		if err := d.drop(ctx, *old); err != nil {
@@ -269,6 +293,20 @@ func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Confi
 			return nil, aperr.New("SLUG_COLLISION", "another worktree already uses host "+wt.Slug+"."+cfg.Project, "rename the branch or directory of one worktree and retry hydrate")
 		}
 	}
+	var tracked map[string]string
+	if len(mainEnv) > 0 {
+		tracked = mainEnv[0]
+	}
+	// A survey is only as good as the leases it saw: another grant slipping in
+	// could be used and released again before this one is stored.
+	if cfg.Guard.RedisIsolate && !wt.IsMain {
+		d.redisGrants.Lock()
+		defer d.redisGrants.Unlock()
+	}
+	lease, err := d.redisLease(ctx, wt, cfg, tracked, old, old != nil && !sameLease)
+	if err != nil {
+		return nil, err
+	}
 	smtpPort, err := d.sinkMgr.EnsureSMTP(wtKey)
 	if err != nil {
 		return nil, err
@@ -278,14 +316,20 @@ func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Confi
 	inboxURL := fmt.Sprintf("http://inbox.%s.%s.localhost:%d", wt.Slug, cfg.Project, d.meta.ProxyPort)
 	d.proxySrv.RegisterWorktree(wtKey, cfg.Project, wt.Slug)
 
-	if sameLease && old.SMTPPort == smtpPort && old.Origin == origin {
+	if sameLease && old.SMTPPort == smtpPort && old.Origin == origin && old.WorktreeSlot > 0 && lease.Satisfied(*old) {
 		return old, nil
 	}
 	if sameLease {
+		// A running service or sleeping preview must not wake onto a database given away.
+		if (old.RedisDB > 0 || old.RedisMode != "") && !lease.Satisfied(*old) {
+			if err := d.retireConsumers(wtKey); err != nil {
+				return nil, err
+			}
+		}
 		old.SMTPPort = smtpPort
 		old.Origin = origin
 		old.InboxURL = inboxURL
-		saved, e := d.store.UpsertWorktree(ctx, *old)
+		saved, e := d.store.UpsertWorktree(ctx, *old, state.AllocateRedis(lease))
 		return &saved, e
 	}
 	rec, err := d.store.UpsertWorktree(ctx, state.WorktreeRecord{
@@ -298,8 +342,13 @@ func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Confi
 		InboxURL:     inboxURL,
 		SMTPPort:     smtpPort,
 		DBMode:       cfg.Database.Mode,
-	})
+	}, state.AllocateRedis(lease))
 	if err != nil {
+		// Without a row no clean or collection would ever release these.
+		if old == nil {
+			d.proxySrv.RemoveWorktree(wtKey)
+			d.sinkMgr.RemoveWorktree(wtKey)
+		}
 		return nil, err
 	}
 
