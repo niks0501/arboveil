@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/niks0501/arboveil/internal/gitwt"
 )
 
 type fakeRedis struct {
@@ -192,7 +194,16 @@ redis_isolate=true
 	runGitClean(t, repo, "commit", "-m", "shop")
 	dir := filepath.Join(t.TempDir(), "a")
 	runGitClean(t, repo, "worktree", "add", "-b", "a", dir)
-	mustWriteFile(t, filepath.Join(dir, "shop.sqlite"), "local rows")
+	// The worktree's own clone, which a reset replaces.
+	info, err := gitwt.Detect(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clone := filepath.Join(dir, ".arboveil", "db", info.Slug+".sqlite")
+	if err := os.MkdirAll(filepath.Dir(clone), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mustWriteFile(t, clone, "local rows")
 	// daemon.json as v0.2 wrote it: no protocol.
 	meta, err := json.Marshal(map[string]any{"pid": os.Getpid(), "control_addr": strings.TrimPrefix(old.URL, "http://"), "token": "t"})
 	if err != nil {
@@ -201,10 +212,10 @@ redis_isolate=true
 	mustWriteFile(t, filepath.Join(home, "daemon.json"), string(meta))
 
 	code, out, errOut := runCLI(t, bin, dir, home, "db", "reset", "--json")
+	if got, err := os.ReadFile(clone); err != nil || string(got) != "local rows" {
+		t.Fatalf("the database changed: %q (%v)", got, err)
+	}
 	if code == 0 || !strings.Contains(out+errOut, "DAEMON_OUTDATED") {
 		t.Fatalf("exit %d: %s / %s", code, out, errOut)
-	}
-	if got, err := os.ReadFile(filepath.Join(dir, "shop.sqlite")); err != nil || string(got) != "local rows" {
-		t.Fatalf("the database changed: %q (%v)", got, err)
 	}
 }

@@ -188,7 +188,11 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 		return err
 	}
 
-	hold, err := daemon.HoldExec(ctx, r.HomeDir, out.Worktree.WorktreePath)
+	var leases []daemon.ExecLease
+	if out.RedisDB > 0 {
+		leases = append(leases, daemon.ExecLease{Worktree: out.Worktree.WorktreePath, Branch: out.Worktree.Branch, Endpoint: out.RedisEndpoint, DB: out.RedisDB})
+	}
+	hold, err := daemon.HoldExec(ctx, r.HomeDir, leases...)
 	if err != nil {
 		return err
 	}

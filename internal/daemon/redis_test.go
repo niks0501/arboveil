@@ -400,6 +400,12 @@ func TestRedisReservesEveryFilesDatabases(t *testing.T) {
 	if err != nil || len(used) != 0 {
 		t.Fatalf("port 6379 reserved %v (%v)", used, err)
 	}
+	// A file naming another server brings that server's cache database with it.
+	writeEnv(t, filepath.Join(p.main, ".env.host"), "REDIS_HOST=127.0.0.1\n")
+	used, err = p.d.mainDatabases(p.main, []string{".env.host"}, elsewhere, "127.0.0.1:6379")
+	if err != nil || !used[1] {
+		t.Fatalf("port 6379 reserved %v (%v)", used, err)
+	}
 }
 
 // Intent (sibling isolation): the database a running arboveil exec command was
@@ -409,24 +415,41 @@ func TestRunningCommandKeepsItsDatabase(t *testing.T) {
 	ln := listen(t, "127.0.0.1:0")
 	log := serveRedis(t, ln, emptyRedis(""))
 	env := map[string]string{"REDIS_URL": "redis://" + ln.Addr().String()}
-	hold := func(wt *gitwt.Info) {
-		t.Helper()
-		h, err := HoldExec(t.Context(), p.d.opts.HomeDir, wt.WorktreePath)
-		if err != nil {
-			t.Fatal(err)
+	// Cleanup reads the main checkout again to find the server.
+	writeEnv(t, filepath.Join(p.main, ".env"), "REDIS_URL="+env["REDIS_URL"]+"\n")
+	hold := func(wt *gitwt.Info, rec *state.WorktreeRecord) error {
+		h, err := HoldExec(t.Context(), p.d.opts.HomeDir, ExecLease{wt.WorktreePath, wt.Branch, rec.RedisEndpoint, rec.RedisDB})
+		if err == nil {
+			t.Cleanup(func() { h.Close() })
 		}
-		t.Cleanup(func() { h.Close() })
+		return err
 	}
 	a := p.worktree("a")
-	p.register(a, "auto", env)
-	hold(a)
-	p.register(a, "prefix", env)
-	b := p.worktree("b")
-	if rec := p.register(b, "auto", env); rec.RedisDB != 2 {
-		t.Fatalf("a command still uses database 1: %+v", rec)
+	first := p.register(a, "auto", env)
+	if err := hold(a, first); err != nil {
+		t.Fatal(err)
 	}
-	hold(b)
+	p.register(a, "prefix", env)
+	// A command hydrated before the change must not start against that lease.
+	if err := hold(a, first); err == nil || !strings.Contains(err.Error(), "LEASE_CHANGED") {
+		t.Fatalf("stale hold: %v", err)
+	}
+	b := p.worktree("b")
+	held := p.register(b, "auto", env)
+	if held.RedisDB != 2 {
+		t.Fatalf("a command still uses database 1: %+v", held)
+	}
+	if err := hold(b, held); err != nil {
+		t.Fatal(err)
+	}
 	log.take()
+	// Without the hold this lease is flushed.
+	if got := p.d.flushRedis(t.Context(), *held); got != "flushed" {
+		t.Fatalf("unheld flush: %q", got)
+	}
+	if got, want := log.take(), []string{"SELECT 2", "FLUSHDB ASYNC"}; !slices.Equal(got, want) {
+		t.Fatalf("unheld flush sent %q, want %q", got, want)
+	}
 	out, err := p.d.removeLease(t.Context(), *mustLease(t, p.d, b.WorktreePath), false)
 	if err != nil || out.RedisFlush != "skipped: a command started by arboveil exec is still running" {
 		t.Fatalf("clean under a running command: %q (%v)", out.RedisFlush, err)
@@ -450,5 +473,32 @@ func TestRedisRefusalIsAskedOnce(t *testing.T) {
 	rec := p.register(p.worktree("a"), "auto", map[string]string{"REDIS_URL": "redis://" + ln.Addr().String()})
 	if got := log.take(); rec.RedisMode != "prefix" || !slices.Equal(got, []string{"SELECT 15"}) {
 		t.Fatalf("mode %q after %q", rec.RedisMode, got)
+	}
+}
+
+// Intent (assign only databases Redis confirms are empty): a database another
+// worktree gives up while the survey runs is not confirmed empty.
+func TestRedisDatabaseReleasedDuringSurveyIsSkipped(t *testing.T) {
+	p := redisProject{t, startRedisTestDaemon(t), t.TempDir()}
+	ln := listen(t, "127.0.0.1:0")
+	var release atomic.Pointer[func()]
+	serveRedis(t, ln, func(selected, command string) string {
+		if command == "DBSIZE" && selected == "1" {
+			if f := release.Swap(nil); f != nil {
+				(*f)()
+			}
+		}
+		return emptyRedis("")(selected, command)
+	})
+	env := map[string]string{"REDIS_URL": "redis://" + ln.Addr().String()}
+	holder := p.register(p.worktree("a"), "auto", env)
+	drop := func() {
+		if err := p.d.store.DeleteWorktree(holder.WorktreePath); err != nil {
+			t.Error(err)
+		}
+	}
+	release.Store(&drop)
+	if rec := p.register(p.worktree("b"), "auto", env); rec.RedisDB != 2 {
+		t.Fatalf("database 1 changed hands during the survey: %+v", rec)
 	}
 }

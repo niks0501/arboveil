@@ -36,6 +36,7 @@ type Hydration struct {
 	SMTPPort          int                        `json:"smtp_port"`
 	RedisDB           int                        `json:"redis_db"`
 	RedisMode         string                     `json:"redis_mode"`
+	RedisEndpoint     string                     `json:"redis_endpoint"`
 	WorktreeSlot      int                        `json:"worktree_slot"`
 	StoragePath       string                     `json:"storage_path,omitempty"`
 	Database          *db.Result                 `json:"database"`
@@ -227,21 +228,22 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		return nil, err
 	}
 	return &Hydration{
-		Worktree:     wt,
-		Config:       cfg,
-		ConfigPath:   cfgPath,
-		ProxyPort:    proxyPort,
-		Origin:       origin,
-		InboxURL:     inboxURL,
-		WebhookURL:   webhookURL,
-		SMTPPort:     rec.SMTPPort,
-		RedisDB:      rec.RedisDB,
-		RedisMode:    rec.RedisMode,
-		WorktreeSlot: rec.WorktreeSlot,
-		StoragePath:  storagePath,
-		Database:     dbRes,
-		Deps:         depRes,
-		EnvFiles:     envResults,
+		Worktree:      wt,
+		Config:        cfg,
+		ConfigPath:    cfgPath,
+		ProxyPort:     proxyPort,
+		Origin:        origin,
+		InboxURL:      inboxURL,
+		WebhookURL:    webhookURL,
+		SMTPPort:      rec.SMTPPort,
+		RedisDB:       rec.RedisDB,
+		RedisMode:     rec.RedisMode,
+		RedisEndpoint: rec.RedisEndpoint,
+		WorktreeSlot:  rec.WorktreeSlot,
+		StoragePath:   storagePath,
+		Database:      dbRes,
+		Deps:          depRes,
+		EnvFiles:      envResults,
 
 		MergedEnv:         wtEnv,
 		BrowserProfileDir: profile,
