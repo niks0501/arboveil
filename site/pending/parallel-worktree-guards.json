@@ -1,0 +1,25 @@
+{
+  "id": "parallel-worktree-guards",
+  "category": "Added",
+  "title": "Launcher guards and cleanup of merged worktrees",
+  "impact": "--linked-only and --expect-env refuse the wrong checkout, clean --merged releases finished worktrees without removing them, and wt new continues an origin branch. The T3 Code template now uses the guards.",
+  "example": "arboveil clean --merged --dry-run",
+  "guide": "agents/",
+  "review": {
+    "limits": "Squash and rebase merges are not detected. The T3 Code template needs a release newer than v0.2.2."
+  },
+  "paths": [
+    "README.md",
+    "docs/integrations/t3.json",
+    "docs/schemas/clean.schema.json",
+    "site/src/agents.md",
+    "site/verify.mjs",
+    "internal/aperr/",
+    "internal/gitwt/",
+    "internal/cli/clean.go",
+    "internal/cli/clean_merged.go",
+    "internal/cli/cli.go",
+    "internal/cli/guards_e2e_test.go",
+    "internal/cli/schemas_test.go"
+  ]
+}

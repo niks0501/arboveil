@@ -1,0 +1,15 @@
+{
+  "id": "writable-generated-dependencies",
+  "category": "Fixed",
+  "title": "Writable generated packages in each worktree",
+  "impact": "Pooled node_modules keeps .prisma, @prisma/client and [deps] mutable_entries writable per worktree, Python virtual environments are built per worktree, and a cold offline cache is explained.",
+  "example": "Run arboveil hydrate --fresh-deps in an existing worktree, then prisma generate.",
+  "guide": "troubleshooting/",
+  "review": {
+    "limits": "Other pooled packages that import @prisma/client still resolve the pooled copy.",
+    "guideExemption": "The repository README documents the change; the shipped guides cover earlier binaries until the first edition with it."
+  },
+  "paths": [
+    "internal/deps/"
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "id": "cursor-opencode-targets",
+  "category": "Added",
+  "title": "Cursor and OpenCode integration targets",
+  "impact": "integrate and skill install accept cursor and opencode, which use the shared .agents/skills guide.",
+  "example": "arboveil skill install --global --targets cursor,opencode",
+  "guide": "agents/",
+  "review": {
+    "limits": "No startup hook is added for either host.",
+    "guideExemption": "The repository README documents the change; the shipped guides cover earlier binaries until the first edition with it."
+  },
+  "paths": [
+    "internal/onboarding/integrate.go",
+    "internal/onboarding/skill.go",
+    "internal/cli/skill.go"
+  ]
+}
