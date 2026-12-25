@@ -14,6 +14,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/niks0501/arboveil/internal/aperr"
 )
 
 // lockedEnv makes a copy of this test binary shut others out of itself, for
@@ -167,5 +169,22 @@ func TestRunBackgroundClosesTheJobOfAFailedLaunch(t *testing.T) {
 	}
 	if grew := handles() - before; grew >= 100 {
 		t.Fatalf("200 failed launches left %d handles open", grew)
+	}
+}
+
+// Task intent: a service that cannot be stopped is a safety stop for whatever
+// asked for the stop.
+func TestManagerReportsAServiceItCannotStop(t *testing.T) {
+	// A handle that is no job, which no termination accepts.
+	event, err := windows.CreateEvent(nil, 0, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = windows.CloseHandle(event) })
+	manager := NewManager(nil)
+	manager.groups["worktree"] = &worktreeGroup{job: &WorktreeJob{handle: event}}
+	stopped := manager.StopWorktree("worktree")
+	if a := aperr.From(stopped); stopped == nil || a.Code != "SERVICE_STOP_FAILED" || aperr.Classify(a.Code).FallbackSafe {
+		t.Fatalf("got %v", stopped)
 	}
 }

@@ -317,7 +317,7 @@ type Orphan struct {
 }
 
 // ServiceEnv is the environment one service runs with, over base. A port of
-// zero leaves PORT as base has it.
+// zero assigns none, so PORT is what base or the service's own env gives.
 func ServiceEnv(base map[string]string, svcCfg config.ServiceConfig, name, slug string, port int, origin string, serviceOrigins map[string]string) map[string]string {
 	vars := make(map[string]string, len(base)+16)
 	for k, v := range base {
@@ -554,7 +554,11 @@ func (m *Manager) StopWorktree(worktreeKey string) error {
 		return nil
 	}
 	if err := grp.job.Terminate(); err != nil {
-		return err
+		// A safety stop whoever asked: what still runs may hold the worktree's
+		// database and ports.
+		return aperr.Wrap(err, "SERVICE_STOP_FAILED",
+			fmt.Sprintf("failed to stop services for worktree %s: %v", worktreeKey, err),
+			"arboveil doctor --json && arboveil down --json")
 	}
 
 	m.mu.Lock()

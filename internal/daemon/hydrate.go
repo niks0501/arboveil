@@ -49,8 +49,10 @@ type Hydration struct {
 	DurationMS        int64                      `json:"duration_ms"`
 	MergedEnv         map[string]string          `json:"merged_env"`
 	BrowserProfileDir string                     `json:"browser_profile_dir"`
-	// database identifies the database file as provisioned.
+	// database and checkout identify the database file and the checkout as
+	// provisioned.
 	database os.FileInfo
+	checkout checkoutID
 }
 
 func (d *Daemon) provision(ctx context.Context, wt *gitwt.Info, cfg *config.Config, cfgPath string, freshDeps bool, callerEnv []string) (*Hydration, error) {
@@ -203,9 +205,10 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		}
 		d.standbys.Refill(d.gitContext, opts)
 	}
-	// Identified before the hooks run, which could replace the file. One that
-	// cannot be identified is never reused.
+	// Identified before the hooks run, which could replace either. What cannot be
+	// identified is never reused.
 	database, _ := databaseFile(rec.DBPath)
+	checkout := checkoutIdentity(wt)
 	overlayEnv(wtEnv, cfg, wt, rec, origin, inboxURL, webhookURL, dbRes.EnvValue)
 
 	for _, hook := range cfg.Hooks.PostHydrate {
@@ -220,6 +223,7 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 	}
 	return &Hydration{
 		database:      database,
+		checkout:      checkout,
 		Worktree:      wt,
 		Config:        cfg,
 		ConfigPath:    cfgPath,
@@ -296,7 +300,7 @@ type completion struct {
 	h        Hydration
 	lease    [8]string
 	env      *fileinput.Snapshot
-	checkout stamp
+	checkout checkoutID
 	database os.FileInfo
 }
 
@@ -328,7 +332,7 @@ func databaseFile(path string) (os.FileInfo, error) {
 
 // current reports that the checkout and database hydrated are still in place.
 func (c *completion) current(wt *gitwt.Info) bool {
-	if checkoutStamp(wt) != c.checkout {
+	if !c.checkout.same(checkoutIdentity(wt)) {
 		return false
 	}
 	if c.lease[4] == "" {
@@ -341,17 +345,34 @@ func (c *completion) current(wt *gitwt.Info) bool {
 	return os.SameFile(file, c.database)
 }
 
-// checkoutStamp changes when a linked worktree is created again at the same
-// path. The main checkout is never isolated, and its .git changes with use.
-func checkoutStamp(wt *gitwt.Info) stamp {
-	if wt.IsMain {
-		return stamp{}
-	}
-	v, err := stat(filepath.Join(wt.WorktreePath, ".git"))
+// checkoutID is the .git that makes a directory this checkout. Its identity
+// tells a copy apart. A linked checkout's .git file is never written in use, so
+// its size and time also tell apart a new file given the old one's identity.
+type checkoutID struct {
+	file  os.FileInfo // nil when it could not be identified
+	stamp stamp       // zero for the main checkout, whose .git changes with use
+}
+
+func checkoutIdentity(wt *gitwt.Info) checkoutID {
+	// Read through an open handle, as databaseFile does.
+	f, err := os.Open(filepath.Join(wt.WorktreePath, ".git"))
 	if err != nil {
-		return stamp{-1, 0}
+		return checkoutID{}
 	}
-	return v
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return checkoutID{}
+	}
+	id := checkoutID{file: info}
+	if !wt.IsMain {
+		id.stamp = stamp{info.Size(), info.ModTime().UnixNano()}
+	}
+	return id
+}
+
+func (c checkoutID) same(now checkoutID) bool {
+	return c.file != nil && now.file != nil && c.stamp == now.stamp && os.SameFile(c.file, now.file)
 }
 
 func (d *Daemon) lease(path string) ([8]string, error) {
@@ -377,7 +398,7 @@ func (d *Daemon) complete(h *Hydration, inputs *fileinput.Snapshot) (*completion
 		}
 	}
 	kept := Hydration{Worktree: h.Worktree, Config: h.Config, ConfigPath: h.ConfigPath, ProxyPort: h.ProxyPort, Origin: h.Origin, SMTPPort: h.SMTPPort, RedisDB: h.RedisDB, RedisMode: h.RedisMode, RedisEndpoint: h.RedisEndpoint, WorktreeSlot: h.WorktreeSlot, Database: &db.Result{}, MergedEnv: maps.Clone(h.MergedEnv), BrowserProfileDir: h.BrowserProfileDir}
-	return &completion{h: kept, lease: lease, env: inputs.Only(files), checkout: checkoutStamp(h.Worktree), database: h.database}, nil
+	return &completion{h: kept, lease: lease, env: inputs.Only(files), checkout: h.checkout, database: h.database}, nil
 }
 
 func (d *Daemon) hydratedEnv(s *session, req hydrateRequest) (*Hydration, error) {

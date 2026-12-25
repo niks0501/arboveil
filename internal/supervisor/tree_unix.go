@@ -280,7 +280,7 @@ func StartTree(cmd *exec.Cmd, guard func(Owned) error) (*Tree, error) {
 		go t.followTerminal(changed, resumed, wanted)
 	}
 	if err := guard(Owned{PID: t.members.root.pid, Identity: t.members.root.identity, Mark: mark, Group: t.members.group}); err != nil {
-		_ = t.Kill()
+		stopped := t.Kill()
 		waited := make(chan struct{})
 		go func() { _ = t.Wait(cmd); close(waited) }()
 		select {
@@ -288,7 +288,7 @@ func StartTree(cmd *exec.Cmd, guard func(Owned) error) (*Tree, error) {
 		case <-time.After(3 * time.Second):
 		}
 		t.Close()
-		return nil, fmt.Errorf("%w: arm the cleanup: %v", ErrStarted, err)
+		return nil, fmt.Errorf("%w: arm the cleanup: %v", ErrStarted, errors.Join(err, stopped))
 	}
 	return t, nil
 }
@@ -399,7 +399,7 @@ type members struct {
 // independent reports a daemon arboveil itself started, which cancelling leaves
 // running: our own program, launched to run on its own, leading its own session,
 // with no tree's mark.
-func independent(pid int, self os.FileInfo) bool {
+func independent(pid int, images []os.FileInfo) bool {
 	if sid, err := unix.Getsid(pid); err != nil || sid != pid {
 		return false
 	}
@@ -408,7 +408,7 @@ func independent(pid int, self os.FileInfo) bool {
 		return false
 	}
 	other, err := os.Stat(executable(pid))
-	return err == nil && os.SameFile(self, other)
+	return err == nil && slices.ContainsFunc(images, func(image os.FileInfo) bool { return os.SameFile(image, other) })
 }
 
 // holds reports that a process shown to be ours is in the group now: its
@@ -423,9 +423,10 @@ func (m *members) holds(all []procInfo) bool {
 	})
 }
 
-// claim reports that the group is still the tree's, forgetting it once it is
-// not. It replaces all when that listing missed what shows the group is ours.
-// The caller holds mu.
+// claim reports that the group is still the tree's. It forgets the group once
+// nothing runs in it or its number is proven to be another's, and errs while
+// what runs there cannot be shown to be either. It replaces all when that listing
+// missed what shows the group is ours. The caller holds mu.
 func (m *members) claim(all *[]procInfo) (bool, error) {
 	// Whatever a listing shows: the leader may have forked and ended since.
 	if m.unreaped {
@@ -436,7 +437,8 @@ func (m *members) claim(all *[]procInfo) (bool, error) {
 		return true, nil
 	}
 	// A process forked while a listing is read can be left out of it.
-	if m.group > 1 && !errors.Is(syscall.Kill(-m.group, 0), syscall.ESRCH) {
+	grouped := m.group > 1 && !errors.Is(syscall.Kill(-m.group, 0), syscall.ESRCH)
+	if grouped {
 		now, err := listing()
 		if err != nil {
 			return false, err
@@ -449,8 +451,13 @@ func (m *members) claim(all *[]procInfo) (bool, error) {
 	if err := m.unreadable(); err != nil {
 		return false, err
 	}
-	if m.unlisted && m.group > 1 && syscall.Kill(-m.group, 0) == nil {
-		return false, fmt.Errorf("process group %d: what its command left there was never listed", m.group)
+	// A number is not given out while a group has it, so another process with the
+	// leader's shows the group we started to be gone.
+	replaced := m.root.identity != "" && slices.ContainsFunc(*all, func(p procInfo) bool {
+		return p.pid == m.group && p.identity != m.root.identity
+	})
+	if grouped && !replaced && (m.unlisted || slices.ContainsFunc(*all, func(p procInfo) bool { return p.pgid == m.group })) {
+		return false, fmt.Errorf("process group %d: what runs there is not shown to be what its command left, so it was not signalled", m.group)
 	}
 	m.group = 0
 	return false, nil
@@ -534,13 +541,43 @@ func (m *members) send(s syscall.Signal) (sent bool, err error) {
 	return true, nil
 }
 
+// endUnreaped ends the groups whose leader is yet to be waited for, which needs
+// no listing: such a number can be no other group's. The caller holds the lock
+// that keeps each leader from being reaped. It reports whether it had one.
+func endUnreaped(trees ...*members) bool {
+	var groups []int
+	for _, m := range trees {
+		if m.unreaped && m.group > 1 {
+			groups = append(groups, m.group)
+		}
+	}
+	if len(groups) == 0 {
+		return false
+	}
+	for _, group := range groups {
+		_ = syscall.Kill(-group, syscall.SIGTERM)
+	}
+	// Nothing can be asked who is left, and an ended leader still counts.
+	time.Sleep(2 * time.Second)
+	for _, group := range groups {
+		_ = syscall.Kill(-group, syscall.SIGKILL)
+	}
+	return true
+}
+
+// endOwn is what is left to do for a tree that could not be inspected.
+func (m *members) endOwn(cause error) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !endUnreaped(m) {
+		return cause
+	}
+	return fmt.Errorf("only the command's own process group could be ended: %w", cause)
+}
+
 // find picks the tree's members out of a list of all processes.
 func (m *members) find(all []procInfo) ([]process, error) {
-	path, err := os.Executable()
-	if err != nil {
-		return nil, err
-	}
-	self, err := os.Stat(path)
+	images, err := ownImages()
 	if err != nil {
 		return nil, err
 	}
@@ -573,7 +610,7 @@ func (m *members) find(all []procInfo) ([]process, error) {
 			}
 			seen[p.pid] = true
 			// Not looked past: what a daemon runs is its own.
-			if p.pid != m.root.pid && independent(p.pid, self) {
+			if p.pid != m.root.pid && independent(p.pid, images) {
 				continue
 			}
 			found = append(found, process{p.pid, p.identity})
@@ -619,9 +656,12 @@ func stopTrees(trees []*members) (left []*members, err error) {
 	var errs []error
 	// Repeat: what is being stopped can still start processes.
 	for pass := 0; len(trees) > 0; pass++ {
-		all, err := listProcesses()
+		all, err := listing()
 		if err != nil {
-			return append(left, trees...), errors.Join(append(errs, err)...)
+			for _, m := range trees {
+				errs = append(errs, m.endOwn(err))
+			}
+			return append(left, trees...), errors.Join(errs...)
 		}
 		var found []process
 		var busy []*members
@@ -629,7 +669,7 @@ func stopTrees(trees []*members) (left []*members, err error) {
 			of, err := m.find(all)
 			switch {
 			case err != nil:
-				left, errs = append(left, m), append(errs, err)
+				left, errs = append(left, m), append(errs, m.endOwn(err))
 			case len(of) > 0:
 				found, busy = append(found, of...), append(busy, m)
 			}
@@ -699,10 +739,11 @@ func ReapOrphans(orphans []Orphan) (failed []Orphan, err error) {
 		}
 		p, err := readProcess(o.PID)
 		switch {
-		case errors.Is(err, os.ErrNotExist):
-		case err != nil:
+		case err != nil && !errors.Is(err, os.ErrNotExist):
 			failed, errs = append(failed, o), append(errs, err)
-		case p.pgid == o.PID && p.identity == o.Identity:
+		// Without its leader nothing in the group is signalled, but one still
+		// running there is reported and kept.
+		case err != nil || p.pgid == o.PID && p.identity == o.Identity:
 			m := &members{root: process{o.PID, o.Identity}, group: o.PID}
 			trees, queued[m] = append(trees, m), o
 		}

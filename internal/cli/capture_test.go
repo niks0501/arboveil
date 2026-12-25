@@ -3,6 +3,7 @@ package cli
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/niks0501/arboveil/internal/redact"
 )
@@ -173,5 +174,29 @@ func TestCaptureStoresOutputOnce(t *testing.T) {
 		if bound := limit + 2*minMargin; cap(c.buf) > bound {
 			t.Fatalf("chunks of %d: %d bytes held, want at most %d", chunk, cap(c.buf), bound)
 		}
+	}
+}
+
+// Task intent: --max-output-bytes bounds the text returned, which masking a short
+// secret or replacing bytes that are not UTF-8 makes longer than the output.
+func TestCaptureBoundsTheTextItReturns(t *testing.T) {
+	masker := redact.NewMasker()
+	masker.Add("abcd")
+	const limit = defaultMaxOutputBytes
+	for name, output := range map[string]string{
+		"redacted":  strings.Repeat("abcd", limit/4),
+		"not UTF-8": strings.Repeat("\xff.", limit/2),
+	} {
+		c := newCapture(limit, masker.LongestSecret())
+		_, _ = c.Write([]byte(output))
+		got, cut, total := c.result(masker)
+		if !cut || total != limit || len(got) > limit+len(truncationMarker) || !utf8.ValidString(got) || strings.Contains(got, "abcd") {
+			t.Errorf("%s: %d bytes of %d, truncated %v", name, len(got), total, cut)
+		}
+	}
+	full := newCapture(0, masker.LongestSecret())
+	_, _ = full.Write([]byte(strings.Repeat("abcd", limit/4)))
+	if got, cut, _ := full.result(masker); cut || got != strings.Repeat("[REDACTED]", limit/4) {
+		t.Errorf("full output: %d bytes, truncated %v", len(got), cut)
 	}
 }

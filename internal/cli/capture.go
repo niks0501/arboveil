@@ -3,6 +3,7 @@ package cli
 import (
 	"math"
 	"slices"
+	"strings"
 	"sync"
 	"unicode/utf8"
 
@@ -17,8 +18,10 @@ const minMargin = 512
 const truncationMarker = "\n[... output truncated ...]\n"
 
 // capture keeps the first and last bytes of one output stream, or all of it
-// when limit is zero. A command that escaped its tree can still write while the
-// result is read, hence the lock.
+// when limit is zero. The limit bounds the text returned too, which masking and
+// the replacement of invalid UTF-8 can make longer than what was written. A
+// command that escaped its tree can still write while the result is read, hence
+// the lock.
 type capture struct {
 	mu                 sync.Mutex
 	limit, margin      int
@@ -88,7 +91,13 @@ func (c *capture) result(masker *redact.Masker) (string, bool, int64) {
 	defer c.mu.Unlock()
 	if c.limit == 0 || c.total <= int64(c.limit) {
 		text, _ := masker.ScrubCut(string(c.buf), 0)
-		return text, false, c.total
+		if c.limit == 0 {
+			return text, false, c.total
+		}
+		if text = strings.ToValidUTF8(text, "\uFFFD"); len(text) <= c.limit {
+			return text, false, c.total
+		}
+		return c.join(text, text), true, c.total
 	}
 	// The head and tail are cut from the whole output while it is all held.
 	head, tail := c.buf, c.buf
@@ -119,10 +128,7 @@ func (c *capture) result(masker *redact.Masker) (string, bool, int64) {
 		}
 	}
 	first, n := masker.ScrubCut(raw, end)
-	n = max(0, min(n, c.headKeep))
-	for n > 0 && n < len(first) && !utf8.RuneStart(first[n]) {
-		n--
-	}
+	n = max(0, min(n, len(first)))
 
 	window := string(tail)
 	cut := c.total > int64(len(window))
@@ -140,9 +146,20 @@ func (c *capture) result(masker *redact.Masker) (string, bool, int64) {
 		}
 	}
 	last, from := masker.ScrubCut(window, lead)
-	from = max(from, len(last)-c.tailKeep)
-	for from < len(last) && !utf8.RuneStart(last[from]) {
+	return c.join(first[:n], last[from:]), true, c.total
+}
+
+// join is the start of head and the end of tail, each within its share of the
+// limit and cut between runes.
+func (c *capture) join(head, tail string) string {
+	head, tail = strings.ToValidUTF8(head, "\uFFFD"), strings.ToValidUTF8(tail, "\uFFFD")
+	n := min(len(head), c.headKeep)
+	for n > 0 && n < len(head) && !utf8.RuneStart(head[n]) {
+		n--
+	}
+	from := max(0, len(tail)-c.tailKeep)
+	for from < len(tail) && !utf8.RuneStart(tail[from]) {
 		from++
 	}
-	return first[:n] + truncationMarker + last[from:], true, c.total
+	return head[:n] + truncationMarker + tail[from:]
 }

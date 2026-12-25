@@ -5,16 +5,20 @@ package supervisor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/niks0501/arboveil/internal/aperr"
 )
 
 // failListing makes the process listing fail after its first ok calls, until
@@ -174,6 +178,162 @@ func TestJobStopsWhatAStaleListingMissed(t *testing.T) {
 		t.Fatal(err)
 	}
 	gone(t, pid)
+}
+
+// Task intent: a live group whose members cannot be shown to be its command's is
+// reported, neither counted as stopped nor signalled.
+func TestJobReportsASuccessorItCannotShowIsItsOwn(t *testing.T) {
+	dir := t.TempDir()
+	script, ready, next := filepath.Join(dir, "worker.sh"), filepath.Join(dir, "ready"), filepath.Join(dir, "next")
+	if err := os.WriteFile(script, []byte(`trap 'sleep 60 & echo $! >"$NEXT"; exit 0' TERM; : >"$READY"; while :; do sleep 0.02; done`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	job := &WorktreeJob{}
+	mp, err := startManagedProcess(job, `sh "$SCRIPT" >/dev/null 2>&1 & while [ ! -e "$READY" ]; do sleep 0.02; done`, dir, append(os.Environ(), "SCRIPT="+script, "READY="+ready, "NEXT="+next))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	var identity string
+	t.Cleanup(func() {
+		if pid > 1 && identity != "" && ProcessIdentity(pid) == identity {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+		_ = job.Terminate()
+	})
+	<-mp.Done()
+	first := job.Terminate()
+	b, err := os.ReadFile(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+	identity = ProcessIdentity(pid)
+	if identity == "" {
+		t.Fatalf("the successor %d was signalled", pid)
+	}
+	if first == nil || job.Terminate() == nil {
+		t.Fatalf("reported stopped while process %d runs", pid)
+	}
+	if ProcessIdentity(pid) != identity {
+		t.Fatalf("the successor %d was signalled", pid)
+	}
+}
+
+// Task intent: an orphaned group that outlived its leader is kept and reported,
+// and nothing in it is signalled.
+func TestReapOrphansKeepsALeaderlessGroup(t *testing.T) {
+	cmd := exec.Command("sh", "-c", "sleep 60 >/dev/null 2>&1 & echo $!; read go")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	leader := Orphan{PID: cmd.Process.Pid, Identity: ProcessIdentity(cmd.Process.Pid)}
+	var pid int
+	if _, err := fmt.Fscan(stdout, &pid); err != nil || pid <= 1 {
+		t.Fatalf("worker %d: %v", pid, err)
+	}
+	identity := ProcessIdentity(pid)
+	t.Cleanup(func() {
+		if identity != "" && ProcessIdentity(pid) == identity {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+	_ = stdin.Close()
+	_ = cmd.Wait()
+
+	failed, err := ReapOrphans([]Orphan{leader})
+	if err == nil || !slices.Equal(failed, []Orphan{leader}) {
+		t.Fatalf("forgot a group still running: %v, %v", failed, err)
+	}
+	if ProcessIdentity(pid) != identity {
+		t.Fatalf("signalled the worker %d", pid)
+	}
+}
+
+// Task intent: a command still running is stopped though nothing can be listed,
+// and the stop says what it could not check.
+func TestStopEndsItsOwnGroupWhenNothingCanBeListed(t *testing.T) {
+	cmd := exec.Command("sleep", "60")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := cmd.Process.Pid
+	m := &members{root: process{pid, ProcessIdentity(pid)}, group: pid, unreaped: true}
+	broken := failListing(t, 0)
+	exited := make(chan struct{})
+	t.Cleanup(func() {
+		broken.Store(false)
+		_ = cmd.Process.Kill()
+		<-exited
+	})
+	// Not reaped until the stop returns, as the lock it holds would have it.
+	go func() {
+		awaitExit(pid)
+		m.mu.Lock()
+		m.leaderEnded()
+		m.mu.Unlock()
+		_ = cmd.Wait()
+		close(exited)
+	}()
+	if err := m.stop(); err == nil {
+		t.Fatal("a stop that could not list processes reported success")
+	}
+	select {
+	case <-exited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the command survived")
+	}
+}
+
+// Task intent: a service whose shell still runs is stopped though nothing can be
+// listed, and the failure stops the caller whatever it was doing.
+func TestManagerStopsARunningShellItCannotList(t *testing.T) {
+	job := &WorktreeJob{}
+	mp, pid := startWorker(t, job, "", "wait")
+	manager := NewManager(nil)
+	manager.groups["worktree"] = &worktreeGroup{job: job}
+	broken := failListing(t, 0)
+	err := manager.StopWorktree("worktree")
+	broken.Store(false)
+	if a := aperr.From(err); err == nil || a.Code != "SERVICE_STOP_FAILED" || aperr.Classify(a.Code).FallbackSafe {
+		t.Fatalf("got %v", err)
+	}
+	select {
+	case <-mp.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the shell survived")
+	}
+	gone(t, pid)
+}
+
+// Task intent: a group is not given up because what showed it ours ended
+// between the listing and the signal.
+func TestJobKeepsAGroupWhoseKnownMemberJustEnded(t *testing.T) {
+	job := &WorktreeJob{}
+	mp, _ := startWorker(t, job, "", "")
+	<-mp.Done()
+	all, err := listProcesses()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reading = func(int) (procInfo, error) { return procInfo{}, os.ErrNotExist }
+	t.Cleanup(func() { reading = readProcess })
+	if kept, err := job.signalGroup(all, mp.pid, syscall.SIGTERM); !kept || err != nil {
+		t.Fatalf("a running group was given up: %v, %v", kept, err)
+	}
+	if _, err := job.signalGroup(all, mp.pid, syscall.SIGKILL); err == nil {
+		t.Fatal("a group that was not signalled was reported stopped")
+	}
 }
 
 // Task intent: a member of a service that cannot be read is not taken to have

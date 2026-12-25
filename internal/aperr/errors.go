@@ -125,6 +125,13 @@ func Classify(code string) Classification {
 			RecommendedMode: "stop",
 			FallbackHint:    "run arboveil hydrate first, or drop --no-hydrate; running the command without isolation could use the main checkout's data",
 		}
+	case "SERVICE_STOP_FAILED":
+		return Classification{
+			Category:        "safety_guard",
+			FallbackSafe:    false,
+			RecommendedMode: "stop",
+			FallbackHint:    "a service could not be shown stopped; stop and inspect its processes before reusing the worktree's database or ports",
+		}
 	case "MIGRATION_STILL_RUNNING":
 		return Classification{
 			Category:        "safety_guard",

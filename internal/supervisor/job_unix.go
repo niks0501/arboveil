@@ -38,7 +38,8 @@ func (j *WorktreeJob) addPGID(pgid int, identity string) {
 
 // signalGroup signals a group, as found in the listing all, only while a member
 // shown to be ours is in it. sent is false once there is none, or the group is
-// gone. Signal 0 asks the listing alone.
+// gone. Signal 0 sends nothing: it reports whether the group is still shown to
+// be ours, listing the processes again when all does not show it.
 func (j *WorktreeJob) signalGroup(all []procInfo, pgid int, sig syscall.Signal) (sent bool, err error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -53,7 +54,27 @@ func (j *WorktreeJob) signalGroup(all []procInfo, pgid int, sig syscall.Signal) 
 	if sig == 0 {
 		return true, nil
 	}
-	return m.send(sig)
+	sent, err = m.send(sig)
+	// What showed the group ours can end between the listing and the signal,
+	// which does not show the group gone.
+	if !sent && err == nil && syscall.Kill(-pgid, 0) == nil {
+		if sig == syscall.SIGKILL {
+			return false, errors.New("it was not signalled")
+		}
+		return true, nil
+	}
+	return sent, err
+}
+
+// endUnreaped is the package's endUnreaped over the job's groups.
+func (j *WorktreeJob) endUnreaped() {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	groups := make([]*members, 0, len(j.groups))
+	for _, m := range j.groups {
+		groups = append(groups, m)
+	}
+	endUnreaped(groups...)
 }
 
 func (j *WorktreeJob) Terminate() error {
@@ -67,6 +88,7 @@ func (j *WorktreeJob) Terminate() error {
 
 	all, err := listing()
 	if err != nil {
+		j.endUnreaped()
 		return err
 	}
 	var termErrs []error
@@ -102,6 +124,7 @@ func (j *WorktreeJob) Terminate() error {
 		if len(live) > 0 {
 			// Without a listing nothing shows the groups gone, so they are kept.
 			if all, err := listing(); err != nil {
+				j.endUnreaped()
 				termErrs = append(termErrs, err)
 			} else {
 				for _, pgid := range live {

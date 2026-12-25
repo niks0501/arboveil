@@ -1,9 +1,11 @@
 package cli_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -373,7 +375,8 @@ func TestExecRefusesDriftAndKeepsArgumentsPrivate(t *testing.T) {
 }
 
 // Task intent: exec against a daemon left running from before an upgrade runs
-// nothing that daemon could not isolate, stop or confirm as hydrated.
+// nothing that daemon could not isolate, stop or confirm as hydrated, and keeps
+// the browser profile variable its answer may not carry.
 func TestExecAgainstAnOlderDaemon(t *testing.T) {
 	bin, _, worktree, home := execRepo(t)
 	if code, out, errOut := runCLI(t, bin, worktree, home, "exec", "--", "node", "-e", "0"); code != 0 {
@@ -391,6 +394,23 @@ func TestExecAgainstAnOlderDaemon(t *testing.T) {
 	t.Cleanup(func() { _ = os.WriteFile(daemon.MetaPath(home), raw, 0o600) })
 	forward := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: meta.ControlAddr})
 	forward.FlushInterval = -1
+	// A daemon from before the variable names the profile only beside the environment.
+	noProfileVariable := false
+	forward.ModifyResponse = func(resp *http.Response) error {
+		if !noProfileVariable || resp.Request.URL.Path != "/hydrate" {
+			return nil
+		}
+		var answer map[string]any
+		if err := json.NewDecoder(resp.Body).Decode(&answer); err != nil {
+			return err
+		}
+		env, _ := answer["merged_env"].(map[string]any)
+		delete(env, "ARBOVEIL_BROWSER_PROFILE_DIR")
+		b, err := json.Marshal(answer)
+		resp.Body, resp.ContentLength = io.NopCloser(bytes.NewReader(b)), int64(len(b))
+		resp.Header.Set("Content-Length", strconv.Itoa(len(b)))
+		return err
+	}
 
 	stopsTrees := runtime.GOOS == "windows"
 	for _, tc := range []struct {
@@ -402,6 +422,7 @@ func TestExecAgainstAnOlderDaemon(t *testing.T) {
 		{"before Redis isolation", "", 0, nil, "DAEMON_OUTDATED"},
 		{"cannot stop a tree", "/exec/guard", meta.Protocol, nil, "DAEMON_OUTDATED"},
 		{"cannot confirm a hydration", "/hydrate/env", meta.Protocol, []string{"--no-hydrate"}, "NOT_HYDRATED"},
+		{"names no profile variable", "", meta.Protocol, nil, ""},
 	} {
 		older := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == tc.missing {
@@ -419,13 +440,18 @@ func TestExecAgainstAnOlderDaemon(t *testing.T) {
 		mustWriteFile(t, daemon.MetaPath(home), string(b))
 		marker := filepath.Join(worktree, "ran")
 		_ = os.Remove(marker)
-		args := append(append([]string{"exec", "--json"}, tc.flags...), "--", "node", "-e", "require('fs').writeFileSync('ran', '')")
+		noProfileVariable = tc.name == "names no profile variable"
+		args := append(append([]string{"exec", "--json"}, tc.flags...), "--", "node", "-e", "require('fs').writeFileSync('ran', process.env.ARBOVEIL_BROWSER_PROFILE_DIR || '')")
 		code, out, errOut := runCLI(t, bin, worktree, home, args...)
 		older.CloseClientConnections()
 		older.Close()
-		_, statErr := os.Stat(marker)
+		profile, statErr := os.ReadFile(marker)
 		// Windows stops a tree by its job, so it asks nothing of the daemon.
-		if tc.missing == "/exec/guard" && stopsTrees {
+		if noProfileVariable {
+			if want := filepath.Join(".arboveil", "browser-profile"); code != 0 || !strings.HasSuffix(string(profile), want) {
+				t.Errorf("%s: exit %d, profile %q\n%s\n%s", tc.name, code, profile, out, errOut)
+			}
+		} else if tc.missing == "/exec/guard" && stopsTrees {
 			if code != 0 || statErr != nil {
 				t.Errorf("%s: exit %d, %v\n%s\n%s", tc.name, code, statErr, out, errOut)
 			}

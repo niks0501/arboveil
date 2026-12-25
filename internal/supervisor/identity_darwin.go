@@ -106,3 +106,18 @@ func executable(pid int) string {
 	path, _ := procArgs(pid)
 	return path
 }
+
+// ownImages identifies arboveil's program. A process is known here by the path
+// it was started from, so ours is too: both then name the same file, even one an
+// upgrade put there.
+func ownImages() ([]os.FileInfo, error) {
+	path, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	installed, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	return []os.FileInfo{installed}, nil
+}

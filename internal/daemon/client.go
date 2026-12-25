@@ -419,8 +419,8 @@ func HoldExec(ctx context.Context, home string, leases ...ExecLease) (*ExecHold,
 }
 
 // Guard returns once the daemon has taken on stopping a command not yet
-// started. The update naming its process is not waited for, since the
-// command's timeout is already running.
+// started. The update naming its process is not waited for: the command runs by
+// then, and its timeout and signals are taken up only when Guard returns.
 func (h *ExecHold) Guard(o supervisor.Owned) error {
 	if !h.guards {
 		return aperr.New("DAEMON_OUTDATED", "the running daemon cannot stop this command's processes if arboveil is killed", "arboveil daemon stop")

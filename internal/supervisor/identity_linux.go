@@ -124,3 +124,20 @@ func environment(pid int) []string {
 }
 
 func executable(pid int) string { return fmt.Sprintf("/proc/%d/exe", pid) }
+
+// ownImages identifies arboveil's program: the image running, which an upgrade
+// leaves at no path, and the file now where it was started from, which a daemon
+// started since the upgrade runs.
+func ownImages() ([]os.FileInfo, error) {
+	running, err := os.Stat("/proc/self/exe")
+	if err != nil {
+		return nil, err
+	}
+	images := []os.FileInfo{running}
+	if path, err := os.Executable(); err == nil {
+		if installed, err := os.Stat(path); err == nil {
+			images = append(images, installed)
+		}
+	}
+	return images, nil
+}
