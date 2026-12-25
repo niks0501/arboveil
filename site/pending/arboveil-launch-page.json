@@ -1,0 +1,35 @@
+{
+  "id": "arboveil-launch-page",
+  "category": "Documentation",
+  "title": "Rebuild the home page as an eight-chapter launch page and add the website design source",
+  "impact": "Home now opens with a replay where Break it turns one worktree’s prism red while the other stays lit, followed by chapters on the shared port, what each branch gets, the refusal to remove unsaved work, idle sleep, four limits, package manager installs and a closing link to the guide. Every page gets a new floating navigation bar, footer and the self-hosted Public Sans font. DESIGN.md records the website’s design and a test keeps its colors equal to the stylesheet. The Without Arboveil tab is replaced by the second chapter, which old shared-mode links still reach. Arboveil CLI behavior is unchanged.",
+  "example": "Open /arboveil/ at 1280x720 and 390x800, press Break it, choose billing, scroll to the dial and move it to 15, then open /arboveil/?mode=shared.",
+  "guide": "",
+  "review": {
+    "limits": "Docs page layouts are not redesigned yet, so DESIGN.md also describes docs components that arrive later. The replay was recorded with v0.2.0 and says so in its full capture.",
+    "guideExemption": "Website presentation only; CLI commands, TOML settings, JSON schemas and release behavior are unchanged."
+  },
+  "paths": [
+    "DESIGN.md",
+    "site/automation/review.json",
+    "site/build.mjs",
+    "site/design/colours.test.mjs",
+    "site/design/journey.mjs",
+    "site/journeys.mjs",
+    "site/src/Home.astro",
+    "site/src/Icon.astro",
+    "site/src/Install.astro",
+    "site/src/Layout.astro",
+    "site/src/Prism.astro",
+    "site/src/client.js",
+    "site/src/fonts/OFL.txt",
+    "site/src/fonts/latin.woff2",
+    "site/src/home.css",
+    "site/src/home.js",
+    "site/src/logo.png",
+    "site/src/methods.mjs",
+    "site/src/pages/review.astro",
+    "site/src/style.css",
+    "site/verify.mjs"
+  ]
+}

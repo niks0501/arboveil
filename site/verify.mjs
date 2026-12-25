@@ -84,10 +84,10 @@ export function checkSite(coverage) {
     }
     if (page.endsWith('/docs/guides/index.html')) {
       const root = '/arboveil/' + page.slice(5, -'docs/guides/index.html'.length);
-      const art = $('img,link[rel=icon],a.art')
+      const art = $('img:not(.mark),a.art')
         .map((_, el) => el.attribs.src ?? el.attribs.href)
         .get();
-      assert.equal(new Set(art).size, 9, `${page}: expected a logo and four themed pairs`);
+      assert.equal(new Set(art).size, 8, `${page}: expected four themed pairs`);
       for (const link of art)
         assert.equal(link, root + link.split('/').at(-1), `${page}: wrong edition for ${link}`);
     }

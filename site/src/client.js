@@ -1,3 +1,4 @@
+import home from './home.js';
 const one = (selector) => document.querySelector(selector);
 const all = (selector) => [...document.querySelectorAll(selector)];
 const { root, docs } = document.body.dataset;
@@ -20,14 +21,14 @@ if (menu) {
 }
 const theme = one('#theme');
 function themeLabel() {
-  const dark = getComputedStyle(html).colorScheme === 'dark';
-  theme.textContent = dark ? 'Light' : 'Dark';
-  theme.setAttribute('aria-label', `Use ${theme.textContent.toLowerCase()} theme`);
+  theme.dataset.next = getComputedStyle(html).colorScheme === 'dark' ? 'light' : 'dark';
+  theme.setAttribute('aria-label', `Use ${theme.dataset.next} theme`);
+  theme.querySelector('.theme-word').textContent = `Use ${theme.dataset.next} theme`;
 }
 themeLabel();
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', themeLabel);
 theme.onclick = () => {
-  html.dataset.theme = theme.textContent.toLowerCase();
+  html.dataset.theme = theme.dataset.next;
   try {
     localStorage.setItem('theme', html.dataset.theme);
   } catch {}
@@ -52,6 +53,8 @@ for (const heading of all('main h2[id],main h3[id]')) {
 for (const pre of all('[data-copy]')) {
   const button = document.createElement('button');
   button.textContent = 'Copy';
+  const icon = one('#copy-icon');
+  if (icon) button.prepend(icon.content.cloneNode(true));
   button.className = 'copy';
   const label = pre.dataset.copy;
   if (label) button.setAttribute('aria-label', 'Copy ' + label);
@@ -70,41 +73,7 @@ for (const pre of all('[data-copy]')) {
   pre.before(button);
   pre.after(status);
 }
-if (one('#lab')) {
-  const query = new URLSearchParams(location.search);
-  const state = { mode: 'isolated', branch: 'auth', scene: 'health' };
-  function render() {
-    for (const key of Object.keys(state))
-      for (const b of all(`[data-${key}]`))
-        b.setAttribute('aria-pressed', String(b.dataset[key] === state[key]));
-    one('#shared').hidden = state.mode !== 'shared';
-    one('#isolated').hidden = state.mode === 'shared';
-    const run = one(`[data-run="${state.branch}-${state.scene}"]`);
-    for (const card of all('[data-branch]')) {
-      const selected = card.dataset.branch === state.branch;
-      const status = card.querySelector('.response');
-      status.textContent = selected ? run.dataset.response : '200 /health';
-      status.classList.toggle('bad', status.textContent.startsWith('500'));
-      card.querySelector('.small').textContent =
-        `${card.dataset.branch} database · ${selected && run.dataset.count === '1' ? '1 email' : '0 emails'}`;
-    }
-    for (const el of all('[data-run]')) el.hidden = el !== run;
-  }
-  for (const key of Object.keys(state))
-    for (const b of all(`[data-${key}]`)) {
-      if (query.get(key) === b.dataset[key]) state[key] = b.dataset[key];
-      b.onclick = () => {
-        state[key] = b.dataset[key];
-        render();
-      };
-    }
-  one('#separate').onclick = () => {
-    state.mode = 'isolated';
-    render();
-    one('[data-mode="isolated"]').focus();
-  };
-  render();
-}
+if (one('#lab')) home();
 if (one('#filters')) {
   const inputs = all('#filters input,#filters select');
   function filter() {

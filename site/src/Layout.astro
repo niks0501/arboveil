@@ -1,6 +1,9 @@
 ---
 import { base, stable as latest, guides, releases, topics, topicGroups, draft, repo } from './model.mjs';
+import Icon from './Icon.astro';
 import './style.css';
+import logo from './logo.png?url';
+import font from './fonts/latin.woff2?url';
 const stable = Astro.props.stable ?? latest;
 const { topic, prefix, root, docs } = Astro.props;
 const home = topic === 'home',
@@ -33,7 +36,8 @@ const active = home
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>{name} · Arboveil {stable}</title>
     {(draft || prefix) && <meta name="robots" content="noindex" />}
-    <link rel="icon" href={root + 'arboveil-logo.png'} />
+    <link rel="icon" href={logo} />
+    <link rel="preload" as="font" type="font/woff2" href={font} crossorigin />
     <script is:inline>
       try {
         document.documentElement.dataset.theme = localStorage.getItem('theme') || '';
@@ -47,12 +51,18 @@ const active = home
     <header class="site-header" data-menu-open="false">
       <div class="bar">
         <a class="brand" href={root}>
-          <img src={root + 'arboveil-logo.png'} width="30" height="28" alt="" />
-          arboveil
+          <img class="mark" src={logo} width="28" height="26" alt="" />
+          <span>arboveil</span>
         </a>
         <a class="tag" href={docs + 'whats-new/' + stable + '/'}>
           {stable}
         </a>
+        <a class="tool icon narrow" href={docs + 'search/'} aria-label="Search">
+          <Icon name="search" />
+        </a>
+        <button id="menu" class="tool js" aria-expanded="false" aria-controls="menu-panel">
+          Menu
+        </button>
         <div class="nav-collapse" id="menu-panel">
           <nav id="nav" aria-label="Main">
             {nav.map(([label, url]) => (
@@ -64,9 +74,12 @@ const active = home
               </a>
             ))}
           </nav>
+          <a class="tool icon wide" href={docs + 'search/'} aria-label="Search">
+            <Icon name="search" />
+          </a>
           <div class="tools">
             <details class="versions">
-              <summary>Versions</summary>
+              <summary>Versions<Icon name="down" /></summary>
               <div>
                 <a data-edition href={base + editionPath(latest)}>
                   Latest stable
@@ -79,15 +92,13 @@ const active = home
                 <a href={docs + 'whats-new/v0.1.0/'}>v0.1.0 · history only</a>
               </div>
             </details>
-            <button id="theme" class="js">
-              Theme
+            <button id="theme" class="tool icon js">
+              <Icon name="theme" />
+              <span class="theme-word">Theme</span>
             </button>
           </div>
         </div>
-        <a class="nav-search" href={docs + 'search/'}>Search</a>
-        <button id="menu" class="js" aria-expanded="false" aria-controls="menu-panel">
-          Menu
-        </button>
+        <a class="fill" href={docs + 'install/'}>Install</a>
       </div>
     </header>
     <div class:list={['frame', { home }]}>

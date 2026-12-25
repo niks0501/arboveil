@@ -1,6 +1,6 @@
 import { installers } from './installers/generate.mjs';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, copyFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { editions, baseline } from './automation/editions.mjs';
 import { verifyPublication, verifyAssets, verifyArtwork } from './automation/verify.mjs';
@@ -28,6 +28,8 @@ assert.equal(hash(sums), 'a93ee8e72ead33354fdbc508703b66ec69e187d109753d4d5d13c6
 rmSync('.generated', { recursive: true, force: true });
 const output = '.generated/public';
 mkdirSync(output, { recursive: true });
+// The Public Sans licence travels with the font the pages load.
+copyFileSync('src/fonts/OFL.txt', `${output}/fonts-OFL.txt`);
 const git = (...args) => execFileSync('git', args, { maxBuffer: 8 * 1024 * 1024 });
 const blob = (pin, path) => git('show', `${pin}:${path}`);
 for (const version of Object.keys(guides)) {

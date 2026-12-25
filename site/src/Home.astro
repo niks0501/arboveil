@@ -1,123 +1,310 @@
 ---
-const { lab, provenance, release } = Astro.props.edition;
-import { repo } from './model.mjs';
-const { docs } = Astro.props;
-const actions = { health: 'Check health', boom: 'Trigger 500', mail: 'Send test mail' };
+import Icon from './Icon.astro';
+import Prism from './Prism.astro';
+import { limits, repo, stable as latest } from './model.mjs';
+import { managers } from './methods.mjs';
+import logo from './logo.png?url';
+import './home.css';
+
+const { docs, edition, stable, prefix } = Astro.props;
+const { lab, provenance, release, examples, sample } = edition;
+const branches = ['auth', 'billing'];
+const scenes = { health: 'Check it', boom: 'Break it', mail: 'Send mail' };
+const healthy = lab.find((r) => r.branch === 'auth' && r.scene === 'health');
+const host = (branch) => healthy[branch].status.origin.slice(7);
+const database = (branch) => healthy[branch].status.database.name;
+const mail = lab.find((r) => r.branch === 'auth' && r.scene === 'mail').auth.inbox.messages[0];
+const refusal = examples.find((e) => e.output?.code === 'WORKTREE_DIRTY');
+const count = limits.filter((l) => l.version === stable).length;
+const runs = lab.map((run) => {
+  const side = run[run.branch];
+  return {
+    ...run,
+    side,
+    // The file and line Arboveil attached to the failed request.
+    at: side.trace?.traces[0].stderr_lines.join(' ').match(/server\.js:\d+/)[0],
+    subject: side.inbox?.messages[0].subject,
+  };
+});
 ---
 
-<div class="home-stage">
-  <section class="hero" id="intro">
-    <h1>One local address per Git worktree.</h1>
-    <p>
-      Run auth and billing side by side. Configure a separate database and inbox for each.
-    </p>
-    <div class="hero-actions">
-      <a class="primary" href={docs}>
-        Read the docs
-      </a>
-      <a class="action" href={docs + 'install/'}>
-        Install Arboveil
-      </a>
+<section class="hero" id="intro">
+  <h1><span>Break one branch.</span> <span>The other keeps running.</span></h1>
+  <p class="say">
+    Arboveil gives every Git worktree its own local address and its own running services. Add a separate
+    database and inbox for each.
+  </p>
+  <div class="acts">
+    <a class="fill primary" href={docs + 'install/'}>Install Arboveil</a>
+    <a class="more action" href={docs}>Read the docs<Icon name="right" /></a>
+  </div>
+  <div class="stage" id="lab" aria-label="Worktree replay" role="region">
+    <div class="trio" role="group" aria-label="Worktree">
+      {branches.map((branch, i) => (
+        <div class="cell">
+          <button class="pick" type="button" data-branch={branch} aria-pressed={i === 0 ? 'true' : 'false'}>
+            <b>{branch}</b>
+            <span class="response">200 /health</span>
+            <span class="ad">{host(branch)}</span>
+          </button>
+          <Prism id={branch} tone={i ? 'b' : ''} />
+        </div>
+      ))}
+      <div class="cell next">
+        <div class="pick">
+          <b>yours</b>
+          <span class="response">wt new</span>
+          <span class="ad">your next branch</span>
+        </div>
+        <Prism id="yours" tone="n" />
+      </div>
     </div>
-  </section>
-  <section class="lab" id="lab" aria-label="Worktree simulation">
-    <div class="modes js" role="group" aria-label="Compare routing">
-      <button data-mode="isolated" aria-pressed="true">
-        With Arboveil
-      </button>
-      <button data-mode="shared">Without Arboveil</button>
-    </div>
-    <div id="isolated">
-      <p class="note">Simulation only. Nothing runs on your machine.</p>
-      <div class="fork" role="group" aria-label="Worktree">
-        <div class="proxy-node">Local proxy :1355</div>
-        {['auth', 'billing'].map((branch) => (
-          <button class="route" data-branch={branch}>
-            <span class="route-head">
-              <strong>{branch}</strong>
-              <span class="response"></span>
-            </span>
-            <code>{lab[0][branch].status.origin.slice(7)}</code>
-            <span class="small"></span>
+    <svg class="wires" viewBox="0 0 600 60" preserveAspectRatio="none" aria-hidden="true">
+      <path class="w w2" d="M300 60V30H500V-3" />
+      <path class="w w0" d="M300 60V30H100V-3" />
+      <path class="w w1" d="M300 60V-3" />
+    </svg>
+    <div class="dock">
+      <span class="node"><i></i><span>localhost:1355</span></span>
+      <div class="seg scenes js" role="group" aria-label="Request">
+        {Object.entries(scenes).map(([key, title]) => (
+          <button type="button" data-scene={key} aria-pressed={key === 'health' ? 'true' : 'false'}>
+            {title}
           </button>
         ))}
       </div>
-      <div class="scenes js" role="group" aria-label="Request">
-        {Object.entries(actions).map(([key, title]) => (
-          <button data-scene={key}>{title}</button>
+    </div>
+    <div class="told">
+      <p class="small">Replay of a recorded run. Nothing runs on your computer.</p>
+      <div class="runs" aria-live="polite">
+        {runs.map((run) => (
+          <article
+            class="run-output"
+            data-run={run.branch + '-' + run.scene}
+            data-response={`${run.side.response.status} ${run.side.response.path}`}
+          >
+            <p class="hit">
+              {run.scene === 'health' ? (
+                <><b>{run.branch}</b> answers from its own database, <code>{database(run.branch)}</code>.</>
+              ) : run.scene === 'boom' ? (
+                <><b class="bad">{run.branch}</b> failed at <code>{run.at}</code>. <b>{run.peer}</b> still answers 200.</>
+              ) : (
+                <><b>{run.branch}</b> caught “{run.subject}”. <b>{run.peer}</b> has no mail.</>
+              )}
+            </p>
+            <details class="raw">
+              <summary>See the full capture</summary>
+              <code class="run-cmd">{run.branch} $ {run.command}</code>
+              <pre tabindex="0">{JSON.stringify({ http: run.side.response, cli: run.side[run.schema], peer: run[run.peer] }, null, 2)}</pre>
+              <p class="small">
+                The field to read is <a href={docs + 'reference/json/' + run.schema + '/'}>{run.field}</a>.{' '}
+                <a class="run-link" href={docs + 'reference/#' + run.schema}>Read the {run.schema} command</a>
+              </p>
+              <p class="small">{provenance.lab}</p>
+              <p class="small">
+                <a href={`${repo}/blob/${release.commit}/${release.fixture}/server.js`}>Read the fixture</a> ·{' '}
+                <a href={docs}>Reproduce the sample</a>
+              </p>
+            </details>
+          </article>
         ))}
       </div>
-      <div class="run-region" aria-live="polite" aria-atomic="true">
-        {lab.map((run) => {
-          const side = run[run.branch],
-            result = side[run.schema],
-            value =
-              side.trace?.traces[0].stderr_lines[0] ??
-              side.inbox?.messages[0].subject ??
-              side.status.preview_state;
-          return (
-            <article
-              class="run-output"
-              data-run={run.branch + '-' + run.scene}
-              data-key={run.scene}
-              data-count={side.inbox?.count ?? 0}
-              data-response={`${side.response.status} ${side.response.path}`}
-            >
-              <code class="run-cmd">
-                {run.branch} $ {run.command}
-              </code>
-              <p class="run-summary">
-                GET {side.response.path} → {side.response.status} · {side.status.origin.slice(7)}
-              </p>
-              <p class="run-detail">
-                <a href={docs + 'reference/json/' + run.schema + '/'}>{run.field}</a> · {value}
-              </p>
-              <div class="run-peer">
-                {run.peer} · 200 /health · {run[run.peer].status.origin.slice(7)} · 0 emails
-              </div>
-              <details>
-                <summary>Full sanitized capture</summary>
-                <pre>{JSON.stringify({http:side.response,cli:result,peer:run[run.peer]},null,2)}</pre>
-              </details>
-              <a class="run-link" href={docs + 'reference/#' + run.schema}>Read the {run.schema} command</a>
-            </article>
-          );
+    </div>
+  </div>
+</section>
+
+<section class="pull" id="separate" data-mode="shared">
+  <div class="pin">
+    <h2>Two branches. One port.</h2>
+    <div class="field" aria-hidden="true">
+      {branches.map((branch, i) => (
+        <div class:list={['win', i ? 'z' : 'a']}>
+          <div class="addr"><span class="old">localhost:3000</span><span class="new">{host(branch)}</span></div>
+          <dl>
+            <b>{branch}</b>
+            <div>
+              <dt>Service</dt>
+              <dd class="swap">
+                <span class:list={['old', { bad: i }]}>{i ? 'Port in use' : 'Running'}</span>
+                <span class="new ok">Running</span>
+              </dd>
+            </div>
+            <div>
+              <dt>Database</dt>
+              <dd class="swap"><span class="old">Shared by both</span><span class="new mono">{database(branch)}</span></dd>
+            </div>
+          </dl>
+        </div>
+      ))}
+      <div class="join"><span><i></i>localhost:1355</span></div>
+    </div>
+    <ol class="steps3">
+      <li><b>One has to wait.</b> Both copies want the same port, the same cookies and the same data.</li>
+      <li><b>Arboveil pulls them apart.</b> Each worktree gets its own address, and its services start on free ports.</li>
+      <li><b>Turn on database copies.</b> Then a test in one branch cannot fill the other’s tables.</li>
+    </ol>
+  </div>
+</section>
+
+<section class="ch tint">
+  <div class="head">
+    <h2>What each branch gets.</h2>
+    <p class="say">You keep your own editor, framework and Git. Arboveil sets up what runs around them.</p>
+  </div>
+  <div class="grid">
+    <article class="tile w7">
+      <h3>An address you can read</h3>
+      <p>Open both in one browser. Sign in to one, and a cookie set for it stays there.</p>
+      <div class="show">
+        {branches.map((branch) => {
+          const [name, ...rest] = host(branch).split('.');
+          return <p class="big">{name}<span>.{rest.join('.')}</span></p>;
         })}
       </div>
-      <details class="provenance">
-        <summary>Where these results come from</summary>
-        <p>{provenance.lab}</p>
-        <a href={`${repo}/blob/${release.commit}/${release.fixture}/server.js`}>Read the fixture</a> ·{' '}
-        <a href={docs}>Reproduce the sample</a>
-      </details>
-    </div>
-    <div id="shared">
-      <p class="note">Without Arboveil · Both copies use the same development settings.</p>
-      <div class="fork">
-        <div class="proxy-node proxy-bad">localhost:3000</div>
-        <div class="route route-static">
-          <span class="route-head">
-            <strong>auth</strong>
-            <span class="response">Running</span>
-          </span>
-          <span class="small">Shared shop database</span>
-        </div>
-        <div class="route route-static">
-          <span class="route-head">
-            <strong>billing</strong>
-            <span class="response bad">Port in use</span>
-          </span>
-          <span class="small">Shared shop database</span>
-        </div>
+    </article>
+    <article class="tile w5">
+      <h3>Its own copy of the data</h3>
+      <p>SQLite, PostgreSQL, MySQL and MariaDB. Off until you choose one.</p>
+      <ul class="files show">
+        {branches.map((branch) => <li><Icon name="data" />{database(branch)}</li>)}
+      </ul>
+    </article>
+    <article class="tile w5">
+      <h3>Its own inbox</h3>
+      <p>Mail and webhooks sent with the settings Arboveil provides stay on your computer.</p>
+      <div class="mail show">
+        <b>{mail.subject}</b>
+        <span class="small">To {mail.to.join(', ')}</span>
+        <span>{mail.body}</span>
       </div>
-      <p class="shared-note">Changing one port fixes the collision, but both branches still write to the same database.</p>
-      <button class="js separate-btn" id="separate">
-        Separate the worktrees
-      </button>
+    </article>
+    <article class="tile w7">
+      <h3>Packages it already has</h3>
+      <p>
+        Arboveil looks for packages on your computer before it installs. When branches share a pool, it is
+        read-only, and each keeps its own writable caches.
+      </p>
+      <div class="show">
+        <div class="pool"><span>auth</span><span>billing</span><i></i><i></i><b>Shared packages, read-only</b></div>
+      </div>
+    </article>
+  </div>
+</section>
+
+<section class="ch white">
+  <div class="duo">
+    <div>
+      <h2>It stops before work is lost.</h2>
+      <p class="say">
+        Try to remove a worktree with uncommitted changes, and Arboveil refuses. It says why, and what to do
+        next.
+      </p>
+      <p class="say">
+        Add <code>--json</code> and your coding agent reads the same answer. An optional guide covers Codex,
+        Claude Code, Gemini CLI and Antigravity.
+      </p>
+      <a class="more" href={docs + 'agents/'}>Set up an agent<Icon name="right" /></a>
     </div>
-  </section>
-</div>
-<div class="home-end">
-  <a href={docs + 'limits/'}>What isn’t isolated?</a>
-  <a href={docs + 'guides/'}>Follow a request</a>
-</div>
+    <div class="refuse">
+      <p class="cmd">{refusal.command}</p>
+      <dl>
+        <div class="first"><dt>What happened</dt><dd>{refusal.output.code}</dd></div>
+        <div><dt>Why</dt><dd>{refusal.output.reason}</dd></div>
+        <div><dt>What to do next</dt><dd>{refusal.output.fix_command}</dd></div>
+      </dl>
+    </div>
+  </div>
+</section>
+
+<section class="ch night" data-theme="dark">
+  <div class="duo">
+    <div>
+      <h2>Quiet for 15 minutes? It sleeps.</h2>
+      <p class="say">Services stop. The address, the data and the inbox stay. The next visit wakes it.</p>
+      <div class="dial js">
+        <div class="now"><output for="idle"></output><span class="state" aria-live="polite"></span></div>
+        <label class="sr" for="idle">Minutes without a visit</label>
+        <input id="idle" type="range" min="0" max="20" value="6" />
+        <button type="button" class="quiet" data-wake><Icon name="wake" /><span>Visit auth</span></button>
+      </div>
+      <p class="small">Fifteen minutes is the default. An open live connection keeps a preview awake.</p>
+    </div>
+    <div class="bed"><Prism id="sleeper" tone="sleepy" label="The auth preview" /></div>
+  </div>
+</section>
+
+<section class="ch">
+  <div class="head">
+    <h2>What it does not do.</h2>
+    <p class="say">Know these four before you rely on it.</p>
+  </div>
+  <dl class="nots">
+    <div>
+      <dt>It is not a sandbox</dt>
+      <dd>Your project’s code still runs with your access. Review a branch before you run it.</dd>
+    </div>
+    <div>
+      <dt>It is not a firewall</dt>
+      <dd>An app that ignores the mail or webhook settings can still reach a real service.</dd>
+    </div>
+    <div>
+      <dt>It does not copy data by itself</dt>
+      <dd>You choose a database mode first. Without one, each branch uses whatever database your project already points to.</dd>
+    </div>
+    <div>
+      <dt>It does not go online</dt>
+      <dd>Previews open on your computer only. There is no public link to share.</dd>
+    </div>
+  </dl>
+  <p class="all"><a class="more" href={docs + 'limits/'}>Read all {count} limits in {stable}<Icon name="right" /></a></p>
+</section>
+
+<template id="copy-icon"><Icon name="copy" /></template>
+
+<section class="ch white">
+  <div class="get">
+    <h2>Pick one way to install.</h2>
+    <div class="seg js" role="tablist" aria-label="Install with">
+      {managers.map((m) => (
+        <button type="button" role="tab" id={'tab-' + m.id} aria-controls={'with-' + m.id} data-os={m.id}>
+          {m.short}
+        </button>
+      ))}
+    </div>
+    {managers.map((m) => (
+      <div class="method" id={'with-' + m.id} data-method={m.id}>
+        <h3>{m.title}</h3>
+        {m.setup && (
+          <>
+            <p class="lead">Set up once</p>
+            <div class="command"><pre data-copy={'Set up · ' + m.title}>{m.setup}</pre></div>
+            <p class="lead">Install</p>
+          </>
+        )}
+        <div class="command"><pre data-copy={'Install · ' + m.title}>{m.install}</pre></div>
+        <p class="small">{m.needs}</p>
+      </div>
+    ))}
+    {prefix && stable !== latest && (
+      <p class="small">
+        Package managers install the current release. For {stable}, use the{' '}
+        <a href={docs + 'install/'}>install page</a>.
+      </p>
+    )}
+    <p class="facts">
+      <span><b>Free</b> and open source</span>
+      <span><b>MIT</b> license</span>
+      <span><b>Windows, macOS, Linux</b></span>
+      <span><b>x64 and ARM64</b></span>
+    </p>
+  </div>
+</section>
+
+<section class="ch last">
+  <img class="mark" src={logo} alt="Arboveil’s mark: three glass prisms joined at one point" width="132" height="121" />
+  <h2>Start with two branches.</h2>
+  <div class="acts">
+    <a class="fill" href={docs + 'install/'}>Install Arboveil</a>
+    <a class="more" href={docs}>Try the {sample.steps.length === 10 ? 'ten' : sample.steps.length}-step guide<Icon name="right" /></a>
+  </div>
+</section>
