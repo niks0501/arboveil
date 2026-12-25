@@ -2,9 +2,11 @@ package envfile
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -546,13 +548,16 @@ func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Conf
 		"WORKTREE_SLUG": rctx.WorktreeSlug,
 		"SLUG":          rctx.WorktreeSlug,
 		"DB_DATABASE":   rctx.DBDatabase,
-		"MAIL_HOST":     rctx.MailHost,
 		"INBOX_URL":     rctx.InboxURL,
 		"WEBHOOK_URL":   rctx.WebhookURL,
 		"STORAGE_PATH":  rctx.StoragePath,
 	}
 	if rctx.MailPort > 0 {
+		vars["MAIL_HOST"] = rctx.MailHost
 		vars["MAIL_PORT"] = fmt.Sprintf("%d", rctx.MailPort)
+		if cfg.Guard.MailSink {
+			vars["SMTP_URL"] = MailValues(rctx.MailHost, rctx.MailPort)["SMTP_URL"]
+		}
 	}
 	if rctx.WorktreeSlot > 0 {
 		vars["WORKTREE_SLOT"] = fmt.Sprintf("%d", rctx.WorktreeSlot)
@@ -615,6 +620,13 @@ func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Conf
 		doc.Set("MAIL_PORT", fmt.Sprintf("%d", rctx.MailPort))
 		doc.Set("MAIL_ENCRYPTION", "null")
 		res.RewrittenKeys = append(res.RewrittenKeys, "MAIL_HOST", "MAIL_PORT")
+		values := MailValues(rctx.MailHost, rctx.MailPort)
+		for _, k := range slices.Sorted(maps.Keys(values)) {
+			if _, ok := doc.Get(k); ok {
+				doc.Set(k, values[k])
+				res.RewrittenKeys = append(res.RewrittenKeys, k)
+			}
+		}
 	}
 	if cfg.Guard.WebhookSink && rctx.WebhookURL != "" {
 		doc.Set("ARBOVEIL_INBOX_URL", rctx.InboxURL)

@@ -325,6 +325,9 @@ port = %d
 files = [".env"]
 rewrite = { APP_URL = "${ORIGIN}" }
 
+[guard]
+mail_sink = true
+
 [hooks]
 pre_clean = [%q]
 `, proxyPort, hookCmd))

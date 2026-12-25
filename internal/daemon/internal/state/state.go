@@ -343,9 +343,6 @@ func (s *Store) UpsertWorktree(ctx context.Context, rec WorktreeRecord, opts ...
 	rec.UpdatedAt = now
 
 	if exists {
-		if rec.SMTPPort <= 0 {
-			rec.SMTPPort = old.SMTPPort
-		}
 		rec.HydratedAt = old.HydratedAt
 		_, err = conn.ExecContext(ctx, `
 			UPDATE worktrees SET

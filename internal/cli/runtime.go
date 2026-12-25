@@ -81,7 +81,7 @@ func (r *Runner) cmdHydrate(ctx context.Context, args []string) error {
 		return nil
 	}
 	fmt.Fprintf(r.Stdout, "Hydrated %s (%dms)\n", out.Worktree.Slug, out.DurationMS)
-	fmt.Fprintf(r.Stdout, "Origin: %s\nInbox:  %s (SMTP 127.0.0.1:%d)\n", out.Origin, out.InboxURL, out.SMTPPort)
+	fmt.Fprintf(r.Stdout, "Origin: %s\nInbox:  %s%s\n", out.Origin, out.InboxURL, smtpNote(out.SMTPPort))
 	return nil
 }
 
@@ -140,7 +140,7 @@ func (r *Runner) cmdUp(ctx context.Context, args []string) error {
 	for _, s := range services {
 		fmt.Fprintf(r.Stdout, "  - %-12s %s (pid %d, port %d)\n", s.Name, s.Origin, s.PID, s.Port)
 	}
-	fmt.Fprintf(r.Stdout, "Inbox: %s (SMTP 127.0.0.1:%d)\n", out.InboxURL, out.SMTPPort)
+	fmt.Fprintf(r.Stdout, "Inbox: %s%s\n", out.InboxURL, smtpNote(out.SMTPPort))
 	return nil
 }
 
@@ -167,4 +167,12 @@ func (r *Runner) cmdDown(ctx context.Context, args []string) error {
 	}
 	fmt.Fprintf(r.Stdout, "Stopped services for %s\n", wt.Slug)
 	return nil
+}
+
+// smtpNote names the mail sink's address; a worktree without one has no port.
+func smtpNote(port int) string {
+	if port == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" (SMTP 127.0.0.1:%d)", port)
 }

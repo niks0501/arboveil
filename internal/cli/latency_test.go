@@ -81,6 +81,8 @@ ready="tcp://127.0.0.1:${PORT}"
 strategy="hash-pool"
 paths=["node_modules"]
 lockfiles=["package-lock.json"]
+[guard]
+mail_sink=true
 `)
 	mustWriteFile(t, filepath.Join(s.root, "server.js"), `require('http').createServer((req,res)=>res.end('ready')).listen(Number(process.env.PORT),'127.0.0.1')`)
 	mustWriteFile(t, filepath.Join(s.root, ".env"), "APP_NAME=latency\n")
@@ -191,6 +193,8 @@ func TestWarmCommands(t *testing.T) {
 	}
 	defer occupied.Close()
 	s.start(t)
+	// Boot binds no mail listener, so the taken port is replaced on the next use.
+	s.run(t, "hydrate")
 	if m := s.run(t, "status"); m.SMTP <= 0 || m.SMTP == first.SMTP {
 		t.Fatalf("expected replacement SMTP port, got %d", m.SMTP)
 	}

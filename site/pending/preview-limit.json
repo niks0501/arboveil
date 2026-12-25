@@ -1,0 +1,17 @@
+{
+  "id": "preview-limit",
+  "category": "Added",
+  "title": "Optional limit on running previews",
+  "impact": "max_active_previews in the machine config, or ARBOVEIL_MAX_ACTIVE_PREVIEWS, sleeps the least recently used idle preview when another starts or wakes. The default of 0 sets no limit, so behavior is unchanged until you set one.",
+  "example": "Put max_active_previews = 3 above any section in ~/.arboveil/config.toml and restart the daemon.",
+  "guide": "reference/",
+  "review": {
+    "limits": "Previews with requests in flight are never stopped, so the limit can be exceeded until they finish. Previews with idle_sleep set to 0 do not count. The daemon reads the limit at start.",
+    "guideExemption": "The repository README documents the setting; the shipped guides cover earlier binaries until the first edition with this change."
+  },
+  "paths": [
+    "README.md",
+    "internal/config/",
+    "internal/daemon/"
+  ]
+}

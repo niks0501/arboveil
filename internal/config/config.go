@@ -358,6 +358,28 @@ func MachinePort(home string, fallback int) (int, error) {
 	return fallback, nil
 }
 
+// MaxActivePreviews is how many previews this computer keeps running before the
+// daemon sleeps the least recently used one; 0 sets no limit.
+func MaxActivePreviews(home string) (int, error) {
+	if raw, ok := os.LookupEnv("ARBOVEIL_MAX_ACTIVE_PREVIEWS"); ok {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			return 0, fmt.Errorf("ARBOVEIL_MAX_ACTIVE_PREVIEWS must be 0 or more")
+		}
+		return n, nil
+	}
+	var machine struct {
+		MaxActivePreviews int `toml:"max_active_previews"`
+	}
+	if _, err := toml.DecodeFile(filepath.Join(home, "config.toml"), &machine); err != nil && !os.IsNotExist(err) {
+		return 0, err
+	}
+	if machine.MaxActivePreviews < 0 {
+		return 0, fmt.Errorf("max_active_previews must be 0 or more")
+	}
+	return machine.MaxActivePreviews, nil
+}
+
 func DatabaseMode(mode string) string {
 	if mode == "mysql-pool" || mode == "mysql-schema" {
 		return "mysql"

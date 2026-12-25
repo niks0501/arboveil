@@ -1,0 +1,19 @@
+{
+  "id": "lazy-mail-sink",
+  "category": "Changed",
+  "title": "Mail sink listens only while a worktree uses it",
+  "impact": "The mail sink binds only for worktrees with guard.mail_sink, at their next use rather than at daemon start, and closes on down, clean and sleep. Down and sleep keep the inbox; clean drops it. Without guard.mail_sink a worktree reports smtp_port 0. SMTP_URL, SMTP_HOST, SMTP_PORT, EMAIL_HOST, EMAIL_PORT, MAILER_DSN and MAIL_SERVER settings already present point at the sink, and a bare AUTH PLAIN is challenged for credentials.",
+  "example": "Set mail_sink = true under [guard], then run arboveil hydrate and send test mail with the SMTP settings in the worktree's env file.",
+  "guide": "reference/",
+  "review": {
+    "limits": "The sink offers no STARTTLS, so clients with TLS switched on still fail. If another program takes a sleeping worktree's port, the next use moves to a new port and updates the env files. The inbox is still dropped by clean and by a daemon restart.",
+    "guideExemption": "The repository README documents the behavior; the shipped guides cover earlier binaries until the first edition with this change."
+  },
+  "paths": [
+    "README.md",
+    "internal/cli/",
+    "internal/daemon/",
+    "internal/envfile/",
+    "internal/sink/"
+  ]
+}

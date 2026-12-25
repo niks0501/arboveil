@@ -66,17 +66,25 @@ type Daemon struct {
 	// redisGrants is held from reading the leases to storing a new one.
 	redisGrants sync.Mutex
 	previews    atomic.Int64
-	pools       sync.RWMutex
-	dbGC        sync.Mutex
-	opts        Options
-	store       *state.Store
-	masker      *redact.Masker
-	sinkMgr     *sink.Manager
-	supMgr      *supervisor.Manager
-	proxySrv    *proxy.Server
-	controlLn   net.Listener
-	controlSrv  *http.Server
-	meta        Meta
+	// live holds each armed *preview, so the limit can be applied across
+	// sessions without reading fields their locks guard.
+	live        sync.Map
+	maxPreviews int
+	settling    sync.Mutex
+	overLimit   atomic.Bool
+	// execs holds an *execUse per command whose worktree may send mail.
+	execs      sync.Map
+	pools      sync.RWMutex
+	dbGC       sync.Mutex
+	opts       Options
+	store      *state.Store
+	masker     *redact.Masker
+	sinkMgr    *sink.Manager
+	supMgr     *supervisor.Manager
+	proxySrv   *proxy.Server
+	controlLn  net.Listener
+	controlSrv *http.Server
+	meta       Meta
 
 	mu           sync.Mutex
 	lastActivity time.Time
@@ -137,6 +145,11 @@ func Start(opts Options) (*Daemon, error) {
 	if e = lockWriter(writer); e != nil {
 		return nil, fmt.Errorf("cannot acquire exclusive daemon ownership: %w", e)
 	}
+	maxPreviews, err := config.MaxActivePreviews(opts.HomeDir)
+	if err != nil {
+		return nil, aperr.Wrap(err, "CONFIG_INVALID_MAX_PREVIEWS", err.Error(),
+			"set max_active_previews in config.toml under the arboveil home, or ARBOVEIL_MAX_ACTIVE_PREVIEWS, to 0 or more")
+	}
 	store, err := state.Open(opts.HomeDir)
 	if err != nil {
 		return nil, err
@@ -187,6 +200,7 @@ func Start(opts Options) (*Daemon, error) {
 	d := &Daemon{writer: writer,
 		opts:         opts,
 		store:        store,
+		maxPreviews:  maxPreviews,
 		masker:       masker,
 		sinkMgr:      sinkMgr,
 		supMgr:       supMgr,
@@ -255,26 +269,19 @@ func Start(opts Options) (*Daemon, error) {
 		d.Shutdown()
 		return nil, lerr
 	} else {
+		// Mail listeners are bound when a worktree is next used, never at boot.
 		for _, wt := range existing {
 			proxySrv.RegisterWorktree(wt.WorktreePath, wt.Project, wt.Slug)
-			if p, serr := sinkMgr.BindSMTP(wt.WorktreePath, wt.SMTPPort); serr == nil {
-				wt.SMTPPort = p
-				wt.Origin = fmt.Sprintf("http://%s.%s.localhost:%d", wt.Slug, wt.Project, actualProxyPort)
-				wt.InboxURL = fmt.Sprintf("http://inbox.%s.%s.localhost:%d", wt.Slug, wt.Project, actualProxyPort)
-				if _, e := store.UpsertWorktree(context.Background(), wt); e != nil {
-					_ = controlLn.Close()
-					d.Shutdown()
-					return nil, e
-				}
-				if e := store.DeleteServices(wt.WorktreePath); e != nil {
-					_ = controlLn.Close()
-					d.Shutdown()
-					return nil, e
-				}
-			} else {
+			wt.Origin = fmt.Sprintf("http://%s.%s.localhost:%d", wt.Slug, wt.Project, actualProxyPort)
+			wt.InboxURL = fmt.Sprintf("http://inbox.%s.%s.localhost:%d", wt.Slug, wt.Project, actualProxyPort)
+			_, e := store.UpsertWorktree(context.Background(), wt)
+			if e == nil {
+				e = store.DeleteServices(wt.WorktreePath)
+			}
+			if e != nil {
 				_ = controlLn.Close()
 				d.Shutdown()
-				return nil, serr
+				return nil, e
 			}
 		}
 	}
@@ -464,6 +471,10 @@ func (d *Daemon) start(ctx context.Context, session *session, h *Hydration, opts
 	if err := d.stopAndDeleteServices(wtKey); err != nil {
 		return nil, false, err
 	}
+	// Free memory before starting more. settlePreviews covers what is busy now.
+	if d.maxPreviews > 0 && len(h.Config.Services) > 0 && idleAfter(h.Config) > 0 {
+		d.trimPreviews(session, true)
+	}
 	for k, v := range h.MergedEnv {
 		d.masker.AddEnv(k, v)
 	}
@@ -543,6 +554,7 @@ func (d *Daemon) handleDown(w http.ResponseWriter, r *http.Request) {
 	d.disarm(session)
 	session.running = [32]byte{}
 	d.proxySrv.ClearServices(wtKey)
+	d.sinkMgr.UnbindSMTP(wtKey)
 	if err := d.stopAndDeleteServices(wtKey); err != nil {
 		d.failure(w, err)
 		return

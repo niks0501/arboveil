@@ -277,9 +277,17 @@ func overlayEnv(env map[string]string, cfg *config.Config, wt *gitwt.Info, rec *
 	env["ARBOVEIL_WEBHOOK_URL"] = webhookURL
 	env["ARBOVEIL_WORKTREE"] = wt.Slug
 	env["ARBOVEIL_BROWSER_PROFILE_DIR"] = browserProfile(wt)
-	if rec.SMTPPort > 0 {
+	if cfg.Guard.MailSink && rec.SMTPPort > 0 {
 		env["MAIL_HOST"] = "127.0.0.1"
 		env["MAIL_PORT"] = strconv.Itoa(rec.SMTPPort)
+		// A linked worktree's files are already rewritten, and its own [env.rewrite] wins.
+		if wt.IsMain {
+			for k, v := range envfile.MailValues("127.0.0.1", rec.SMTPPort) {
+				if _, ok := env[k]; ok {
+					env[k] = v
+				}
+			}
+		}
 	}
 	if cfg.Guard.RedisIsolate && rec.RedisDB > 0 && envfile.LeaseServes(env, rec.RedisEndpoint) {
 		env["REDIS_DB"] = strconv.Itoa(rec.RedisDB)
@@ -303,8 +311,9 @@ func browserProfile(wt *gitwt.Info) string {
 }
 
 // handleHydratedEnv rebuilds a hydrated worktree's environment without
-// installing, migrating, rewriting files or running hooks. It has its own route
-// so an older daemon refuses the request instead of hydrating.
+// installing, migrating or running hooks, and rewrites files only to follow a
+// moved mail port. It has its own route so an older daemon refuses the request
+// instead of hydrating.
 func (d *Daemon) handleHydratedEnv(w http.ResponseWriter, r *http.Request) {
 	var req hydrateRequest
 	if json.NewDecoder(r.Body).Decode(&req) != nil || req.Worktree == nil || req.Config == nil {
@@ -319,6 +328,10 @@ func (d *Daemon) handleHydratedEnv(w http.ResponseWriter, r *http.Request) {
 		err = d.checkShadow(r.Context(), h)
 	}
 	if err != nil {
+		d.failure(w, err)
+		return
+	}
+	if h, err = d.listenMail(s, h); err != nil {
 		d.failure(w, err)
 		return
 	}
@@ -458,6 +471,7 @@ func (d *Daemon) retireConsumers(wtKey string) error {
 	d.disarm(s)
 	s.running = [32]byte{}
 	d.proxySrv.ClearServices(wtKey)
+	d.sinkMgr.UnbindSMTP(wtKey)
 	if err := d.supMgr.StopWorktree(wtKey); err != nil {
 		return err
 	}
@@ -520,9 +534,17 @@ func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Confi
 	if err != nil {
 		return nil, err
 	}
-	smtpPort, err := d.sinkMgr.EnsureSMTP(wtKey)
-	if err != nil {
-		return nil, err
+	smtpPort := 0
+	if cfg.Guard.MailSink {
+		preferred := 0
+		if old != nil {
+			preferred = old.SMTPPort
+		}
+		if smtpPort, err = d.sinkMgr.BindSMTP(wtKey, preferred); err != nil {
+			return nil, err
+		}
+	} else {
+		d.sinkMgr.UnbindSMTP(wtKey)
 	}
 
 	origin := fmt.Sprintf("http://%s.%s.localhost:%d", wt.Slug, cfg.Project, d.meta.ProxyPort)

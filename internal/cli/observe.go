@@ -154,7 +154,7 @@ func (r *Runner) cmdInbox(ctx context.Context, args []string) error {
 		})
 		return nil
 	}
-	fmt.Fprintf(r.Stdout, "Inbox for %s (SMTP 127.0.0.1:%d): %d captured messages\n", wt.Slug, smtpPort, len(msgs))
+	fmt.Fprintf(r.Stdout, "Inbox for %s%s: %d captured messages\n", wt.Slug, smtpNote(smtpPort), len(msgs))
 	for _, m := range msgs {
 		if m.Kind == "email" {
 			fmt.Fprintf(r.Stdout, "  [email] %s -> %s: %s\n", m.From, strings.Join(m.To, ","), m.Subject)

@@ -61,8 +61,11 @@ func NewManager(masker *redact.Masker) *Manager {
 	}
 }
 
-// EnsureSMTP ensures a worktree has a dedicated loopback SMTP listener and returns its port.
+// EnsureSMTP is BindSMTP with no preferred port.
 func (m *Manager) EnsureSMTP(worktreeKey string) (int, error) { return m.BindSMTP(worktreeKey, 0) }
+
+// BindSMTP ensures a worktree has a dedicated loopback SMTP listener, on
+// preferred when that port is free, and returns its port.
 func (m *Manager) BindSMTP(worktreeKey string, preferred int) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -78,25 +81,54 @@ func (m *Manager) BindSMTP(worktreeKey string, preferred int) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("failed to bind local SMTP sink: %w", err)
 	}
-	port := ln.Addr().(*net.TCPAddr).Port
+	return m.serve(worktreeKey, ln), nil
+}
 
+// serve accepts mail for worktreeKey on ln. The caller holds m.mu.
+func (m *Manager) serve(worktreeKey string, ln net.Listener) int {
 	ib, ok := m.inboxes[worktreeKey]
 	if !ok {
 		ib = &worktreeInbox{}
 		m.inboxes[worktreeKey] = ib
 	}
 	ib.listener = ln
-	ib.port = port
+	ib.port = ln.Addr().(*net.TCPAddr).Port
 
 	go m.acceptSMTP(worktreeKey, ln)
-	return port, nil
+	return ib.port
 }
 
-// SMTPPort returns the currently assigned SMTP port for worktreeKey, or 0 if none.
+// UnbindSMTP closes worktreeKey's listener and keeps its captured messages.
+func (m *Manager) UnbindSMTP(worktreeKey string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ib, ok := m.inboxes[worktreeKey]; ok && ib.listener != nil {
+		_ = ib.listener.Close()
+		ib.listener = nil
+	}
+}
+
+// BindExact reports whether worktreeKey listens on port, binding it if nothing
+// is listening for the worktree. It never moves to another port.
+func (m *Manager) BindExact(worktreeKey string, port int) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ib, ok := m.inboxes[worktreeKey]; ok && ib.listener != nil {
+		return ib.port == port
+	}
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return false
+	}
+	m.serve(worktreeKey, ln)
+	return true
+}
+
+// SMTPPort returns the port worktreeKey's listener is on, or 0 while none listens.
 func (m *Manager) SMTPPort(worktreeKey string) int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if ib, ok := m.inboxes[worktreeKey]; ok {
+	if ib, ok := m.inboxes[worktreeKey]; ok && ib.listener != nil {
 		return ib.port
 	}
 	return 0
@@ -294,6 +326,18 @@ func (m *Manager) handleSMTPConn(worktreeKey string, conn net.Conn) {
 		case strings.HasPrefix(upper, "HELO"):
 			writeLine("250 arboveil.localhost")
 		case strings.HasPrefix(upper, "AUTH PLAIN"):
+			// Without an initial response the client waits for this challenge (RFC 4954).
+			if strings.TrimSpace(upper) == "AUTH PLAIN" {
+				writeLine("334 ")
+				response, err := rw.ReadString('\n')
+				if err != nil {
+					return
+				}
+				if strings.TrimSpace(response) == "*" {
+					writeLine("501 5.7.0 Authentication cancelled")
+					continue
+				}
+			}
 			writeLine("235 2.7.0 Authentication accepted by local sink")
 		case strings.HasPrefix(upper, "AUTH LOGIN"):
 			writeLine("334 VXNlcm5hbWU6")
@@ -495,7 +539,7 @@ var inboxTemplate = template.Must(template.New("inbox").Parse(`<!doctype html>
     <div class="brand"><span>arboveil</span> side-effect inbox</div>
     <div class="meta">
       <span class="pill">{{.Slug}}.{{.Project}}</span>
-      <span class="pill">SMTP 127.0.0.1:{{.SMTPPort}}</span>
+      <span class="pill">{{if .SMTPPort}}SMTP 127.0.0.1:{{.SMTPPort}}{{else}}SMTP not listening{{end}}</span>
       <span class="pill">Webhook POST /webhook</span>
     </div>
   </header>
@@ -529,7 +573,7 @@ var inboxTemplate = template.Must(template.New("inbox").Parse(`<!doctype html>
     {{else}}
       <div class="empty">
         <p>No outbound emails or webhooks captured yet for <strong>{{.Slug}}</strong>.</p>
-        <p>Send SMTP mail to <code>127.0.0.1:{{.SMTPPort}}</code> or POST to <code>/webhook</code>.</p>
+        <p>{{if .SMTPPort}}Send SMTP mail to <code>127.0.0.1:{{.SMTPPort}}</code> or POST{{else}}POST{{end}} to <code>/webhook</code>.</p>
       </div>
     {{end}}
   </main>
