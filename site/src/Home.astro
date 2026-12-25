@@ -3,6 +3,7 @@ import Icon from './Icon.astro';
 import Prism from './Prism.astro';
 import { limits, repo, stable as latest } from './model.mjs';
 import { managers } from './methods.mjs';
+import { flags } from './names.mjs';
 import logo from './logo.png?url';
 import './home.css';
 
@@ -40,6 +41,7 @@ const runs = lab.map((run) => {
   </div>
   <div class="stage" id="lab" aria-label="Worktree replay" role="region">
     <div class="trio" role="group" aria-label="Worktree">
+      <p class="addressed">{host('auth')}</p>
       {branches.map((branch, i) => (
         <div class="cell">
           <button class="pick" type="button" data-branch={branch} aria-pressed={i === 0 ? 'true' : 'false'}>
@@ -97,8 +99,8 @@ const runs = lab.map((run) => {
               <code class="run-cmd">{run.branch} $ {run.command}</code>
               <pre tabindex="0">{JSON.stringify({ http: run.side.response, cli: run.side[run.schema], peer: run[run.peer] }, null, 2)}</pre>
               <p class="small">
-                The field to read is <a href={docs + 'reference/json/' + run.schema + '/'}>{run.field}</a>.{' '}
-                <a class="run-link" href={docs + 'reference/#' + run.schema}>Read the {run.schema} command</a>
+                The field to read is <a href={docs + 'reference/json/' + run.schema + '/'}><code>{run.field}</code></a>.{' '}
+                <a class="run-link" href={docs + 'reference/#' + run.schema}>Read the <code>{run.schema}</code> command</a>
               </p>
               <p class="small">{provenance.lab}</p>
               <p class="small">
@@ -206,11 +208,11 @@ const runs = lab.map((run) => {
       <a class="more" href={docs + 'agents/'}>Set up an agent<Icon name="right" /></a>
     </div>
     <div class="refuse">
-      <p class="cmd">{refusal.command}</p>
+      <p class="cmd" set:html={flags(refusal.command)} />
       <dl>
         <div class="first"><dt>What happened</dt><dd>{refusal.output.code}</dd></div>
-        <div><dt>Why</dt><dd>{refusal.output.reason}</dd></div>
-        <div><dt>What to do next</dt><dd>{refusal.output.fix_command}</dd></div>
+        <div><dt>Why</dt><dd set:html={flags(refusal.output.reason)} /></div>
+        <div><dt>What to do next</dt><dd set:html={flags(refusal.output.fix_command)} /></div>
       </dl>
     </div>
   </div>

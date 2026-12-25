@@ -1,5 +1,7 @@
 ---
 import { base, stable as latest } from './model.mjs';
+import Icon from './Icon.astro';
+import { mono } from './names.mjs';
 import { managers } from './methods.mjs';
 const { edition: { installers }, stable, docs, prefix } = Astro.props;
 const historical = Boolean(prefix && stable !== latest);
@@ -17,14 +19,14 @@ const methods = [
 ---
 <h1>Install Arboveil</h1>
 <p class="lead">{prefix ? 'Pinned edition' : 'Current stable'} · <strong>{stable}</strong> · x64 and ARM64.
-  {prefix ? <a href={base + 'docs/install/'}> Use current stable for updates and package managers →</a> : ' Choose one method. Update with the same method, not a second copy.'}</p>
+  {prefix ? <a href={base + 'docs/install/'}> Use current stable for updates and package managers<Icon name="arrow" /></a> : ' Choose one method. Update with the same method, not a second copy.'}</p>
 <div class="tiles">{methods.map(m => <a href={'#' + m.id}>{m.title}</a>)}{historical && <a href="#archives">Manual archives</a>}</div>
 <p class="callout">Run as the agent’s user, inside its machine, container or remote session. The CLI includes the agent guide, not Git, agents or project dependencies. Nothing enables hooks.</p>
 {historical && installers.shell && <p>Direct commands check the script and archive with SHA-256, not a publisher signature. Inspect before pasting. Use a private writable directory.</p>}
 {methods.map(m => (
   <section>
     <h2 id={m.id}>{m.title}</h2>
-    <p>{m.needs} {m.direct && <a href={new URL(m.direct.url).pathname}>Inspect installer ↗</a>}</p>
+    <p><Fragment set:html={mono(m.needs)} /> {m.direct && <a href={new URL(m.direct.url).pathname}>Inspect installer<Icon name="out" /></a>}</p>
     {[
       ['Set up once', m.setup], ['Install', (m.direct ?? m).install],
       ['Update', !prefix && (m.direct ?? m).update], ['PATH for this session (default directory)', m.path],
@@ -36,7 +38,7 @@ const methods = [
 <p>For a service or GUI, set PATH in its launcher or use the absolute executable. Restart the shell, agent or service. Check from that environment:</p>
 <div class="command"><strong>Verify version</strong><pre data-copy="Verify version">arboveil --version</pre></div>
 <p>Expect {stable.slice(1)} and your OS and CPU. Managers follow their feeds, not a pin. If different, refresh manager metadata and check <code>Get-Command arboveil -All</code> or <code>command -v arboveil</code> for another copy.</p>
-<p><a href={docs + 'agents/'}>Enable or refresh the optional guide →</a> Updating the CLI does not update installed instructions.</p>
+<p><a href={docs + 'agents/'}>Enable or refresh the optional guide<Icon name="arrow" /></a> Updating the CLI does not update installed instructions.</p>
 <details><summary>Remove Arboveil safely</summary>
   <p>Revoke startup in each checkout and uninstall managed guides first. Stop running instances. Use only the original method. {historical ? 'For manual installs remove only the verified executable. Undo your own PATH edits; keep' : 'Keep'} project files and runtime data.</p>
   {methods.map(m => <div class="command"><strong>{m.title}</strong><pre data-copy={'Uninstall · ' + m.title}>{(m.direct ?? m).uninstall}</pre></div>)}

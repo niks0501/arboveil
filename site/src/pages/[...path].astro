@@ -1,5 +1,7 @@
 ---
 import Layout from '../Layout.astro';
+import Icon from '../Icon.astro';
+import { mono } from '../names.mjs';
 import Home from '../Home.astro';
 import Reference from '../Reference.astro';
 import Guides from '../Guides.astro';
@@ -45,7 +47,7 @@ const related = limits.filter((l) => l.version === stable && l.guides.includes(t
       <h1>Search {stable}</h1>
       <p>
         Find a guide, command, flag, field or release note. Try <code>preview_state</code>,{' '}
-        <code>--limit</code> or <code>LIVE_KEY_BLOCKED</code>.
+        <code class="flag">--limit</code> or <code>LIVE_KEY_BLOCKED</code>.
       </p>
       <form id="search" class="js">
         <label>
@@ -57,7 +59,7 @@ const related = limits.filter((l) => l.version === stable && l.guides.includes(t
         {commands.flatMap((c) =>
           c.flags.map((f) => (
             <a data-flag={f.name} href={docs + 'reference/#' + slug(c.name + ' ' + f.name)}>
-              Exact option · {c.name} {f.name}
+              Exact option · <code>{c.name}</code> <code class="flag">{f.name}</code>
             </a>
           )),
         )}
@@ -69,7 +71,7 @@ const related = limits.filter((l) => l.version === stable && l.guides.includes(t
         {Object.entries(topics)
           .slice(0, -1)
           .map(([url, label]) => (
-            <a href={docs + url}>{label} →</a>
+            <a href={docs + url}>{label}<Icon name="arrow" /></a>
           ))}
       </div>
     </>
@@ -84,17 +86,15 @@ const related = limits.filter((l) => l.version === stable && l.guides.includes(t
           <summary>
             {l.topic} · {l.key.replaceAll('-', ' ')}
           </summary>
-          <p>
-            {l.impact} {l.workaround}
-          </p>
-          <a href={`${docs}limits/#${l.id}`}>{l.status} · Evidence and follow-up →</a>
+          <p set:html={mono(l.impact + ' ' + l.workaround)} />
+          <a href={`${docs}limits/#${l.id}`}>{l.status} · Evidence and follow-up<Icon name="arrow" /></a>
         </details>
       ))}
     </section>
   )}
   {!home && (
     <p class="end">
-      <a href={docs + 'whats-new/' + stable + '/'}>What’s new in {stable} →</a> ·{' '}
+      <a href={docs + 'whats-new/' + stable + '/'}>What’s new in {stable}<Icon name="arrow" /></a> ·{' '}
       <a href={`${repo}/tree/${stable}`}>Tagged source</a>
     </p>
   )}

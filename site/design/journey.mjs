@@ -93,7 +93,7 @@ export async function checkHome(browser, base) {
 
   for (const [width, height] of [[1280, 720], [390, 800]]) {
     const { context, page } = await visit(browser, base, { viewport: { width, height }, reducedMotion: 'reduce' });
-    for (const selector of ['#lab .dock', '#lab .hit:visible']) {
+    for (const selector of ['#lab .dock', '#lab .hit:visible', '#lab summary:visible']) {
       const box = await page.locator(selector).boundingBox();
       assert(box.y + box.height <= height, `${selector} is below the first ${width}×${height} screen`);
     }
