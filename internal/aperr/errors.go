@@ -125,6 +125,13 @@ func Classify(code string) Classification {
 			RecommendedMode: "stop",
 			FallbackHint:    "run arboveil hydrate first, or drop --no-hydrate; running the command without isolation could use the main checkout's data",
 		}
+	case "DB_NOT_OWNED", "SHADOW_DB_NOT_OWNED", "SHADOW_DB_UNVERIFIED", "DB_RESET_NEEDS_HYDRATE", "SQLITE_PATH_REDIRECTED":
+		return Classification{
+			Category:        "safety_guard",
+			FallbackSafe:    false,
+			RecommendedMode: "stop",
+			FallbackHint:    "a database could not be shown to be this worktree's own; fix what the error names, since running without isolation could use or overwrite other data",
+		}
 	case "SERVICE_STOP_FAILED":
 		return Classification{
 			Category:        "safety_guard",

@@ -608,7 +608,7 @@ func TestExecServiceCannotRedirectShadow(t *testing.T) {
 	}
 	mustWriteFile(t, filepath.Join(main, "dev.db"), "")
 	code, out, errOut := runCLI(t, bin, worktree, home, "exec", "--service", "api", "--json", "--", "node", "-e", "require('fs').writeFileSync('ran', '')")
-	if code != 1 || !strings.Contains(out, `"SHADOW_DB_UNVERIFIED"`) {
+	if code != 1 || !strings.Contains(out, `"SHADOW_DB_UNVERIFIED"`) || !strings.Contains(out, `"fallback_safe": false`) {
 		t.Fatalf("exit %d\n%s\n%s", code, out, errOut)
 	}
 	if _, err := os.Stat(filepath.Join(worktree, "services", "api", "ran")); !os.IsNotExist(err) {

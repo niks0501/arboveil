@@ -323,7 +323,7 @@ func TestOlderDaemonIsNotAsked(t *testing.T) {
 		}
 		// Its saved environment was never isolated from the database settings.
 		_, err = Hydrate(t.Context(), home, &gitwt.Info{WorktreePath: "w"}, &config.Config{}, "", HydrateOptions{NoHydrate: true})
-		if err == nil || !strings.Contains(err.Error(), "DAEMON_OUTDATED") {
+		if err == nil || aperr.From(err).Code != "DAEMON_OUTDATED" {
 			t.Fatalf("protocol %v: --no-hydrate: want DAEMON_OUTDATED, got %v", protocol, err)
 		}
 		_, err = CollectDB(t.Context(), home, 0, DBGCRequest{})

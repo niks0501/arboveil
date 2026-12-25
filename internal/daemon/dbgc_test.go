@@ -457,6 +457,18 @@ func TestReplacedShadowIsNotReused(t *testing.T) {
 	if again.Code == http.StatusOK || !strings.Contains(again.Body.String(), "SHADOW_DB_NOT_OWNED") {
 		t.Fatalf("--no-hydrate reused over a replaced shadow: %d %s", again.Code, again.Body)
 	}
+	// The --no-hydrate caller must be told the refusal itself, not to hydrate again.
+	daemon := httptest.NewServer(http.HandlerFunc(d.handleHydratedEnv))
+	defer daemon.Close()
+	home := t.TempDir()
+	meta, err := json.Marshal(Meta{PID: os.Getpid(), ControlAddr: strings.TrimPrefix(daemon.URL, "http://"), Token: "t", Protocol: protocol})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeEnv(t, MetaPath(home), string(meta))
+	if _, err := reuse(t.Context(), home, hydrateRequest{Worktree: wt, Config: cfg, CallerEnv: []string{}}); err == nil || aperr.From(err).Code != "SHADOW_DB_NOT_OWNED" {
+		t.Fatalf("--no-hydrate caller: want SHADOW_DB_NOT_OWNED, got %v", err)
+	}
 	if w := hydrate(); w.Code == http.StatusOK || !strings.Contains(w.Body.String(), "SHADOW_DB_NOT_OWNED") {
 		t.Fatalf("reused over a replaced shadow: %d %s", w.Code, w.Body)
 	}

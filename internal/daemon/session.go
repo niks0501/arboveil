@@ -284,7 +284,8 @@ func reuse(ctx context.Context, home string, req hydrateRequest) (*Hydration, er
 	if e == nil {
 		return &out, nil
 	}
-	if a := aperr.From(e); a.Code == "NOT_HYDRATED" {
+	// A refusal that forbids falling back names its own remedy; anything else only leaves the hydration unconfirmed.
+	if a := aperr.From(e); !aperr.Classify(a.Code).FallbackSafe {
 		return nil, a
 	}
 	return nil, aperr.New("NOT_HYDRATED", "no earlier hydration could be confirmed: "+e.Error(), "arboveil hydrate --json")
