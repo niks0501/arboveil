@@ -48,11 +48,37 @@
           "type": ["array", "null"],
           "items": { "$ref": "#/$defs/envRewriteResult" }
         },
+        "copied_files": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/copiedFile" }
+        },
         "duration_ms": { "type": "integer" }
       }
     }
   ],
   "$defs": {
+    "copiedFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": { "type": "string" },
+        "blocked_live_keys": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file", "key", "pattern", "masked"],
+            "properties": {
+              "file": { "type": "string" },
+              "key": { "type": "string" },
+              "pattern": { "type": "string" },
+              "masked": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
     "bypassed": {
       "type": "object",
       "additionalProperties": false,
@@ -110,7 +136,8 @@
         "tool": { "type": "string" },
         "command": { "type": "string" },
         "flag_drift": { "type": "boolean" },
-        "error": { "type": "string" }
+        "error": { "type": "string" },
+        "hint": { "type": "string" }
       }
     },
     "depPathResult": {

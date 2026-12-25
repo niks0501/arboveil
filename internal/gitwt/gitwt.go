@@ -481,12 +481,20 @@ func CreateWorktree(ctx context.Context, mainRepoPath, branch, wtPath, baseRef s
 		args := []string{"worktree", "add", "-b", branch, wtPath}
 		if baseRef != "" {
 			args = append(args, baseRef)
+		} else if remote := "origin/" + branch; hasRef(ctx, mainRepoPath, "refs/remotes/"+remote) {
+			// A branch someone else pushed is continued, not restarted from HEAD.
+			args = []string{"worktree", "add", "--track", "-b", branch, wtPath, remote}
 		}
 		if _, err := runGitContext(ctx, mainRepoPath, args...); err != nil {
 			return nil, aperr.Wrap(err, "WORKTREE_CREATE_FAILED", fmt.Sprintf("failed to create worktree for %q: %v", branch, err), "git worktree list")
 		}
 	}
 	return Detect(wtPath)
+}
+
+func hasRef(ctx context.Context, repoPath, ref string) bool {
+	_, err := runGitContext(ctx, repoPath, "show-ref", "--verify", "--quiet", ref)
+	return err == nil
 }
 
 // HasUnpushedCommits reports whether the worktree HEAD has commits not pushed to an upstream/remote (or unmerged into main/master when no remote exists).
@@ -646,4 +654,77 @@ func MissingAdmin(root, main string) bool {
 	}
 	_, e = os.Stat(dir)
 	return os.IsNotExist(e)
+}
+
+// IgnoredMatching lists untracked files under root that match patterns, with
+// .gitignore syntax, and that the repository itself ignores. Folders named in
+// skip are never searched, at any depth.
+func IgnoredMatching(ctx context.Context, root string, patterns, skip []string) ([]string, error) {
+	if len(patterns) == 0 {
+		return nil, nil
+	}
+	args := []string{"ls-files", "-z", "--others", "--ignored"}
+	for _, p := range patterns {
+		args = append(args, "--exclude="+p)
+	}
+	args = append(args, "--", ".")
+	for _, dir := range skip {
+		args = append(args, ":(exclude,glob)**/"+dir+"/**")
+	}
+	list := exec.CommandContext(ctx, "git", args...)
+	list.Dir = root
+	out, err := list.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git ls-files: %w", err)
+	}
+	var matched bytes.Buffer
+	for _, p := range bytes.Split(out, []byte{0}) {
+		// A trailing slash is a nested repository, not a file.
+		if len(p) > 0 && p[len(p)-1] != '/' {
+			matched.Write(p)
+			matched.WriteByte(0)
+		}
+	}
+	if matched.Len() == 0 {
+		return nil, nil
+	}
+	check := exec.CommandContext(ctx, "git", "check-ignore", "-z", "--stdin")
+	check.Dir = root
+	check.Stdin = &matched
+	ignored, err := check.Output()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("git check-ignore: %w", err)
+	}
+	return strings.FieldsFunc(string(ignored), func(r rune) bool { return r == 0 }), nil
+}
+
+// IsMergedWork reports a branch that has commits of its own and whose tip is in
+// main, master or the origin default branch as last fetched. A branch with no
+// commit of its own is also "merged" to Git, but its work has not started.
+// Squash and rebase merges leave no such trace and are not detected.
+func IsMergedWork(ctx context.Context, repoPath, branch string) bool {
+	if branch == "" || branch == "HEAD" || branch == "main" || branch == "master" {
+		return false
+	}
+	log, err := runGitContext(ctx, repoPath, "log", "-g", "--format=%gs", "refs/heads/"+branch, "--")
+	if err != nil {
+		return false
+	}
+	own := false
+	for _, subject := range strings.Split(log, "\n") {
+		own = own || strings.HasPrefix(subject, "commit") || strings.HasPrefix(subject, "cherry-pick")
+	}
+	if !own {
+		return false
+	}
+	for _, base := range []string{"refs/heads/main", "refs/heads/master", "refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master"} {
+		if _, err := runGitContext(ctx, repoPath, "merge-base", "--is-ancestor", "refs/heads/"+branch, base); err == nil {
+			return true
+		}
+	}
+	return false
 }

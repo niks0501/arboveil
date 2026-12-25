@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/niks0501/arboveil/internal/fileinput"
 )
 
 // A Root confines operations even if an ancestor changes after preflight.
@@ -61,7 +63,7 @@ func readChange(root *os.Root, name string) (change, error) {
 				return c, err
 			}
 			defer f.Close()
-			if !singleLink(f) {
+			if !fileinput.SingleLink(f) {
 				return c, fmt.Errorf("unsafe link: %s", name)
 			}
 			c.before, err = io.ReadAll(f)

@@ -1,0 +1,29 @@
+{
+  "id": "copy-ignored-files",
+  "category": "Added",
+  "title": "Copy chosen ignored files into new worktrees",
+  "impact": "The opt-in [env] copy_files setting copies matching gitignored files from the main checkout, and doctor suggests it for a .worktreeinclude and warns about dependency links Git does not ignore.",
+  "example": "copy_files = [\"certs/*.pem\"] under [env] in arboveil.toml",
+  "guide": "reference/",
+  "review": {
+    "limits": "Links are not followed, existing files are kept, and dependency and build folders are not searched.",
+    "guideExemption": "The repository README documents the change; the shipped guides cover earlier binaries until the first edition with it."
+  },
+  "paths": [
+    "internal/envfile/",
+    "internal/fileinput/",
+    "internal/onboarding/files.go",
+    "internal/onboarding/links_unix.go",
+    "internal/onboarding/links_windows.go",
+    "internal/config/",
+    "internal/daemon/hydrate.go",
+    "internal/cli/runtime.go",
+    "internal/cli/wt.go",
+    "internal/cli/doctor.go",
+    "internal/cli/doctor_copy.go",
+    "docs/schemas/hydrate.schema.json",
+    "docs/schemas/init.schema.json",
+    "docs/schemas/up.schema.json",
+    "docs/schemas/wt-new.schema.json"
+  ]
+}

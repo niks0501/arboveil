@@ -30,6 +30,10 @@ var DefaultMutableCaches = []string{
 	"storage/framework/sessions",
 	"storage/framework/views",
 	"storage/logs",
+	".nuxt",
+	".svelte-kit",
+	".astro",
+	".turbo",
 }
 
 // Tier1Diagnostic records a failure when probing a Tier-1 offline package-manager store.
@@ -38,6 +42,7 @@ type Tier1Diagnostic struct {
 	Command   string `json:"command"`
 	FlagDrift bool   `json:"flag_drift,omitempty"`
 	Error     string `json:"error"`
+	Hint      string `json:"hint,omitempty"`
 }
 
 // PathResult records how a single dependency path was provisioned for a worktree.
@@ -152,15 +157,19 @@ func provisionOne(
 	}
 	drifted := wtHash != "" && mainHash != "" && wtHash != mainHash
 
+	// A virtual environment records absolute paths, so a clone or a link of one
+	// would still run against the checkout it was made in.
+	venv := isVenv(depRel)
+
 	prev := manifest.Entries[depRel]
-	if !freshDeps && wtHash != "" && prev.LockfileHash == wtHash && prev.Lockfile == lockRel && (prev.Tier == "store" || prev.Tier == "cow" && !drifted) && (cfg.Deps.Strategy == "auto" || cfg.Deps.Strategy == prev.Tier) {
+	if !freshDeps && wtHash != "" && prev.LockfileHash == wtHash && prev.Lockfile == lockRel && (prev.Tier == "store" || prev.Tier == "cow" && !drifted && !venv || prev.Tier == "install" && venv) && (cfg.Deps.Strategy == "auto" || cfg.Deps.Strategy == prev.Tier) {
 		if fi, e := os.Lstat(wtDepPath); e == nil && fi.IsDir() {
 			if linked, e := IsJunction(wtDepPath); e == nil && !linked {
 				return prev, nil
 			}
 		}
 	}
-	if !freshDeps && !drifted && wtHash != "" && (cfg.Deps.Strategy == "auto" || cfg.Deps.Strategy == "hash-pool") {
+	if !venv && !freshDeps && !drifted && wtHash != "" && (cfg.Deps.Strategy == "auto" || cfg.Deps.Strategy == "hash-pool") {
 		if prev, ok := manifest.Entries[depRel]; ok && prev.LockfileHash == wtHash && prev.Tier == "hash-pool" {
 			if _, serr := os.Stat(prev.PoolPath); serr == nil {
 				if prev.Layout == "entry-links" {
@@ -218,7 +227,7 @@ func provisionOne(
 	}
 
 	// Tier 2: OS Copy-on-Write reflinks (APFS / Btrfs / XFS / Windows ReFS Dev Drive).
-	if !freshDeps && !drifted && (strategy == "auto" || strategy == "cow") {
+	if !venv && !freshDeps && !drifted && (strategy == "auto" || strategy == "cow") {
 		if _, statErr := os.Stat(mainDepPath); statErr == nil {
 			if _, wtExists := os.Lstat(wtDepPath); os.IsNotExist(wtExists) {
 				cloned, err := TryCoWClone(mainDepPath, wtDepPath)
@@ -238,7 +247,7 @@ func provisionOne(
 	// Tier 3: Immutable lockfile-hashed pool in ~/.arboveil/deps/<dep>-<sha256>/<depBase>/ (NEVER pointing at main repo).
 	// Nesting under a directory literally named <depBase> (e.g. .../node_modules/<pkg>) guarantees Node's
 	// realpath module resolution still finds hoisted sibling dependencies inside the pool.
-	if !freshDeps && !drifted && (strategy == "auto" || strategy == "hash-pool") && wtHash != "" {
+	if !venv && !freshDeps && !drifted && (strategy == "auto" || strategy == "hash-pool") && wtHash != "" {
 		depBase := filepath.Base(filepath.FromSlash(depRel))
 		poolContainer := filepath.Join(homeDir, "deps", sanitizeDepKey(depRel)+"-"+wtHash)
 		poolDir := filepath.Join(poolContainer, depBase)
@@ -279,7 +288,7 @@ func provisionOne(
 			// the read-only pool (<poolContainer>/node_modules/<pkg>) so mutable caches (.vite, .cache)
 			// remain writable per worktree and Node resolves hoisted siblings via the pool's literal node_modules parent.
 			if strings.EqualFold(depBase, "node_modules") {
-				if err := linkNodeModulesEntries(wtDepPath, poolDir); err != nil {
+				if err := linkNodeModulesEntries(wtDepPath, poolDir, cfg.Deps.MutableEntries); err != nil {
 					return PathResult{}, aperr.Wrap(err, "DEP_JUNCTION_FAILED",
 						fmt.Sprintf("failed to link %s entries from pool %s: %v", depRel, poolDir, err),
 						"arboveil doctor --json")
@@ -336,15 +345,19 @@ func provisionOne(
 	}
 
 	// Fallback: Lockfile drifted (not in pool yet), --fresh-deps, or strategy == "install".
-	if freshDeps || drifted || strategy == "install" {
+	if freshDeps || drifted || venv || strategy == "install" {
 		cmdStr := resolveInstallCmd(depRel, lockRel, cfg.Deps.InstallCmd)
+		dir := worktreeRoot
+		if venv && cmdStr != cfg.Deps.InstallCmd[depRel] {
+			dir = filepath.Dir(wtDepPath)
+		}
 		if cmdStr != "" {
 			if isJ, _ := IsJunction(wtDepPath); isJ {
 				if err := UnlinkJunctionSafe(wtDepPath); err != nil {
 					return PathResult{}, err
 				}
 			}
-			if err := shell.RunWithEnv(worktreeRoot, cmdStr, nil, caller); err != nil {
+			if err := shell.RunWithEnv(dir, cmdStr, nil, caller); err != nil {
 				return PathResult{}, aperr.Wrap(err, "DEP_INSTALL_FAILED",
 					fmt.Sprintf("isolated dependency install failed for %s (%s): %v", depRel, cmdStr, err),
 					cmdStr)
@@ -411,7 +424,11 @@ func tryTier1Store(worktreeRoot, depRel, lockRel, wtHash string, caller []string
 	}
 
 	cmdStr := tool + " " + strings.Join(args, " ")
-	if err := shell.RunWithEnv(worktreeRoot, cmdStr, nil, caller); err != nil {
+	dir := worktreeRoot
+	if isVenv(depRel) {
+		dir = filepath.Join(worktreeRoot, filepath.Dir(filepath.FromSlash(depRel)))
+	}
+	if err := shell.RunWithEnv(dir, cmdStr, nil, caller); err != nil {
 		msg := strings.TrimSpace(err.Error())
 		if len(msg) > 300 {
 			msg = msg[:300] + "..."
@@ -421,6 +438,13 @@ func tryTier1Store(worktreeRoot, depRel, lockRel, wtHash string, caller []string
 			Command:   cmdStr,
 			FlagDrift: isFlagDriftError(msg),
 			Error:     msg,
+		}
+		if !diag.FlagDrift {
+			fill := tool + " install"
+			if tool == "uv" {
+				fill = "uv sync"
+			}
+			diag.Hint = fmt.Sprintf("the offline %s cache may be cold; run `%s` once in the main checkout to fill it", tool, fill)
 		}
 		// Fall through to Tier 2/3 if offline store is cold or flags drifted.
 		return false, PathResult{}, diag, nil
@@ -518,7 +542,57 @@ func linkVendorEntries(wtVendor, poolDir string) error {
 	return nil
 }
 
-func linkNodeModulesEntries(wtNodeModules, poolDir string) error {
+func isVenv(depRel string) bool {
+	base := strings.ToLower(filepath.Base(filepath.FromSlash(depRel)))
+	return base == ".venv" || base == "venv"
+}
+
+// mutableEntries names the node_modules folders that get a writable copy.
+// prisma generate writes .prisma, and @prisma/client must be copied with it:
+// linked, Node would resolve its .prisma from the read-only pool.
+func mutableEntries(poolDir string, configured []string) map[string]bool {
+	entries := map[string]bool{".prisma": true}
+	if fi, err := os.Stat(filepath.Join(poolDir, ".prisma")); err == nil && fi.IsDir() {
+		entries["@prisma/client"] = true
+	}
+	for _, e := range configured {
+		entries[e] = true
+	}
+	return entries
+}
+
+// linkScope makes a real scope folder so that some of its packages can be
+// copies while the rest stay linked into the pool.
+func linkScope(wtScope, poolDir, scope string, mutable map[string]bool) error {
+	if err := os.MkdirAll(wtScope, 0o755); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(filepath.Join(poolDir, scope))
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		src := filepath.Join(poolDir, scope, entry.Name())
+		dst := filepath.Join(wtScope, entry.Name())
+		switch {
+		case mutable[scope+"/"+entry.Name()]:
+			err = copyDirRecursive(gitwt.NormalizePath(poolDir), src, dst, map[string]bool{})
+		case entry.IsDir():
+			err = CreateJunction(dst, src)
+		default:
+			var info os.FileInfo
+			if info, err = entry.Info(); err == nil {
+				err = copyFile(src, dst, info.Mode())
+			}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func linkNodeModulesEntries(wtNodeModules, poolDir string, configured []string) error {
 	if err := os.MkdirAll(wtNodeModules, 0o755); err != nil {
 		return err
 	}
@@ -526,6 +600,7 @@ func linkNodeModulesEntries(wtNodeModules, poolDir string) error {
 	if err != nil {
 		return err
 	}
+	mutable := mutableEntries(poolDir, configured)
 	if err := parallelEntries(entries, true, func(entry os.DirEntry) error {
 		name := entry.Name()
 		if name == ".vite" || name == ".cache" {
@@ -534,6 +609,14 @@ func linkNodeModulesEntries(wtNodeModules, poolDir string) error {
 		srcEntry := filepath.Join(poolDir, name)
 		dstEntry := filepath.Join(wtNodeModules, name)
 		if entry.IsDir() {
+			if mutable[name] {
+				return copyDirRecursive(gitwt.NormalizePath(poolDir), srcEntry, dstEntry, map[string]bool{})
+			}
+			for wanted := range mutable {
+				if strings.HasPrefix(wanted, name+"/") {
+					return linkScope(dstEntry, poolDir, name, mutable)
+				}
+			}
 			if err := CreateJunction(dstEntry, srcEntry); err != nil {
 
 				return err
@@ -599,6 +682,14 @@ func cleanManagedDepPath(wtDepPath, layout string) error {
 		child := filepath.Join(wtDepPath, e.Name())
 		if cj, _ := IsJunction(child); cj {
 			if err := UnlinkJunctionSafe(child); err != nil {
+				return err
+			}
+			continue
+		}
+		// A scope folder made for a copied package holds links of its own, which
+		// must be unlinked before the folder is removed.
+		if strings.HasPrefix(e.Name(), "@") {
+			if err := cleanManagedDepPath(child, "entry-links"); err != nil {
 				return err
 			}
 			continue
@@ -877,6 +968,17 @@ func matchLockfile(root, otherRoot, depRel string, cfg *config.Config, inputs *f
 			preferred = append(preferred, filepath.ToSlash(filepath.Join(depDir, "uv.lock")))
 		}
 	}
+
+	// A nested project's own lockfile beats another directory's.
+	slices.SortStableFunc(preferred, func(a, b string) int {
+		far := func(lf string) int {
+			if filepath.Dir(filepath.FromSlash(lf)) == depDir {
+				return 0
+			}
+			return 1
+		}
+		return far(a) - far(b)
+	})
 
 	candidates := append(preferred, fallback...)
 	for _, lf := range candidates {

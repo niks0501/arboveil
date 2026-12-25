@@ -1,13 +1,14 @@
 //go:build unix
 
-package onboarding
+package fileinput
 
 import (
 	"os"
 	"syscall"
 )
 
-func singleLink(f *os.File) bool {
+// SingleLink reports a file with one name that is not a link to another.
+func SingleLink(f *os.File) bool {
 	info, err := f.Stat()
 	if err != nil {
 		return false

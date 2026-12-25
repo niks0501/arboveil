@@ -46,6 +46,7 @@ type Hydration struct {
 	Database          *db.Result                 `json:"database"`
 	Deps              *deps.ProvisionResult      `json:"deps"`
 	EnvFiles          []*envfile.RewriteResult   `json:"env_files"`
+	CopiedFiles       []envfile.CopiedFile       `json:"copied_files"`
 	DurationMS        int64                      `json:"duration_ms"`
 	MergedEnv         map[string]string          `json:"merged_env"`
 	BrowserProfileDir string                     `json:"browser_profile_dir"`
@@ -187,6 +188,15 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 			return nil, err
 		}
 	}
+	// Migration commands and hooks may read a copied file, so copy before them.
+	copied := []envfile.CopiedFile{}
+	if !wt.IsMain {
+		files, err := envfile.CopyFiles(ctx, wt.MainRepoPath, wt.WorktreePath, cfg, d.masker)
+		if err != nil {
+			return nil, aperr.Wrap(err, "COPY_FILES_FAILED", "failed to copy files from the main checkout: "+err.Error(), "check [env] copy_files in arboveil.toml")
+		}
+		copied = append(copied, files...)
+	}
 	var envResults []*envfile.RewriteResult
 	for _, rel := range cfg.Env.Files {
 		if wt.IsMain {
@@ -263,6 +273,7 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		Database:      dbRes,
 		Deps:          depRes,
 		EnvFiles:      envResults,
+		CopiedFiles:   copied,
 
 		MergedEnv:         wtEnv,
 		BrowserProfileDir: profile,

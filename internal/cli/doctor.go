@@ -246,6 +246,11 @@ func (r *Runner) cmdDoctor(ctx context.Context, args []string) error {
 			attachClass(&item, "HOOK_PAYLOAD_DRIFT")
 		}
 		checks = append(checks, item)
+
+		if cfg != nil {
+			checks = append(checks, copyFileChecks(ctx, wt.MainRepoPath, cfg)...)
+			checks = append(checks, linkIgnoreChecks(ctx, wt.WorktreePath, cfg)...)
+		}
 	}
 
 	// Active probe: local bypass and health/breaker history.

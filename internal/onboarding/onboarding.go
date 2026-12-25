@@ -58,6 +58,8 @@ type InspectReport struct {
 	SuggestedDatabase string                          `json:"suggested_database"`
 	SuggestedServices map[string]config.ServiceConfig `json:"suggested_services"`
 	Questions         []Question                      `json:"questions"`
+	// databaseKey is the variable Init isolates when the spec names none.
+	databaseKey string
 }
 
 // InitSpec is the deterministic JSON payload accepted by `arboveil init --from-json`.
@@ -170,9 +172,13 @@ func Inspect(repoRoot string, masker *redact.Masker) (*InspectReport, error) {
 		name := d.Name()
 		relDir := filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel)))
 
-		switch name {
-		case ".env", ".env.example":
+		if isEnvName(name) {
 			envCandidates = append(envCandidates, rel)
+			return nil
+		}
+		switch name {
+		case "pyproject.toml", "manage.py", "Cargo.toml", "go.mod", "Gemfile":
+			inspectManifest(report, stackSet, pmSet, depSet, relDir, name, path)
 		case "artisan":
 			stackSet["php"] = true
 			stackSet["laravel"] = true
@@ -196,7 +202,7 @@ func Inspect(repoRoot string, masker *redact.Masker) (*InspectReport, error) {
 			stackSet["node"] = true
 			depSet[relJoin(relDir, "node_modules")] = true
 			if pkgBytes, rerr := os.ReadFile(path); rerr == nil {
-				inspectPackageJSON(report, stackSet, relDir, string(pkgBytes))
+				inspectPackageJSON(report, stackSet, pmSet, relDir, pkgBytes)
 			}
 		default:
 			if pm, ok := lockfileManagers[name]; ok {
@@ -216,6 +222,7 @@ func Inspect(repoRoot string, masker *redact.Masker) (*InspectReport, error) {
 
 	dbEngines := map[string]bool{}
 	hasExplicitDBName := false
+	hasDBDatabase, hasDatabaseURL := false, false
 	hasNonExampleEnv := false
 	hasAnyEnvKey := false
 	hasSensitiveOrLiveKey := false
@@ -274,6 +281,8 @@ func Inspect(repoRoot string, masker *redact.Masker) (*InspectReport, error) {
 					}
 				}
 			}
+			hasDBDatabase = hasDBDatabase || k == "DB_DATABASE"
+			hasDatabaseURL = hasDatabaseURL || k == "DATABASE_URL"
 			if upperK == "DB_DATABASE" && strings.TrimSpace(v) != "" {
 				hasExplicitDBName = true
 			}
@@ -291,6 +300,11 @@ func Inspect(repoRoot string, masker *redact.Masker) (*InspectReport, error) {
 			})
 		}
 		report.EnvFiles = append(report.EnvFiles, ef)
+	}
+
+	report.databaseKey = "DB_DATABASE"
+	if !hasDBDatabase && hasDatabaseURL {
+		report.databaseKey = "DATABASE_URL"
 	}
 
 	if len(dbEngines) > 0 {
@@ -345,48 +359,6 @@ func Inspect(repoRoot string, masker *redact.Masker) (*InspectReport, error) {
 	return report, nil
 }
 
-func inspectPackageJSON(report *InspectReport, stackSet map[string]bool, relDir, pkgStr string) {
-	dirFull := report.RepoRoot
-	if relDir != "." {
-		dirFull = filepath.Join(report.RepoRoot, filepath.FromSlash(relDir))
-	}
-	setCwd := func(s config.ServiceConfig) config.ServiceConfig {
-		if relDir != "." {
-			s.Cwd = relDir
-		}
-		return s
-	}
-
-	if strings.Contains(pkgStr, `"vite"`) || fileExists(filepath.Join(dirFull, "vite.config.ts")) || fileExists(filepath.Join(dirFull, "vite.config.js")) {
-		stackSet["vite"] = true
-		name := scopedServiceName("vite", relDir)
-		report.SuggestedServices[name] = setCwd(config.ServiceConfig{
-			Cmd:   "npm run dev -- --host 127.0.0.1 --port ${PORT} --strictPort",
-			Ready: "tcp://127.0.0.1:${PORT}",
-			HMR:   true,
-		})
-	}
-	if strings.Contains(pkgStr, `"next"`) {
-		stackSet["nextjs"] = true
-		name := scopedServiceName("web", relDir)
-		report.SuggestedServices[name] = setCwd(config.ServiceConfig{
-			Cmd:   "npm run dev -- --hostname 127.0.0.1 --port ${PORT}",
-			Ready: "http://127.0.0.1:${PORT}",
-			Route: "/",
-		})
-	} else if relDir == "." {
-		if _, hasAPI := report.SuggestedServices["api"]; !hasAPI {
-			if _, hasWeb := report.SuggestedServices["web"]; !hasWeb {
-				report.SuggestedServices["app"] = config.ServiceConfig{
-					Cmd:   "npm start",
-					Ready: "http://127.0.0.1:${PORT}/health",
-					Route: "/",
-				}
-			}
-		}
-	}
-}
-
 func scopedServiceName(base, relDir string) string {
 	if relDir == "." || relDir == "" {
 		return base
@@ -410,8 +382,10 @@ func sortEnvCandidates(paths []string) {
 		}
 		dirI := filepath.Dir(paths[i])
 		dirJ := filepath.Dir(paths[j])
-		if dirI == dirJ && paths[i] != paths[j] {
-			return !strings.HasSuffix(paths[i], ".example")
+		if dirI == dirJ {
+			if ri, rj := envRank(paths[i]), envRank(paths[j]); ri != rj {
+				return ri < rj
+			}
 		}
 		return paths[i] < paths[j]
 	})
@@ -457,7 +431,7 @@ func Init(repoRoot string, spec *InitSpec, masker *redact.Masker) (*config.Confi
 		},
 		Database: config.DatabaseConfig{
 			Mode:   inspected.SuggestedDatabase,
-			EnvKey: "DB_DATABASE",
+			EnvKey: inspected.databaseKey,
 		},
 		Guard: config.GuardConfig{
 			MailSink:       true,

@@ -10,6 +10,7 @@ const previewFolder = 'https://github.com/niks0501/arboveil/tree/main/docs/integ
 const agentPolicies = new Set([
   previewFolder,
   t3Template,
+  'https://github.com/niks0501/arboveil/blob/v0.2.2/docs/integrations/t3.json',
   'https://code.claude.com/docs/en/legal-and-compliance',
   'https://code.claude.com/docs/en/hooks',
   'https://openai.com/policies/usage-policies/',
@@ -66,10 +67,9 @@ export function checkSite(coverage) {
       const t3 = $('#t3-code-actions').nextUntil('h2');
       assert.equal(t3.find('a').first().attr('href'), t3Template);
       const template = JSON.parse(readFileSync('../docs/integrations/t3.json'));
-      const bash = '[[ -n "$T3CODE_WORKTREE_PATH" && . -ef "$T3CODE_WORKTREE_PATH" && . -ef "$(git rev-parse --show-toplevel)" && -f "$(git rev-parse --git-path commondir)" ]]';
       assert.deepEqual(template, {
         scripts: actions.map(([name, verb]) => ({
-          name, command: `${bash} && arboveil --cwd "$T3CODE_WORKTREE_PATH" ${verb} --json`,
+          name, command: `arboveil --linked-only --expect-env T3CODE_WORKTREE_PATH ${verb} --json`,
         })),
       });
       const guard = String.raw`$env:T3CODE_WORKTREE_PATH -and $PWD.Path -ceq $env:T3CODE_WORKTREE_PATH -and (git rev-parse --show-toplevel) -ceq $PWD.Path.Replace('\','/') -and (Test-Path -LiteralPath (git rev-parse --git-path commondir) -PathType Leaf)`;

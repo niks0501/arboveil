@@ -78,6 +78,7 @@ On NTFS, package junctions point to the read-only pool, never the main repositor
 | --- | --- |
 | Configure a repository | `inspect`, `init`, `integrate`, `doctor` |
 | Create or remove a worktree | `wt new <branch>`, `wt rm <branch> [--force]` |
+| Release finished worktrees, keeping checkouts | `clean --merged [--dry-run]` |
 | Start a preview | `up`, `status` |
 | Investigate or retest | `logs`, `trace --errors`, `inbox`, `db reset`, `exec` |
 | Stop services or remove runtime artifacts | `down`, `clean` |
@@ -98,7 +99,7 @@ Check the install with `arboveil --version`. Binaries built from a git checkout 
 
 Using Orca? Save [project Quick Commands](https://niks0501.github.io/arboveil/docs/agents/#orca-quick-commands) to preview, check and stop services from a linked worktree’s tab bar without startup hooks.
 
-Using T3 Code? Append the three Bash actions from [the template](docs/integrations/t3.json) to your project’s `t3.json` scripts without replacing other settings. [Import them individually or use PowerShell](https://niks0501.github.io/arboveil/docs/agents/#t3-code-actions) for linked worktree threads.
+Using T3 Code? Append the three actions from [the template](docs/integrations/t3.json) to your project’s `t3.json` scripts without replacing other settings, then [import them individually](https://niks0501.github.io/arboveil/docs/agents/#t3-code-actions) for linked worktree threads. The template needs a release newer than v0.2.2.
 
 Already using Playwright Test? After an authorized preview, the [opt-in example](docs/integrations/arboveil-preview) checks the assigned linked checkout and running service before using the injected origin. [Follow the setup and safety checks](https://niks0501.github.io/arboveil/docs/agents/#playwright-test). Keep your normal config and CI command.
 
@@ -188,6 +189,7 @@ default_policy = "copy-safe" # copy-safe | template-only | strict
 share = ["OPENAI_API_KEY"]
 rewrite = { APP_URL = "${ORIGIN}", VITE_API_URL = "${ORIGIN}/api" }
 suffix = ["CACHE_PREFIX", "SESSION_COOKIE"]
+copy_files = ["certs/*.pem", ".env.testing"] # gitignored files to copy from the main checkout
 
 [services.api]
 cmd = "php artisan serve --host=127.0.0.1 --port=${PORT}"
@@ -203,6 +205,7 @@ hmr = true
 strategy = "auto" # auto | store | cow | hash-pool | install | none
 paths = ["node_modules", "vendor"]
 lockfiles = ["package-lock.json", "composer.lock"]
+mutable_entries = ["@acme/generated"] # node_modules folders each worktree writes
 
 [database]
 mode = "mysql" # none | sqlite-backup | pg-template | mysql
@@ -218,6 +221,18 @@ redis_isolate = true
 storage_isolate = true
 block_live_keys = true
 ```
+
+## Parallel worktrees
+
+These need a release newer than v0.2.2.
+
+- **Detection.** `inspect` and `init` read `package.json` scripts and dependencies (npm, pnpm, Yarn or Bun; Next.js, Nuxt, Astro, SvelteKit, Remix, Hono, Vite, Turborepo), `pyproject.toml`, `manage.py`, `Cargo.toml`, `go.mod` and `Gemfile`. They also pick up `.env.local` and `.env.*.local`, and isolate `DATABASE_URL` when no env file has `DB_DATABASE`. Review the suggested services before `up`.
+- **Copied files.** `[env] copy_files` takes `.gitignore`-style patterns and copies only files Git ignores. It never follows links, leaves a file the worktree already has, skips files listed in `[env] files` (those are isolated) and blanks live keys in `.env` files under `block_live_keys`. It does not search `node_modules`, `vendor`, `.venv`, `venv` or `target`. `doctor` suggests the setting when a repository has `.worktreeinclude`.
+- **Writable dependencies.** Pooled `node_modules` keeps `.prisma`, `@prisma/client` and any `[deps] mutable_entries` as per-worktree copies. Run `hydrate --fresh-deps` in existing worktrees to apply it. `.venv` is never pooled or cloned; `uv` builds it in each worktree.
+- **Remote branches.** `wt new <branch>` without `--base` continues `origin/<branch>`, as last fetched, when no local branch exists.
+- **Finished work.** `clean --merged` releases the runtime of hydrated linked worktrees whose own commits are in `main`, `master` or the origin default branch. It skips dirty worktrees and never removes a checkout or branch. Squash and rebase merges are not detected.
+- **Launcher guards.** `--linked-only` refuses the main checkout; `--expect-env <VAR>` refuses unless the variable is the absolute path of the current worktree.
+- **Cursor and OpenCode.** `integrate --harnesses cursor,opencode` and `skill install --targets cursor,opencode` install the shared `.agents/skills` guide.
 
 ## Hot reload, service URLs and CORS
 

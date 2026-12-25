@@ -503,11 +503,7 @@ func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Conf
 		Source: sourceUsed,
 	}
 
-	blocked := func(k, v string) (string, bool) {
-		pattern, isLive := redact.DetectLiveKey(v)
-		_, explicitlyShared := shareSet[k]
-		return pattern, cfg.Guard.BlockLiveKeys && isLive && (cfg.Env.DefaultPolicy == "strict" || !explicitlyShared)
-	}
+	blocked := func(k, v string) (string, bool) { return blockedLiveKey(cfg, k, v) }
 	// passed is the main value of k when the policy would write it into a worktree file.
 	passed := func(k string) string {
 		_, shared := shareSet[k]
@@ -718,4 +714,20 @@ func IsolateTracked(mainRepoRoot, worktreeRoot, relPath string, cfg *config.Conf
 	}
 	res.KeysWritten = len(doc.Keys())
 	return res, nil
+}
+
+// blockedLiveKey reports whether block_live_keys keeps this value out of a worktree file.
+func blockedLiveKey(cfg *config.Config, key, value string) (string, bool) {
+	pattern, isLive := redact.DetectLiveKey(value)
+	shared := cfg.Env.DefaultPolicy != "strict" && slices.Contains(cfg.Env.Share, key)
+	return pattern, cfg.Guard.BlockLiveKeys && isLive && !shared
+}
+
+// blankShadowed empties the earlier lines of repeated keys that match.
+func (d *Document) blankShadowed(match func(key, value string) bool) {
+	for i, l := range d.lines {
+		if l.kind == lineKV && d.index[l.key] != i && match(l.key, l.value) {
+			d.lines[i].value = ""
+		}
+	}
 }

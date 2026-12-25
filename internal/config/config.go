@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -46,6 +47,8 @@ type EnvConfig struct {
 	Rewrite       map[string]string `toml:"rewrite,omitempty" json:"rewrite"`
 	Suffix        []string          `toml:"suffix,omitempty" json:"suffix"`
 	Ports         map[string]int    `toml:"ports,omitempty" json:"ports"`
+	// CopyFiles are gitignore-style patterns naming gitignored files to copy from the main checkout.
+	CopyFiles []string `toml:"copy_files,omitempty" json:"copy_files,omitempty"`
 }
 
 type ServiceConfig struct {
@@ -66,6 +69,8 @@ type DepsConfig struct {
 	Lockfiles     []string          `toml:"lockfiles,omitempty" json:"lockfiles"`
 	MutableCaches []string          `toml:"mutable_caches,omitempty" json:"mutable_caches,omitempty"`
 	InstallCmd    map[string]string `toml:"install_cmd,omitempty" json:"install_cmd,omitempty"`
+	// MutableEntries are node_modules package folders each worktree gets a writable copy of.
+	MutableEntries []string `toml:"mutable_entries,omitempty" json:"mutable_entries,omitempty"`
 }
 
 type DatabaseConfig struct {
@@ -257,6 +262,21 @@ func (c *Config) Validate() error {
 			return aperr.New("CONFIG_INVALID_SCHEMA_PATH",
 				fmt.Sprintf("database.schema_paths entry %q must be a path inside the worktree", p),
 				"use relative paths in [database] schema_paths in arboveil.toml")
+		}
+	}
+	for _, p := range c.Env.CopyFiles {
+		if strings.TrimSpace(p) == "" || strings.Contains(p, "\\") || slices.Contains(strings.Split(strings.TrimPrefix(p, "!"), "/"), "..") {
+			return aperr.New("CONFIG_INVALID_COPY_PATTERN",
+				fmt.Sprintf("env.copy_files entry %q must be a /-separated pattern inside the repository", p),
+				"use gitignore-style patterns such as \"certs/*.pem\" under [env] copy_files in arboveil.toml")
+		}
+	}
+	for _, e := range c.Deps.MutableEntries {
+		parts := strings.Split(e, "/")
+		if !filepath.IsLocal(filepath.FromSlash(e)) || len(parts) > 2 || len(parts) == 2 && !strings.HasPrefix(e, "@") {
+			return aperr.New("CONFIG_INVALID_MUTABLE_ENTRY",
+				fmt.Sprintf("deps.mutable_entries entry %q must name a node_modules package folder", e),
+				"use names such as \".prisma\" or \"@scope/package\" under [deps] mutable_entries in arboveil.toml")
 		}
 	}
 	for name, svc := range c.Services {

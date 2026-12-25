@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/config"
 	"github.com/niks0501/arboveil/internal/daemon"
 	"github.com/niks0501/arboveil/internal/envfile"
@@ -13,6 +14,24 @@ import (
 )
 
 func (r *Runner) cmdClean(ctx context.Context, args []string) error {
+	merged, dryRun := false, false
+	for _, a := range args {
+		switch a {
+		case "--merged":
+			merged = true
+		case "--dry-run":
+			dryRun = true
+		default:
+			// Ignoring a misspelt --dry-run would clean for real.
+			return aperr.New("INVALID_FLAG", fmt.Sprintf("clean does not take %q", a), "arboveil clean [--merged [--dry-run]]")
+		}
+	}
+	if merged {
+		return r.cleanMerged(ctx, dryRun)
+	}
+	if dryRun {
+		return aperr.New("INVALID_FLAG", "--dry-run needs --merged", "arboveil clean --merged --dry-run")
+	}
 	wt, err := gitwt.Detect(r.Cwd)
 	if err != nil {
 		return err

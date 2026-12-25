@@ -106,6 +106,18 @@
         "reset": { "type": "boolean" }
       }
     },
+    "tier1Diagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "command", "error"],
+      "properties": {
+        "tool": { "type": "string" },
+        "command": { "type": "string" },
+        "flag_drift": { "type": "boolean" },
+        "error": { "type": "string" },
+        "hint": { "type": "string" }
+      }
+    },
     "depPathResult": {
       "type": "object",
       "additionalProperties": false,
@@ -124,7 +136,11 @@
         "lockfile_hash": { "type": "string" },
         "pool_path": { "type": "string" },
         "drifted": { "type": "boolean" },
-        "note": { "type": "string" }
+        "note": { "type": "string" },
+        "diagnostics": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/tier1Diagnostic" }
+        }
       }
     },
     "depsProvisionResult": {
@@ -140,6 +156,10 @@
         "mutable_caches": {
           "type": ["array", "null"],
           "items": { "type": "string" }
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/tier1Diagnostic" }
         }
       }
     },

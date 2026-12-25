@@ -78,14 +78,14 @@ func ManageSkill(home, op, targets string, dry bool) (*SkillReport, error) {
 			selected[sharedSkill] = true
 			selected[claudeSkill] = true
 			selected[nativeSkill] = true
-		case "codex", "gemini", "gemini-cli":
+		case "codex", "gemini", "gemini-cli", "cursor", "opencode":
 			selected[sharedSkill] = true
 		case "claude", "claude-code":
 			selected[claudeSkill] = true
 		case "antigravity":
 			selected[nativeSkill] = true
 		default:
-			return nil, aperr.New("UNKNOWN_HARNESS", fmt.Sprintf("unsupported skill target %q", name), "use --targets codex,gemini,claude,antigravity")
+			return nil, aperr.New("UNKNOWN_HARNESS", fmt.Sprintf("unsupported skill target %q", name), "use --targets codex,gemini,cursor,opencode,claude,antigravity")
 		}
 	}
 	root, err := openScope(home)
@@ -100,7 +100,7 @@ func ManageSkill(home, op, targets string, dry bool) (*SkillReport, error) {
 		path  string
 		hosts []string
 	}{
-		{sharedSkill, []string{"codex", "gemini-cli", "antigravity-app", "antigravity-cli"}},
+		{sharedSkill, []string{"codex", "gemini-cli", "antigravity-app", "antigravity-cli", "cursor", "opencode"}},
 		{claudeSkill, []string{"claude-code"}},
 		{nativeSkill, []string{"antigravity-app", "antigravity-cli", "antigravity-ide"}},
 	} {

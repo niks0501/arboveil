@@ -1,0 +1,17 @@
+{
+  "id": "polyglot-init",
+  "category": "Added",
+  "title": "Detection for more languages and frameworks",
+  "impact": "inspect and init read Python, Rust, Go, Ruby and common JavaScript frameworks and package managers without network access, and isolate DATABASE_URL when no env file has DB_DATABASE.",
+  "example": "Run arboveil inspect in a Django repository with uv.lock and review the suggested uv run service.",
+  "guide": "reference/",
+  "review": {
+    "limits": "Suggested services are a starting point; review them before up. Rust and Go are reported without a start command.",
+    "guideExemption": "The repository README documents the change; the shipped guides cover earlier binaries until the first edition with it."
+  },
+  "paths": [
+    "internal/onboarding/detect.go",
+    "internal/onboarding/detect_test.go",
+    "internal/onboarding/onboarding.go"
+  ]
+}
