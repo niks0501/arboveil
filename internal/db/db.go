@@ -261,7 +261,8 @@ func Drop(ctx context.Context, opts Options, dbName, dbPath string) error {
 		if dbName == "" || !strings.Contains(dbName, "_av_") {
 			return nil
 		}
-		return dropMySQL(ctx, opts, dbName)
+		_, err := dropMySQL(ctx, opts, dbName)
+		return err
 	default:
 		return nil
 	}
@@ -720,33 +721,35 @@ func ensureMySQLShadow(ctx context.Context, conn *sql.DB, opts Options, name str
 	return opts.created(name, "")
 }
 
-func dropMySQL(ctx context.Context, opts Options, dbName string) error {
+// dropMySQL returns the names whose DROP the server accepted, also when a later step fails.
+func dropMySQL(ctx context.Context, opts Options, dbName string) (dropped []string, err error) {
 	if err := assertValidIdent(dbName); err != nil {
-		return err
+		return nil, err
 	}
 	adminDSN, baseDB, err := mysqlAdminDSN(opts)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if strings.EqualFold(dbName, baseDB) {
-		return nil
+		return nil, nil
 	}
 	conn, err := sql.Open("mysql", adminDSN)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer conn.Close()
 	if _, err := conn.ExecContext(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS `%s`", dbName)); err != nil {
-		return err
+		return nil, err
 	}
+	dropped = []string{dbName}
 	shadow := envfile.ShadowName(dbName)
 	if ok, err := opts.owns(shadow, ""); err != nil || !ok {
-		return err
+		return dropped, err
 	}
 	if _, err := conn.ExecContext(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS `%s`", shadow)); err != nil {
-		return err
+		return dropped, err
 	}
-	return opts.Ledger.Forget(shadow)
+	return append(dropped, shadow), opts.Ledger.Forget(shadow)
 }
 
 func migrateEnv(mode, envKey, dbName, server string, baseEnv map[string]string, caller []string) map[string]string {

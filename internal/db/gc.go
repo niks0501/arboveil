@@ -78,7 +78,6 @@ func ListDerived(ctx context.Context, o Options) ([]Derived, error) {
 	return out, rows.Err()
 }
 
-// ErrDroppedStillRecorded marks a failure that came after the database was dropped.
 var ErrDroppedStillRecorded = errors.New("the database was dropped but its record remains")
 
 // DropDerived drops a recorded template or staging database nothing is using, and says why when it does
@@ -144,6 +143,14 @@ func DropDerived(ctx context.Context, o Options, found Derived, unused func() (b
 		return "", fmt.Errorf("%w: %w", ErrDroppedStillRecorded, err)
 	}
 	return "", nil
+}
+
+// DropSpare drops a MySQL spare and its shadow, returning the names whose DROP the server accepted.
+func DropSpare(ctx context.Context, o Options, name string) ([]string, error) {
+	if !strings.Contains(name, "_av_") {
+		return nil, nil
+	}
+	return dropMySQL(ctx, o, name)
 }
 
 // SpareState lists what dropping a MySQL spare would remove, the spare and its shadow when arboveil

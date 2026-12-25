@@ -371,19 +371,27 @@ func (d *Daemon) collectTarget(ctx context.Context, t state.DBTarget, q DBGCRequ
 			skip(name, "it has open sessions")
 			continue
 		}
+		if q.DryRun {
+			out.Removed = append(out.Removed, drops...)
+			continue
+		}
 		// Run without the spare too: a failed build can leave its shadow behind.
-		if !q.DryRun {
-			if err := db.Drop(ctx, o, name, ""); err != nil {
-				skip(name, err.Error())
-				// What went before the failure is still reported.
-				if left, _, err := db.SpareState(ctx, o, name); err == nil {
-					out.Removed = append(out.Removed, slices.DeleteFunc(drops, func(n string) bool { return slices.Contains(left, n) })...)
-				}
-				continue
+		dropped, err := db.DropSpare(ctx, o, name)
+		var left []string
+		for _, n := range drops {
+			if slices.Contains(dropped, n) {
+				out.Removed = append(out.Removed, n)
+			} else {
+				left = append(left, n)
 			}
 		}
-		out.Removed = append(out.Removed, drops...)
-		if q.DryRun {
+		if err != nil {
+			// With nothing left in place, the unfinished work is the target's record keeping.
+			unfinished := t.Base
+			if len(left) > 0 {
+				unfinished = left[0]
+			}
+			skip(unfinished, err.Error())
 			continue
 		}
 		if err := d.store.ForgetWarm(ctx, t.Endpoint, name); err != nil {
