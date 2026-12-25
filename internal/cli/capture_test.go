@@ -28,4 +28,16 @@ func TestCaptureRedactsSecretsAtTheCuts(t *testing.T) {
 			t.Fatalf("offset %d leaked part of the secret: %q", offset, got)
 		}
 	}
+
+	// Redaction shortens a stream full of secrets so much that the raw end of
+	// each window would otherwise land inside the kept bytes.
+	const wide = 2000
+	for offset := range len(secret) {
+		c := newCapture(wide, masker.LongestSecret())
+		_, _ = c.Write([]byte(strings.Repeat(".", offset) + strings.Repeat(secret, 500) + strings.Repeat(".", offset)))
+		got, _, _ := c.result(masker)
+		if strings.Contains(got, "correct") || strings.Contains(got, "4471") || strings.Contains(got, "horse") || strings.Contains(got, "staple") {
+			t.Fatalf("offset %d leaked part of a repeated secret: %q", offset, got)
+		}
+	}
 }
