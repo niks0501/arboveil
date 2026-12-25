@@ -75,7 +75,7 @@ func TestFlushSelectsThenEmptiesOneDatabase(t *testing.T) {
 }
 
 // Intent (20+ parallel worktrees without Redis collisions): a refused SELECT never reaches FLUSHDB, which would empty
-// database 0, and only an "ERR" refusal means the server lacks the database.
+// database 0, and only an "ERR" answer is read as a server without that database.
 func TestRefusedSelectSendsNothingElse(t *testing.T) {
 	for _, c := range []struct {
 		reply   string
@@ -131,5 +131,20 @@ func TestFlushGivesUpOnASilentServer(t *testing.T) {
 	// Far above the 500ms deadline and far below the caller's ten seconds.
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Fatalf("gave up after %v", elapsed)
+	}
+}
+
+// Intent (database 0 and credentials stay safe): only an exact +OK lets the flush
+// go on, and an error never repeats what the server sent.
+func TestOnlyExactOKFlushes(t *testing.T) {
+	for _, reply := range []string{"+QUEUED", "+OK but no", "-ERR unknown command 'AUTH', with args 'hunter2'", "-hunter2", "+" + strings.Repeat("x", 4096)} {
+		addr, seen := serve(t, func([]string) string { return reply })
+		err := Flush(t.Context(), Target{Endpoint: addr, DB: 2})
+		if err == nil || strings.Contains(err.Error(), "hunter2") || len(err.Error()) > 200 {
+			t.Errorf("%.40s: err %v", reply, err)
+		}
+		if got := <-seen; !slices.Equal(got, []string{"SELECT 2"}) {
+			t.Errorf("%.40s: commands %q", reply, got)
+		}
 	}
 }

@@ -36,7 +36,7 @@ func TestRewriteRedisURL(t *testing.T) {
 // ${REDIS_URL}, ${REDIS_PREFIX} and ${WORKTREE_SLOT}.
 func TestIsolateRedisKeys(t *testing.T) {
 	const main = "REDIS_HOST=127.0.0.1\nREDIS_PASSWORD=null\nCELERY_BROKER_URL=redis://localhost:6379/0\n" +
-		"CELERY_RESULT_BACKEND=db+postgresql://localhost/app\nBULLMQ_PREFIX=bull\n"
+		"CELERY_RESULT_BACKEND=db+postgresql://localhost/app\nBULLMQ_PREFIX=bull\nSIDEKIQ_REDIS_URL=redis://127.0.0.1:6380/0\n"
 	cfg := &config.Config{
 		Env: config.EnvConfig{Files: []string{".env"}, DefaultPolicy: "copy-safe", Rewrite: map[string]string{
 			"APP_QUEUE":  "${REDIS_URL}",
@@ -55,6 +55,8 @@ func TestIsolateRedisKeys(t *testing.T) {
 			"REDIS_DB": "5", "CELERY_BROKER_URL": "redis://localhost:6379/5", "APP_QUEUE": "redis://127.0.0.1:6379/5",
 			"CELERY_RESULT_BACKEND": "db+postgresql://localhost/app", "BULLMQ_PREFIX": "av_feat_x_",
 			"REDIS_PREFIX": "", "APP_PREFIX": "av_feat_x_", "APP_SLOT": "22",
+			// The queue on another server is not the leased one.
+			"SIDEKIQ_REDIS_URL": "redis://127.0.0.1:6380/0",
 		}},
 		{"prefix only", 0, "prefix", map[string]string{
 			"REDIS_DB": "", "CELERY_BROKER_URL": "redis://localhost:6379/0", "APP_QUEUE": "redis://127.0.0.1:6379",
@@ -66,7 +68,7 @@ func TestIsolateRedisKeys(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(mainDir, ".env"), []byte(main), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			rctx := RewriteContext{WorktreeSlug: "feat-x", RedisDB: c.db, RedisMode: c.mode, WorktreeSlot: 22}
+			rctx := RewriteContext{WorktreeSlug: "feat-x", RedisDB: c.db, RedisEndpoint: "127.0.0.1:6379", RedisMode: c.mode, WorktreeSlot: 22}
 			if _, err := IsolateFile(mainDir, wtDir, ".env", cfg, rctx, redact.NewMasker()); err != nil {
 				t.Fatal(err)
 			}
@@ -81,5 +83,39 @@ func TestIsolateRedisKeys(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Intent (numbered settings and cleanup reach only the leased server): a server
+// is identified only when a URL or REDIS_HOST names it, its address is the one
+// dialed, and databases belong to the server that was named with them.
+func TestReadRedisIdentifiesTheServer(t *testing.T) {
+	for _, c := range []struct {
+		env        map[string]string
+		endpoint   string
+		identified bool
+	}{
+		{map[string]string{"REDIS_HOST": "localhost", "REDIS_PORT": "06380"}, "127.0.0.1:6380", true},
+		{map[string]string{"REDIS_URL": "redis://[::1]:6379"}, "[::1]:6379", true},
+		{map[string]string{"REDIS_HOST": "127.0.0.2"}, "127.0.0.2:6379", true},
+		{map[string]string{"REDIS_PREFIX": "app_"}, "127.0.0.1:6379", false},
+		{map[string]string{"REDIS_URL": "127.0.0.1:6379/x y"}, "127.0.0.1:6379", false},
+		{map[string]string{"REDIS_URL": "redis://[::1", "REDIS_HOST": "127.0.0.1"}, "127.0.0.1:6379", false},
+		{map[string]string{"MIRROR": "redis://cache.example.com:6379/2"}, "127.0.0.1:6379", false},
+	} {
+		if got := ReadRedis(c.env); got.Endpoint != c.endpoint || got.Identified != c.identified {
+			t.Errorf("%v: %s identified %v, want %s %v", c.env, got.Endpoint, got.Identified, c.endpoint, c.identified)
+		}
+	}
+	split := ReadRedis(map[string]string{"REDIS_HOST": "127.0.0.1", "REDIS_DB": "3", "MIRROR": "redis://127.0.0.1:6380/5"})
+	if got := split.DatabasesOn("[::1]:6379"); len(got) != 1 || !got[3] {
+		t.Errorf("databases on port 6379: %v", got)
+	}
+	if got := split.DatabasesOn("127.0.0.1:6380"); len(got) != 1 || !got[5] {
+		t.Errorf("databases on port 6380: %v", got)
+	}
+	other := map[string]string{"REDIS_HOST": "127.0.0.1", "REDIS_URL": "redis://127.0.0.1:6380/0"}
+	if LeaseServes(other, "127.0.0.1:6380") || LeaseServes(other, "127.0.0.1:6379") {
+		t.Error("REDIS_DB would reach two servers under one lease")
 	}
 }

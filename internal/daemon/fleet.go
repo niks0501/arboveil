@@ -347,7 +347,10 @@ func (d *Daemon) removeLease(ctx context.Context, wt state.WorktreeRecord, orpha
 		}
 	}
 	// The lease still holds the database here, so no other worktree can be given it mid-flush.
-	out.RedisFlush = d.flushRedis(ctx, *current)
+	// Background collection of an orphan deletes no Redis data.
+	if !orphan {
+		out.RedisFlush = d.flushRedis(ctx, *current)
+	}
 	d.sinkMgr.RemoveWorktree(wt.WorktreePath)
 	out.DBName = wt.DBName
 	return out, d.store.DeleteWorktree(wt.WorktreePath)

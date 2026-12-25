@@ -27,6 +27,7 @@ func (r *Runner) cmdDB(ctx context.Context, args []string) error {
 	if cfg.Database.Mode == "none" {
 		return aperr.New("DB_NOT_CONFIGURED", "database isolation is disabled (mode = \"none\")", "configure [database] in arboveil.toml")
 	}
+	flushRedis := r.redisFlusher(ctx, wt, cfg)
 	var res *db.Result
 	if cfg.Database.Mode == "mysql" {
 		res, err = daemon.ResetMySQL(ctx, r.HomeDir, wt, cfg)
@@ -46,7 +47,7 @@ func (r *Runner) cmdDB(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	flush := r.flushWorktreeRedis(ctx, wt, cfg)
+	flush := flushRedis()
 	if r.JSONOut {
 		r.emitJSON(withRedisFlush(map[string]any{
 			"ok":       true,
@@ -60,18 +61,29 @@ func (r *Runner) cmdDB(ctx context.Context, args []string) error {
 	return nil
 }
 
-// flushWorktreeRedis asks the daemon, which owns the leases, to empty this
-// worktree's Redis database. The database reset has already succeeded.
-func (r *Runner) flushWorktreeRedis(ctx context.Context, wt *gitwt.Info, cfg *config.Config) string {
+// redisFlusher names this worktree's Redis lease before the database reset and
+// returns what empties it once the reset has succeeded. The daemon owns the leases.
+func (r *Runner) redisFlusher(ctx context.Context, wt *gitwt.Info, cfg *config.Config) func() string {
 	if wt.IsMain || !cfg.Guard.RedisIsolate || !envfile.ReadRedis(envfile.Load(wt.MainRepoPath, cfg.Env.Files, r.Masker)).Present {
-		return ""
+		return func() string { return "" }
 	}
+	failed := func(err error) string { return "failed: " + r.Masker.Scrub(err.Error()) }
 	port, err := config.MachinePort(r.HomeDir, cfg.Proxy.Port)
+	var generation, status string
 	if err == nil {
-		var status string
-		if status, err = daemon.FlushRedis(ctx, r.HomeDir, port, wt.WorktreePath); err == nil {
+		generation, status, err = daemon.RedisLeaseGeneration(ctx, r.HomeDir, port, wt.WorktreePath, wt.Branch)
+	}
+	return func() string {
+		if err != nil {
+			return failed(err)
+		}
+		if generation == "" {
 			return status
 		}
+		status, err := daemon.FlushRedis(ctx, r.HomeDir, port, wt.WorktreePath, wt.Branch, generation)
+		if err != nil {
+			return failed(err)
+		}
+		return status
 	}
-	return "failed: " + r.Masker.Scrub(err.Error())
 }

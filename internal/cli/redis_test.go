@@ -14,7 +14,6 @@ import (
 	"testing"
 )
 
-// fakeRedis answers every command with OK and records it.
 type fakeRedis struct {
 	net.Listener
 	mu       sync.Mutex
@@ -66,6 +65,10 @@ func (f *fakeRedis) serve(conn net.Conn) {
 		f.mu.Lock()
 		f.commands = append(f.commands, strings.Join(cmd, " "))
 		f.mu.Unlock()
+		if cmd[0] == "DBSIZE" {
+			io.WriteString(conn, ":0\r\n")
+			continue
+		}
 		io.WriteString(conn, "+OK\r\n")
 	}
 }
@@ -133,6 +136,7 @@ redis_isolate=true
 	if got := run(b, "hydrate.schema.json", "hydrate")["redis_db"]; got != float64(3) {
 		t.Fatalf("second worktree redis_db %v, want 3", got)
 	}
+	// Assigning the databases asked about them; only what follows is under test.
 	redis.take()
 
 	if got := run(a, "db-reset.schema.json", "db", "reset")["redis_flush"]; got != "flushed" {

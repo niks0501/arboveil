@@ -254,3 +254,28 @@ func onlyRecord(t *testing.T, st *Store) WorktreeRecord {
 	}
 	return recs[0]
 }
+
+// Intent (sibling isolation): two older leases on one number cannot both keep it,
+// and the loopback spellings of one port share a pool.
+func TestRedisLeasesThatMayShareAServer(t *testing.T) {
+	st := openStore(t)
+	for i, project := range []string{"shop", "blog"} {
+		if _, err := hydrate(t, st, project, 1, AllocateRedis(local)); err != nil {
+			t.Fatal(err)
+		}
+		// What an older version stored: database 1 and no endpoint.
+		if _, err := st.db.Exec(`UPDATE worktrees SET redis_db = 1, redis_endpoint = '', redis_mode = '' WHERE project = ?`, project); err != nil {
+			t.Fatal(i, err)
+		}
+	}
+	shop, err := hydrate(t, st, "shop", 1, AllocateRedis(local))
+	if err != nil || shop.RedisDB != 2 {
+		t.Fatalf("shop kept a database blog may hold: %d (%v)", shop.RedisDB, err)
+	}
+	v6 := local
+	v6.Endpoint = "[::1]:6379"
+	alias, err := hydrate(t, st, "queue", 1, AllocateRedis(v6))
+	if err != nil || alias.RedisDB != 3 {
+		t.Fatalf("::1 shares port 6379's databases: %d (%v)", alias.RedisDB, err)
+	}
+}

@@ -224,7 +224,8 @@ func TestE2E_FiveParallelWorktreesTraceInboxResetAndGC(t *testing.T) {
 	mustWriteFile(t, filepath.Join(repoDir, "package.json"), `{"name":"parallel-app","version":"1.0.0"}`)
 	mustWriteFile(t, filepath.Join(repoDir, "package-lock.json"), `{"name":"parallel-app","lockfileVersion":3}`)
 	mustWriteFile(t, filepath.Join(repoDir, "node_modules", "sample-lib", "index.js"), "module.exports = 1;\n")
-	mustWriteFile(t, filepath.Join(repoDir, ".env"), "APP_URL=http://localhost:3000\nCACHE_PREFIX=parapp\nDB_CONNECTION=sqlite\nDB_DATABASE=database/golden.sqlite\n")
+	// A numbered database is assigned only on a named server that reports it empty.
+	mustWriteFile(t, filepath.Join(repoDir, ".env"), "APP_URL=http://localhost:3000\nCACHE_PREFIX=parapp\nDB_CONNECTION=sqlite\nDB_DATABASE=database/golden.sqlite\nREDIS_URL=redis://"+startFakeRedis(t).Addr().String()+"\n")
 
 	// Seed a real WAL-mode golden SQLite database.
 	goldenPath := filepath.Join(repoDir, "database", "golden.sqlite")

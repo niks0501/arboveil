@@ -177,6 +177,13 @@ func (c *Client) doJSON(ctx context.Context, method, path string, payload any, o
 		ctx, cancel = context.WithTimeout(ctx, t)
 		defer cancel()
 	}
+	// An older daemon ignores Redis settings and still reports success.
+	switch path {
+	case "/hydrate", "/worktree/clean", "/db/reset", "/redis/flush":
+		if c.meta.Protocol < protocol {
+			return aperr.New("DAEMON_OUTDATED", "the running daemon is from an older arboveil and would skip Redis isolation", "arboveil daemon stop --json, then run the command again")
+		}
+	}
 	var body io.Reader
 	if payload != nil {
 		b, err := json.Marshal(payload)
@@ -233,7 +240,7 @@ func (c *Client) Down(ctx context.Context, worktreePath string) error {
 type CleanResult struct {
 	DBName     string
 	Unlinked   []string
-	RedisFlush string // empty when the worktree held no database
+	RedisFlush string // empty when the worktree held no Redis lease
 }
 
 func Clean(ctx context.Context, home string, port int, path string) (CleanResult, error) {

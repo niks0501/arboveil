@@ -219,17 +219,21 @@ block_live_keys = true
 
 ## Redis isolation
 
-With `redis_isolate = true`, each linked worktree is kept apart on the server the main environment names, or `127.0.0.1:6379`. The main checkout is never rewritten. `redis_mode` picks how:
+With `redis_isolate = true`, each linked worktree is kept apart on the server the main environment names with a Redis URL or `REDIS_HOST`. The main checkout is never rewritten. `redis_mode` picks how:
 
 | `redis_mode` | A worktree gets |
 | --- | --- |
-| `auto` (default) | A numbered database from 1 to 15, then the key prefix `av_<slug>_` when none is free, on Redis Cluster or on a server with fewer databases. |
+| `auto` (default) | A numbered database from 1 to 15, or the key prefix `av_<slug>_` when none can be given: none is free and empty, the server cannot be asked, it is a Redis Cluster or it has fewer databases. |
 | `db` | A numbered database, or `REDIS_SLOTS_EXHAUSTED`. |
 | `prefix` | The key prefix only. |
 
-Databases are shared out across every project on one server, skipping those a main checkout's environment names (and database 1 for Laravel, which caches there by default). Database mode sets `REDIS_DB` and `REDIS_CACHE_DB` and moves `REDIS_URL`, `REDIS_URI`, `SIDEKIQ_REDIS_URL`, `CELERY_BROKER_URL` and `CELERY_RESULT_BACKEND`. Both modes set `CACHE_PREFIX` and any `REDIS_PREFIX`, `HORIZON_PREFIX`, `BULLMQ_PREFIX` and `CELERY_PREFIX` present. Prefix mode also adds `REDIS_PREFIX`. It isolates only apps that read one of those prefixes; others share the main database. `[env.rewrite]` can use `${REDIS_URL}`, `${REDIS_PREFIX}` and `${WORKTREE_SLOT}`, a small number unique to each worktree on the machine.
+A database is newly given to a worktree only when the server reports it empty. That needs a running server on a loopback address without TLS; a remote, TLS, unnamed or offline server gets the prefix (or an error under `db`). A worktree keeps what it was given until it is cleaned or its settings change. Cluster detection works only on a server that can be asked in this way, or from `REDIS_CLUSTER` settings.
 
-`clean`, `wt rm` and `db reset` empty the worktree's own database with `FLUSHDB ASYNC` and report it as `redis_flush`. **Arboveil treats databases 1 to 15 on that server as its own**: keep other data out of them, including databases your code picks without an environment setting. It flushes only a loopback server without TLS that the main environment names, never database 0, and never blocks a clean when the server is down. Prefix-mode keys are not deleted.
+Databases are shared out across every project on one server, skipping those a main checkout's environment names (and database 1 for Laravel, which caches there by default). Database mode sets `REDIS_DB` and `REDIS_CACHE_DB` and moves `REDIS_URL`, `REDIS_URI`, `SIDEKIQ_REDIS_URL`, `CELERY_BROKER_URL` and `CELERY_RESULT_BACKEND`; a URL that names another server is left alone. Both modes set `CACHE_PREFIX` and any `REDIS_PREFIX`, `HORIZON_PREFIX`, `BULLMQ_PREFIX` and `CELERY_PREFIX` present. Prefix mode also adds `REDIS_PREFIX`. It isolates only apps that read one of those prefixes; others share the main database. `[env.rewrite]` can use `${REDIS_URL}`, `${REDIS_PREFIX}` and `${WORKTREE_SLOT}`, a small number unique to each worktree on the machine.
+
+`clean`, `wt rm` and `db reset` empty the worktree's own database with `FLUSHDB ASYNC` and report it as `redis_flush`. **A database given to a worktree is that worktree's**: keys another app writes there afterwards are deleted with it. Only a loopback server without TLS that the main environment names is flushed, never database 0, and a clean is never blocked when the server is down. A database left behind that way still holds keys, so it is not given out again until you empty it. Prefix-mode keys are not deleted.
+
+After an upgrade, stop an older daemon with `arboveil daemon stop`; requests that depend on these rules refuse it with `DAEMON_OUTDATED`.
 
 Set `redis_isolate = false` for projects that do not use Redis.
 

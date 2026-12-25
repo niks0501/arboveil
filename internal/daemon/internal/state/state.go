@@ -11,6 +11,7 @@ import (
 
 	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/gitwt"
+	"github.com/niks0501/arboveil/internal/redisdb"
 	_ "modernc.org/sqlite"
 )
 
@@ -212,6 +213,9 @@ type RedisLease struct {
 	Cluster bool
 	// Reserved holds databases a main checkout uses; none may be leased or flushed.
 	Reserved map[int]bool
+	// Occupied holds databases not confirmed empty: none is newly assigned, but a
+	// worktree keeps the one it already has, whatever is in it.
+	Occupied map[int]bool
 }
 
 func (l RedisLease) usable(db int) bool { return db >= 1 && db <= 15 && !l.Reserved[db] }
@@ -363,32 +367,51 @@ func allocateRedis(ctx context.Context, conn *sql.Conn, rec *WorktreeRecord, l R
 	if l.Mode == "prefix" || l.Cluster && l.Mode != "db" {
 		return nil
 	}
-	held, err := usedNumbers(ctx, conn, `SELECT redis_db FROM worktrees WHERE redis_endpoint = ? AND worktree_path != ?`, l.Endpoint, rec.WorktreePath)
+	held, unknown, err := heldDatabases(ctx, conn, l.Endpoint, rec.WorktreePath)
 	if err != nil {
 		return err
 	}
-	// Such a lease keeps its own database unless a lease known to share the server holds it.
-	if legacy && l.usable(stored) && !held[stored] {
+	// Such a lease keeps its own database unless another lease may hold it.
+	if legacy && l.usable(stored) && !held[stored] && !unknown[stored] {
 		rec.RedisDB, rec.RedisMode = stored, "db"
 		return nil
 	}
-	// A lease without an endpoint could be on any server.
-	unknown, err := usedNumbers(ctx, conn, `SELECT redis_db FROM worktrees WHERE redis_endpoint = '' AND worktree_path != ?`, rec.WorktreePath)
-	if err != nil {
-		return err
-	}
 	for i := 1; i <= 15; i++ {
-		if l.usable(i) && !held[i] && !unknown[i] {
+		if l.usable(i) && !held[i] && !unknown[i] && !l.Occupied[i] {
 			rec.RedisDB, rec.RedisMode = i, "db"
 			return nil
 		}
 	}
 	if l.Mode == "db" {
 		return aperr.New("REDIS_SLOTS_EXHAUSTED",
-			fmt.Sprintf("no Redis database in 1..15 on %s is free of other worktrees and main checkouts", l.Endpoint),
-			"set [guard] redis_mode = \"auto\" in arboveil.toml, or run arboveil clean --json in a finished worktree")
+			fmt.Sprintf("no Redis database in 1..15 on %s is confirmed empty and free of other worktrees and main checkouts", l.Endpoint),
+			"start Redis, run arboveil clean --json in a finished worktree, or set [guard] redis_mode = \"auto\" in arboveil.toml")
 	}
 	return nil
+}
+
+// heldDatabases lists what other leases hold on endpoint's server, and apart
+// from that what leases without an endpoint hold: those could be on any server.
+func heldDatabases(ctx context.Context, conn *sql.Conn, endpoint, except string) (held, unknown map[int]bool, err error) {
+	rows, err := conn.QueryContext(ctx, `SELECT redis_db, redis_endpoint FROM worktrees WHERE worktree_path != ?`, except)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	held, unknown = map[int]bool{}, map[int]bool{}
+	for rows.Next() {
+		var n int
+		var other string
+		if err := rows.Scan(&n, &other); err != nil {
+			return nil, nil, err
+		}
+		if other == "" {
+			unknown[n] = true
+		} else if redisdb.SameServer(other, endpoint) {
+			held[n] = true
+		}
+	}
+	return held, unknown, rows.Err()
 }
 
 func usedNumbers(ctx context.Context, conn *sql.Conn, query string, args ...any) (map[int]bool, error) {

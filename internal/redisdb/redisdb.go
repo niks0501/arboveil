@@ -1,5 +1,5 @@
-// Package redisdb speaks just enough RESP2 to probe and empty one numbered
-// database of a local Redis server.
+// Package redisdb speaks just enough RESP2 to probe, survey and empty the
+// numbered databases of a local Redis server.
 package redisdb
 
 import (
@@ -21,6 +21,13 @@ const timeout = 500 * time.Millisecond
 // a Cluster or a server with fewer databases does.
 var ErrRefused = errors.New("redis refused the database")
 
+// Server text is never repeated: an error reply can echo AUTH's arguments.
+var (
+	errGeneric = errors.New("redis: the server answered with an error")
+	errReply   = errors.New("redis: unexpected reply")
+	errAuth    = errors.New("redis: authentication failed")
+)
+
 // Target names one database; Flush and Probe accept only loopback hosts and 1..15.
 type Target struct {
 	Endpoint           string // host:port
@@ -34,6 +41,14 @@ func Probe(ctx context.Context, t Target) error { return run(ctx, t) }
 // Flush empties the database and no other.
 func Flush(ctx context.Context, t Target) error { return run(ctx, t, "FLUSHDB", "ASYNC") }
 
+// SameServer reports whether two host:port endpoints may be one server: one
+// usually listens on every loopback address, so those are told apart by port.
+func SameServer(a, b string) bool {
+	_, ap, _ := net.SplitHostPort(a)
+	_, bp, _ := net.SplitHostPort(b)
+	return a == b || Loopback(a) && Loopback(b) && ap == bp
+}
+
 // Loopback reports whether endpoint is a literal loopback address, which is all
 // this package will dial.
 func Loopback(endpoint string) bool {
@@ -42,66 +57,125 @@ func Loopback(endpoint string) bool {
 	return err == nil && ip != nil && ip.IsLoopback()
 }
 
+// Occupied lists the databases in 1..15 that are not confirmed empty.
+func Occupied(ctx context.Context, t Target) (map[int]bool, error) {
+	c, err := open(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	occupied := map[int]bool{}
+	for db := 1; db <= 15; db++ {
+		err := c.ok("SELECT", strconv.Itoa(db))
+		if errors.Is(err, errGeneric) {
+			occupied[db] = true
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		size, err := c.command("DBSIZE")
+		if err != nil {
+			return nil, err
+		}
+		if size != ":0" {
+			occupied[db] = true
+		}
+	}
+	return occupied, nil
+}
+
 func run(ctx context.Context, t Target, then ...string) error {
 	// Database 0 belongs to the main checkout.
 	if t.DB < 1 || t.DB > 15 {
 		return fmt.Errorf("refusing redis database %d outside 1..15", t.DB)
 	}
-	if !Loopback(t.Endpoint) {
-		return fmt.Errorf("refusing redis server %s: not loopback", t.Endpoint)
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", t.Endpoint)
+	c, err := open(ctx, t)
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
-	deadline, _ := ctx.Deadline()
-	if err := conn.SetDeadline(deadline); err != nil {
-		return err
-	}
-	reply := bufio.NewReader(conn)
-	if t.Password != "" {
-		auth := []string{"AUTH", t.Password}
-		if t.Username != "" {
-			auth = []string{"AUTH", t.Username, t.Password}
-		}
-		if err := send(conn, reply, auth); err != nil {
-			return err
-		}
-	}
-	if err := send(conn, reply, []string{"SELECT", strconv.Itoa(t.DB)}); err != nil {
+	defer c.Close()
+	if err := c.ok("SELECT", strconv.Itoa(t.DB)); err != nil {
 		// "ERR" covers cluster mode and an index out of range; NOAUTH and LOADING say nothing about databases.
-		if strings.HasPrefix(err.Error(), "redis: ERR ") {
-			return fmt.Errorf("%w: %v", ErrRefused, err)
+		if errors.Is(err, errGeneric) {
+			return ErrRefused
 		}
 		return err
 	}
 	if len(then) == 0 {
 		return nil
 	}
-	return send(conn, reply, then)
+	return c.ok(then...)
 }
 
-// send writes one command and expects a simple-string reply, which is all that
-// AUTH, SELECT and FLUSHDB return.
-func send(w io.Writer, r *bufio.Reader, args []string) error {
+type client struct {
+	net.Conn
+	reply *bufio.Reader
+}
+
+// open dials and authenticates. One deadline covers everything sent on it.
+func open(ctx context.Context, t Target) (*client, error) {
+	if !Loopback(t.Endpoint) {
+		return nil, fmt.Errorf("refusing redis server %s: not loopback", t.Endpoint)
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", t.Endpoint)
+	if err != nil {
+		return nil, err
+	}
+	// The buffer bounds a reply line.
+	c := &client{conn, bufio.NewReaderSize(conn, 512)}
+	deadline, _ := ctx.Deadline()
+	err = conn.SetDeadline(deadline)
+	if err == nil && t.Password != "" {
+		if t.Username != "" {
+			err = c.ok("AUTH", t.Username, t.Password)
+		} else {
+			err = c.ok("AUTH", t.Password)
+		}
+	}
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return c, nil
+}
+
+// command writes one command and returns a status or integer reply line.
+func (c *client) command(args ...string) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "*%d\r\n", len(args))
 	for _, a := range args {
 		fmt.Fprintf(&b, "$%d\r\n%s\r\n", len(a), a)
 	}
-	if _, err := io.WriteString(w, b.String()); err != nil {
-		return err
+	if _, err := io.WriteString(c, b.String()); err != nil {
+		return "", err
 	}
-	line, err := r.ReadString('\n')
+	line, err := c.reply.ReadSlice('\n')
+	if errors.Is(err, bufio.ErrBufferFull) {
+		return "", errReply
+	}
 	if err != nil {
-		return err
+		return "", err
 	}
-	line = strings.TrimRight(line, "\r\n")
-	if strings.HasPrefix(line, "+") {
-		return nil
+	text, ok := strings.CutSuffix(string(line), "\r\n")
+	switch {
+	case ok && (strings.HasPrefix(text, "+") || strings.HasPrefix(text, ":")):
+		return text, nil
+	case strings.HasPrefix(text, "-NOAUTH "), strings.HasPrefix(text, "-WRONGPASS "):
+		return "", errAuth
+	case strings.HasPrefix(text, "-ERR "):
+		return "", errGeneric
 	}
-	return fmt.Errorf("redis: %s", strings.TrimPrefix(line, "-"))
+	return "", errReply
+}
+
+// ok sends a command that only "+OK" answers.
+func (c *client) ok(args ...string) error {
+	text, err := c.command(args...)
+	if err == nil && text != "+OK" {
+		err = errReply
+	}
+	return err
 }

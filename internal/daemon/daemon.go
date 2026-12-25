@@ -32,6 +32,9 @@ import (
 	"github.com/niks0501/arboveil/internal/supervisor"
 )
 
+// protocol rises when an older daemon would carry out a request wrongly.
+const protocol = 1
+
 // Meta is written to <ARBOVEIL_HOME>/daemon.json so CLI invocations locate and authenticate to the running daemon.
 type Meta struct {
 	PID         int    `json:"pid"`
@@ -39,6 +42,7 @@ type Meta struct {
 	ProxyPort   int    `json:"proxy_port"`
 	Token       string `json:"token"`
 	StartedAt   string `json:"started_at"`
+	Protocol    int    `json:"protocol,omitempty"`
 }
 
 // Options configures a daemon instance.
@@ -179,6 +183,7 @@ func Start(opts Options) (*Daemon, error) {
 			ProxyPort:   actualProxyPort,
 			Token:       token,
 			StartedAt:   time.Now().UTC().Format(time.RFC3339Nano),
+			Protocol:    protocol,
 		},
 	}
 
