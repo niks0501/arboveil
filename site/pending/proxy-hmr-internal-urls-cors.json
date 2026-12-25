@@ -1,0 +1,21 @@
+{
+  "id": "proxy-hmr-internal-urls-cors",
+  "category": "Added",
+  "title": "Framework hot reload, internal service URLs and CORS hints",
+  "impact": "Next.js, webpack and Phoenix LiveView hot-reload paths reach the hot-reload service, and hmr_paths overrides routing. Services get each other's loopback URLs, the allowed origins and forwarded address and port headers. trace explains refused cross-origin requests, and doctor checks both .localhost name shapes.",
+  "example": "Set hmr_paths = [\"/docs/_next/webpack-hmr\"] on a service, then call a sibling at $ARBOVEIL_INTERNAL_URL_API.",
+  "guide": "reference/",
+  "review": {
+    "limits": "Internal URLs exist only for the services of a running stack, not in exec or environment rewrites. A preflight that allows a different origin gets no hint, and a successful one with a hint is not listed by trace --errors. A lost port race restarts every service of the worktree once. CORS headers are never changed.",
+    "guideExemption": "The repository README documents the setting, variables and hints; the shipped guides and catalog cover earlier binaries until the first edition with this change."
+  },
+  "paths": [
+    "README.md",
+    "docs/schemas/",
+    "internal/cli/",
+    "internal/config/",
+    "internal/daemon/daemon.go",
+    "internal/proxy/",
+    "internal/supervisor/"
+  ]
+}
