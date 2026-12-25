@@ -257,7 +257,7 @@ Each service started by `up` also gets:
 
 An `exec` command gets the internal URL of each of the worktree's services that is running when it starts.
 
-Internal URLs exist only for the services of a running stack, not in `[env.rewrite]` or `.env`. They reach a service directly, so such calls are not traced and do not keep a preview awake. A stopped, sleeping or exited service gives `exec` no URL, and `exec` does not start or wake it: run `arboveil up` first. A command that runs longer than `idle_sleep` while nothing visits the proxy can have its stack put to sleep under it.
+Internal URLs exist only for the services of a running stack, not in `[env.rewrite]` or `.env`. They reach a service directly, so such calls are not traced. While an `exec` command runs, its worktree's preview is not put to sleep, whether or not the command calls a service. A stopped, sleeping or exited service gives `exec` no URL, and `exec` does not start or wake it: run `arboveil up` first. The `idle_sleep` window starts again when the command ends.
 
 Arboveil never changes CORS headers. When a cross-origin request gets a 403 or 405, or a preflight gets an `Access-Control-Allow-Origin` that is missing or is neither `*` nor exactly that origin, its `trace` entry adds `origin` and `cors_error_hint`. A preflight answered with a success status is not an error, so look for it without `--errors`.
 
@@ -285,7 +285,7 @@ Set `redis_isolate = false` for projects that do not use Redis.
 
 Open [localhost:1355](http://localhost:1355/) to see each worktree's branch, preview state, uncommitted and ahead or behind counts, overlapping worktrees, resident memory of its running processes, a link per service, recorded 5xx answers and unread inbox messages. It links to read-only, redacted log and trace pages; like the inbox, anything on this machine can open them. Memory and Git are read only when the page is opened. The page uses no JavaScript or external assets. Refresh for a new snapshot, or send `Accept: application/json` for the route list. `status --json` and `ls --json` include `preview_state`.
 
-After 15 minutes without preview traffic the daemon stops the worktree's service processes, keeping its routes, isolated database, `.env` and inbox. Set the top-level `idle_sleep` duration to `"0"` for background workers or clients using upstream ports directly. Open HTTP streams and WebSockets keep a preview awake; visiting the fleet or inbox does not. The next routed request waits for readiness. Concurrent requests share one startup, including WebSocket upgrades. A failed wake returns 503; retry after fixing the service. If a sleep fails partway, the next routed request checks the services and restarts any that stopped. Run `up --restart` to apply new settings. Explicit `down`, `clean` and daemon shutdown disable automatic wake.
+After 15 minutes without preview traffic the daemon stops the worktree's service processes, keeping its routes, isolated database, `.env` and inbox. Set the top-level `idle_sleep` duration to `"0"` for background workers or clients using upstream ports directly. Open HTTP streams, WebSockets and running `exec` commands keep a preview awake; visiting the fleet or inbox does not. The next routed request waits for readiness. Concurrent requests share one startup, including WebSocket upgrades. A failed wake returns 503; retry after fixing the service. If a sleep fails partway, the next routed request checks the services and restarts any that stopped. Run `up --restart` to apply new settings. Explicit `down`, `clean` and daemon shutdown disable automatic wake.
 
 ## Database branches
 
@@ -379,7 +379,7 @@ Set `ARBOVEIL_PROXY_PORT` or put `[proxy]` and `port = 1355` on separate lines i
 
 Set `max_active_previews = 3` on its own line, above any section, in `~/.arboveil/config.toml` (under `ARBOVEIL_HOME` if set), or set `ARBOVEIL_MAX_ACTIVE_PREVIEWS`, which takes precedence. The default `0` sets no limit. Restart the daemon after changing it.
 
-When a preview starts or wakes past the limit, the daemon sleeps the idle preview that was visited least recently; its next visit wakes it. Nothing polls for this. A preview with a request or stream open is never stopped, so the limit can be exceeded until those finish. Previews with `idle_sleep = "0"` keep running and do not count toward it.
+When a preview starts or wakes past the limit, the daemon sleeps the idle preview that was visited least recently; its next visit wakes it. Nothing polls for this. A preview with a request, stream or `exec` command open is never stopped, so the limit can be exceeded until those finish. Previews with `idle_sleep = "0"` keep running and do not count toward it.
 
 ### Local mail sink
 

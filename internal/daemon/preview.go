@@ -166,12 +166,40 @@ func (p *preview) sleep() {
 	p.sleepNow(p.idle)
 }
 
+// keepAwake holds the preview of the worktree at path, without waking it, until
+// release runs.
+func (d *Daemon) keepAwake(path string) (release func()) {
+	s := d.session(gitwt.NormalizePath(path))
+	s.Lock()
+	s.execs.Add(1)
+	s.Unlock()
+	return func() {
+		// The command's exit waits for its hold to end, and a start in progress
+		// can keep the session busy.
+		go func() {
+			s.Lock()
+			// The timer may have fired during the hold, so start the idle window
+			// again before letting go.
+			if p := s.preview; p != nil {
+				p.mu.Lock()
+				p.touch()
+				p.mu.Unlock()
+			}
+			s.execs.Add(-1)
+			s.Unlock()
+			if d.overLimit.Load() {
+				d.settlePreviews(s)
+			}
+		}()
+	}
+}
+
 // sleepNow stops a preview that is idle and unvisited for quiet, and reports
 // whether it sleeps now. The caller holds the preview's session.
 func (p *preview) sleepNow(quiet time.Duration) bool {
 	s := p.session
 	p.mu.Lock()
-	if p.retired || p.active != 0 || p.sleeping || time.Since(p.last) < quiet {
+	if p.retired || p.active != 0 || s.execs.Load() != 0 || p.sleeping || time.Since(p.last) < quiet {
 		p.mu.Unlock()
 		return false
 	}

@@ -381,7 +381,7 @@ type ExecHold struct {
 
 // HoldExec opens the hold, which also keeps leases to their worktree until it ends.
 func HoldExec(ctx context.Context, home string, leases ...ExecLease) (*ExecHold, error) {
-	return HoldExecIn(ctx, home, ExecMail{}, leases...)
+	return HoldExecIn(ctx, home, "", ExecMail{}, leases...)
 }
 
 // ExecMail is the sink a command's environment names; the zero value is none.
@@ -392,8 +392,9 @@ type ExecMail struct {
 
 const mailPortTaken = "the worktree's mail port was taken"
 
-// HoldExecIn also keeps that sink listening while the command runs.
-func HoldExecIn(ctx context.Context, home string, mail ExecMail, leases ...ExecLease) (*ExecHold, error) {
+// HoldExecIn also keeps that sink listening while the command runs, and awake,
+// if not empty, is the worktree whose preview does not sleep meanwhile.
+func HoldExecIn(ctx context.Context, home, awake string, mail ExecMail, leases ...ExecLease) (*ExecHold, error) {
 	meta, e := ReadMeta(home)
 	if e != nil {
 		return nil, e
@@ -407,6 +408,11 @@ func HoldExecIn(ctx context.Context, home string, mail ExecMail, leases ...ExecL
 	if mail != (ExecMail{}) {
 		query.Set("mail", mail.Worktree)
 		query.Set("mail_port", strconv.Itoa(mail.Port))
+		wait = 10 * time.Minute
+	}
+	if awake != "" {
+		query.Set("awake", awake)
+		// The answer waits for a start or sleep of the same worktree.
 		wait = 10 * time.Minute
 	}
 	ctx, cancel := context.WithCancel(ctx)

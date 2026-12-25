@@ -6,7 +6,7 @@
   "example": "Run arboveil up, then arboveil exec -- npm test, with the tests calling $ARBOVEIL_INTERNAL_URL_API.",
   "guide": "reference/",
   "review": {
-    "limits": "Only services running when the command starts are listed; exec neither starts nor wakes them. Calls to an internal URL do not keep a preview awake.",
+    "limits": "Only services running when the command starts are listed; exec neither starts nor wakes them.",
     "guideExemption": "The repository README documents the variables; the shipped guides and catalog cover earlier binaries until the first edition with this change."
   },
   "paths": [

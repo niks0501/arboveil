@@ -182,3 +182,26 @@ func TestSleepPartialStopRetriesOnVisit(t *testing.T) {
 	}
 	visitPreview(t, p, "api", "/", 200)
 }
+
+// Task intent: a running exec command keeps its worktree's preview from idle
+// sleep, and the preview sleeps again once the command's hold ends.
+func TestExecHoldKeepsPreviewAwake(t *testing.T) {
+	p := newSleepTestPreview(t)
+	hold, err := HoldExecIn(t.Context(), p.d.opts.HomeDir, p.h.Worktree.WorktreePath, ExecMail{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold.Close()
+	idlePreview(p)
+	if state := p.State(); state != "running" {
+		t.Fatalf("held preview is %s", state)
+	}
+	hold.Release()
+	// The daemon drops the hold just after it answers the release.
+	for deadline := time.Now().Add(10 * time.Second); p.State() != "sleeping"; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("released preview did not sleep")
+		}
+		idlePreview(p)
+	}
+}
