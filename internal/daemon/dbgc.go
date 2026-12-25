@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -305,6 +306,9 @@ func (d *Daemon) collectTarget(ctx context.Context, t state.DBTarget, q DBGCRequ
 			return ok && !at.After(c.used), err
 		}
 		busy, err := db.DropDerived(ctx, o, c.found, unused, q.DryRun)
+		if errors.Is(err, db.ErrDroppedStillRecorded) {
+			out.Removed = append(out.Removed, c.found.Name)
+		}
 		if err != nil {
 			return err
 		}
@@ -371,6 +375,10 @@ func (d *Daemon) collectTarget(ctx context.Context, t state.DBTarget, q DBGCRequ
 		if !q.DryRun {
 			if err := db.Drop(ctx, o, name, ""); err != nil {
 				skip(name, err.Error())
+				// What went before the failure is still reported.
+				if left, _, err := db.SpareState(ctx, o, name); err == nil {
+					out.Removed = append(out.Removed, slices.DeleteFunc(drops, func(n string) bool { return slices.Contains(left, n) })...)
+				}
 				continue
 			}
 		}

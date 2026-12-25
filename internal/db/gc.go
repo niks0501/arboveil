@@ -78,6 +78,9 @@ func ListDerived(ctx context.Context, o Options) ([]Derived, error) {
 	return out, rows.Err()
 }
 
+// ErrDroppedStillRecorded marks a failure that came after the database was dropped.
+var ErrDroppedStillRecorded = errors.New("the database was dropped but its record remains")
+
 // DropDerived drops a recorded template or staging database nothing is using, and says why when it does
 // not. unused is asked again, and a dropped database's record retired, under the database's lock: a
 // hydrate waiting on it records what it creates next. With dryRun it only answers.
@@ -137,7 +140,10 @@ func DropDerived(ctx context.Context, o Options, found Derived, unused func() (b
 	if _, err = conn.ExecContext(ctx, fmt.Sprintf(`DROP DATABASE IF EXISTS "%s"`, name)); err != nil {
 		return "", err
 	}
-	return "", o.Ledger.Forget(name)
+	if err := o.Ledger.Forget(name); err != nil {
+		return "", fmt.Errorf("%w: %w", ErrDroppedStillRecorded, err)
+	}
+	return "", nil
 }
 
 // SpareState lists what dropping a MySQL spare would remove, the spare and its shadow when arboveil

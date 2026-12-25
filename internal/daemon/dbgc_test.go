@@ -160,11 +160,34 @@ func TestCollectPostgresDatabases(t *testing.T) {
 		t.Fatalf("leased, recent and unrecorded databases left = %d, %v", left, err)
 	}
 
+	// A drop the server refuses is not reported; one whose record cannot be retired is.
+	refused := db.SanitizeDBName(target.Base, "stg_66666666")
+	create(t, admin, `"`, refused)
+	ownDatabase(t, d, admin, target, refused)
+	template := func(is bool) {
+		t.Helper()
+		if _, err := admin.Exec(fmt.Sprintf(`ALTER DATABASE "%s" IS_TEMPLATE %t`, refused, is)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	template(true)
+	t.Cleanup(func() { _, _ = admin.Exec(fmt.Sprintf(`ALTER DATABASE "%s" IS_TEMPLATE false`, refused)) })
+	out, err := d.collectDatabases(ctx, DBGCRequest{KeepTemplates: 9}, false)
+	if err != nil || len(out.Removed) != 0 || !skippedBase(out, target) {
+		t.Fatalf("refused drop: %+v %v", out, err)
+	}
+	template(false)
+	keepRecords(t, raw)
+	out, err = d.collectDatabases(ctx, DBGCRequest{KeepTemplates: 9}, false)
+	if err != nil || !slices.Equal(out.Removed, []string{refused}) || !skippedBase(out, target) {
+		t.Fatalf("record kept: %+v %v", out, err)
+	}
+
 	// A target whose settings now name another database is left alone.
 	if err := os.WriteFile(filepath.Join(target.MainRepoPath, ".env"), []byte("DB_DATABASE=other\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out, err := d.collectDatabases(ctx, DBGCRequest{}, false)
+	out, err = d.collectDatabases(ctx, DBGCRequest{}, false)
 	if err != nil || len(out.Removed) != 0 || len(out.Skipped) != 1 {
 		t.Fatalf("changed settings: %+v %v", out, err)
 	}
@@ -218,6 +241,43 @@ func TestCollectAbandonedMySQLSpares(t *testing.T) {
 	if err := admin.QueryRow(`SELECT COUNT(*) FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME IN (?,?,?,?)`, dead, mine, unrecorded, busy).Scan(&left); err != nil || left != 3 {
 		t.Fatalf("databases left = %d, %v", left, err)
 	}
+
+	// A spare and shadow that are dropped are reported even when their record cannot be retired.
+	late := db.SanitizeDBName(target.Base, "warm_ffff")
+	lateShadow := envfile.ShadowName(late)
+	create(t, admin, "`", late)
+	create(t, admin, "`", lateShadow)
+	if err := d.store.RecordWarm(ctx, target.Endpoint, target.Base, late, "1@earlier"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.store.RecordOwned(ctx, target.Endpoint, target.Base, lateShadow, ""); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := sql.Open("sqlite", d.store.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	keepRecords(t, raw)
+	out, err := d.collectDatabases(ctx, DBGCRequest{}, true)
+	want = []string{late, lateShadow}
+	slices.Sort(want)
+	slices.Sort(out.Removed)
+	if err != nil || !slices.Equal(out.Removed, want) || !slices.ContainsFunc(out.Skipped, func(s DBSkip) bool { return s.Name == late }) {
+		t.Fatalf("record kept = %+v, %v", out, err)
+	}
+}
+
+// keepRecords makes state.db refuse to retire a database's record.
+func keepRecords(t *testing.T, raw *sql.DB) {
+	t.Helper()
+	if _, err := raw.Exec(`CREATE TRIGGER keep_owned BEFORE DELETE ON db_owned BEGIN SELECT RAISE(FAIL, 'state is locked'); END`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func skippedBase(out DBGCResult, target state.DBTarget) bool {
+	return slices.ContainsFunc(out.Skipped, func(s DBSkip) bool { return s.Name == target.Base })
 }
 
 // Intent (database collection): a leased worktree's template stays through hydrate and db reset, and is
