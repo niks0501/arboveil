@@ -98,6 +98,34 @@
     "questions": {
       "type": ["array", "null"],
       "items": { "$ref": "#/$defs/question" }
+    },
+    "compose": {
+      "description": "Present when the repository root has a Compose file. Static, advisory: recognized backing services and settings two copies of the stack would collide on.",
+      "type": "object", "additionalProperties": false,
+      "required": ["file", "services", "warnings"],
+      "properties": {
+        "file": { "type": "string" },
+        "services": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["name", "kind"],
+            "properties": { "name": { "type": "string" }, "kind": { "type": "string" } }
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["rule", "target", "message"],
+            "properties": {
+              "rule": { "enum": ["container_name", "host_port", "volume_name", "network_host", "meilisearch_memory"] },
+              "target": { "type": "string" },
+              "message": { "type": "string" }
+            }
+          }
+        }
+      }
     }
   },
   "$defs": {

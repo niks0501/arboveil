@@ -281,6 +281,34 @@ After an upgrade, stop an older daemon with `arboveil daemon stop`; requests tha
 
 Set `redis_isolate = false` for projects that do not use Redis.
 
+## Compose stacks and shared services
+
+These need a release newer than v0.2.2. Arboveil does not run or override Compose stacks per worktree.
+
+**Lints.** `inspect --json` and `doctor --parallel` read the Compose file at the repository root (`compose.yaml`, `compose.yml`, `docker-compose.yaml` or `docker-compose.yml`, the first found). They list recognized backing services and warn about a fixed `container_name`, a hardcoded host port, a fixed volume `name`, `network_mode: host` and a Meilisearch service with no memory cap. The check is static and reads that one file: override files, `include` and `extends` are not followed.
+
+**Project name.** With a Compose file, or a `COMPOSE_PROJECT_NAME` already in an env file, a linked worktree gets `COMPOSE_PROJECT_NAME=<project>_av_<slug>`, so its own `docker compose` calls cannot touch another checkout's containers or volumes. Arboveil never stops or removes them; run `docker compose down` in the worktree before `wt rm` if you started a stack there. To keep one name everywhere, add it to `[env] share`.
+
+**One shared stack.** Name the backing services every worktree should use together:
+
+```toml
+[shared_services.postgres]
+ready = "tcp://127.0.0.1:5432"            # or http://127.0.0.1:7700/health
+start_cmd = "docker compose up -d pgsql"  # optional; runs in the main checkout
+```
+
+`hydrate`, `up`, `exec` and `wt new` probe each one. When one does not answer, its `start_cmd` runs once in the main checkout, however many worktrees are waiting, and setup waits up to a minute for the probe. Without a `start_cmd`, or if it fails, setup stops with `SHARED_SERVICE_NOT_READY`. Arboveil never stops a shared service. `start_cmd` is a project command from `arboveil.toml`, so review it like a hook. In a worktree, `docker compose exec` against the shared stack needs `-p <main project name>`.
+
+**Local sidecars.** With `storage_isolate = true`, a linked worktree's env files are renamed as follows. Nothing is contacted or deleted.
+
+| When | A worktree gets |
+| --- | --- |
+| Every S3 endpoint variable set is on this computer | `<bucket>-av-<slug>` for `AWS_BUCKET`, `S3_BUCKET`, `MINIO_BUCKET` and their common variants |
+| Every Meilisearch host set is on this computer | `av_<slug>_` appended to `SCOUT_PREFIX` or `MEILISEARCH_PREFIX` |
+| `AWS_ENDPOINT_URL` is on this computer at port 4566 (LocalStack) | A 12-digit `AWS_ACCESS_KEY_ID`, which LocalStack treats as a separate account |
+
+**Create the bucket yourself**, for example in a `post_hydrate` hook or on application start: a new name starts empty, and `clean` leaves it behind. A new LocalStack account starts without the queues or tables made in the default one. A key in `[env] share` or `suffix` is left as it is. `[env.rewrite]` can use `${SLUG_DNS}`, the worktree slug as a host label.
+
 ## Sleeping previews and fleet status
 
 Open [localhost:1355](http://localhost:1355/) to see each worktree's branch, preview state, uncommitted and ahead or behind counts, overlapping worktrees, resident memory of its running processes, a link per service, recorded 5xx answers and unread inbox messages. It links to read-only, redacted log and trace pages; like the inbox, anything on this machine can open them. Memory and Git are read only when the page is opened. The page uses no JavaScript or external assets. Refresh for a new snapshot, or send `Accept: application/json` for the route list. `status --json` and `ls --json` include `preview_state`.
@@ -366,10 +394,11 @@ Run `arboveil doctor --parallel --json` in the affected checkout before starting
 | `parallel_cwd` | Use a directory in this checkout rather than starting the service from a sibling. |
 | `parallel_migrations` | Several checkouts change one migration directory. Merge one and recreate the others' migrations on top of it. |
 | `parallel_alembic_heads` | Alembic revisions across checkouts have more than one head. Merge them or change `down_revision`. |
+| `parallel_compose_*` | Fix the setting in the Compose file, or share one stack. See [Compose stacks](#compose-stacks-and-shared-services). |
 
 Older binaries may silently ignore the flag. Look for `parallel_config`: absent means unsupported or unknown, `warn` means diagnosis unavailable, and `ok` means only that the static review ran. Check the rest of the report separately. Intentional sharing can trigger warnings. Opaque scripts (including those reading `process.env.PORT`), shell expansion, regex probes and filesystem links remain unverified. No result proves isolation or authorizes bypass.
 
-The port and directory checks read only settings already loaded. The migration checks also ask Git which files each checkout changed and read Alembic revision files in those migration directories. None of them starts services, probes endpoints, writes files or applies fixes. Normal doctor still runs, including local tool, network and configured database probes and a temporary linked write. A passing run can reset open project breakers even with warnings. Existing failures still exit 1.
+The port and directory checks read only settings already loaded, and the Compose checks read only the root Compose file. The migration checks also ask Git which files each checkout changed and read Alembic revision files in those migration directories. None of them starts services, probes endpoints, writes files or applies fixes. Normal doctor still runs, including local tool, network and configured database probes and a temporary linked write. A passing run can reset open project breakers even with warnings. Existing failures still exit 1.
 
 ### Shared proxy settings
 

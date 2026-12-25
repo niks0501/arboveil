@@ -47,6 +47,7 @@ type Hydration struct {
 	Deps              *deps.ProvisionResult      `json:"deps"`
 	EnvFiles          []*envfile.RewriteResult   `json:"env_files"`
 	CopiedFiles       []envfile.CopiedFile       `json:"copied_files"`
+	SharedServices    []SharedStatus             `json:"shared_services,omitempty"`
 	DurationMS        int64                      `json:"duration_ms"`
 	MergedEnv         map[string]string          `json:"merged_env"`
 	BrowserProfileDir string                     `json:"browser_profile_dir"`
@@ -73,6 +74,11 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		return nil, fmt.Errorf("read main environment: %w", err)
 	}
 	proxyPort := d.meta.ProxyPort
+	// Before anything connects: the Redis lease, the database and hooks may all need them.
+	shared, err := d.ensureShared(ctx, wt, cfg, callerEnv, mainEnv)
+	if err != nil {
+		return nil, err
+	}
 	rec, err := d.register(ctx, wt, cfg, mainEnv)
 	if err != nil {
 		return nil, err
@@ -275,6 +281,7 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		EnvFiles:      envResults,
 		CopiedFiles:   copied,
 
+		SharedServices:    shared,
 		MergedEnv:         wtEnv,
 		BrowserProfileDir: profile,
 	}, nil

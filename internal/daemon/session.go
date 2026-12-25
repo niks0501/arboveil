@@ -97,6 +97,10 @@ func watchInputs(wt *gitwt.Info, cfg *config.Config) *fileinput.Snapshot {
 			inputs.Watch(p + ".example")
 			inputs.Watch(p + ".template")
 		}
+		// The first Compose file gives the worktree its own project name, so absent ones are watched too.
+		for _, name := range config.ComposeFileNames {
+			inputs.Watch(filepath.Join(root, name))
+		}
 		for _, f := range cfg.Deps.Lockfiles {
 			inputs.Watch(filepath.Join(root, f))
 		}
@@ -178,6 +182,16 @@ func (d *Daemon) handleHydrate(w http.ResponseWriter, r *http.Request) {
 		s.forgetHydration()
 	}
 	h := s.cached
+	// A reused setup skips provisioning, but the shared stack may have stopped since.
+	var shared []SharedStatus
+	if len(req.Config.SharedServices) > 0 && s.valid(req) {
+		var e error
+		mainEnv := envfile.Load(req.Worktree.MainRepoPath, req.Config.Env.Files, d.masker)
+		if shared, e = d.ensureShared(r.Context(), req.Worktree, req.Config, req.CallerEnv, mainEnv); e != nil {
+			d.failure(w, e)
+			return
+		}
+	}
 	// A shadow replaced since setup sends the request through hydration again, which refuses it.
 	if !s.valid(req) || d.checkShadow(r.Context(), h) != nil {
 		s.forgetHydration()
@@ -209,6 +223,9 @@ func (d *Daemon) handleHydrate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := *h
+	if shared != nil {
+		out.SharedServices = shared
+	}
 	out.DurationMS = time.Since(start).Milliseconds()
 	if req.TimeoutSec > 0 {
 		var e error
@@ -260,7 +277,7 @@ func Hydrate(ctx context.Context, home string, wt *gitwt.Info, cfg *config.Confi
 	defer cancel()
 	var out Hydration
 	req := hydrateRequest{Worktree: wt, Config: cfg, Path: path, HydrateOptions: opts}
-	if cfg.Database.Mode != "none" || !opts.NoHydrate && (len(cfg.Hooks.PostHydrate) > 0 || len(cfg.Deps.Paths) > 0 && cfg.Deps.Strategy != "none") {
+	if cfg.Database.Mode != "none" || !opts.NoHydrate && (cfg.HasSharedStartCmd() || len(cfg.Hooks.PostHydrate) > 0 || len(cfg.Deps.Paths) > 0 && cfg.Deps.Strategy != "none") {
 		req.CallerEnv = os.Environ()
 	}
 	if opts.NoHydrate {

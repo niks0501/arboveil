@@ -1,0 +1,20 @@
+{
+  "id": "shared-services",
+  "category": "Added",
+  "title": "One shared backing stack for all worktrees",
+  "impact": "An opt-in [shared_services.<name>] table is probed before setup, and its optional start_cmd runs once in the main checkout when the probe does not answer.",
+  "example": "Set ready = \"tcp://127.0.0.1:5432\" and start_cmd = \"docker compose up -d pgsql\" under [shared_services.postgres].",
+  "guide": "reference/",
+  "review": {
+    "limits": "Nothing stops a shared service. A service with no start_cmd that does not answer stops setup.",
+    "guideExemption": "The repository README documents the change; the shipped guides cover earlier binaries until the first edition with it."
+  },
+  "paths": [
+    "internal/config/config.go",
+    "internal/config/shared_test.go",
+    "internal/daemon/",
+    "internal/aperr/",
+    "internal/cli/runtime.go",
+    "docs/schemas/hydrate.schema.json"
+  ]
+}

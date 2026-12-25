@@ -24,7 +24,7 @@ func (r *Runner) cmdInspect(args []string) error {
 	}
 	startup := onboarding.StartupStatus(wt, r.HomeDir)
 	if r.JSONOut {
-		r.emitJSON(map[string]any{
+		payload := map[string]any{
 			"ok":                 true,
 			"project":            rep.Project,
 			"repo_root":          rep.RepoRoot,
@@ -42,7 +42,11 @@ func (r *Runner) cmdInspect(args []string) error {
 			"suggested_database": rep.SuggestedDatabase,
 			"suggested_services": rep.SuggestedServices,
 			"questions":          rep.Questions,
-		})
+		}
+		if rep.Compose != nil {
+			payload["compose"] = rep.Compose
+		}
+		r.emitJSON(payload)
 		return nil
 	}
 	fmt.Fprintf(r.Stdout, "Project: %s (%s)\n", rep.Project, rep.RepoRoot)
@@ -55,6 +59,11 @@ func (r *Runner) cmdInspect(args []string) error {
 	}
 	if len(rep.LiveKeyWarnings) > 0 {
 		fmt.Fprintf(r.Stdout, "Live-key warnings: %d\n", len(rep.LiveKeyWarnings))
+	}
+	if rep.Compose != nil {
+		for _, w := range rep.Compose.Warnings {
+			fmt.Fprintf(r.Stdout, "%s %s: %s\n", rep.Compose.File, w.Target, w.Message)
+		}
 	}
 	return nil
 }

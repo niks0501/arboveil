@@ -60,7 +60,7 @@ func (r *Runner) cmdHydrate(ctx context.Context, args []string) error {
 		return err
 	}
 	if r.JSONOut {
-		r.emitJSON(map[string]any{
+		payload := map[string]any{
 			"ok":                  true,
 			"project":             out.Config.Project,
 			"worktree":            out.Worktree,
@@ -78,7 +78,11 @@ func (r *Runner) cmdHydrate(ctx context.Context, args []string) error {
 			"env_files":           out.EnvFiles,
 			"copied_files":        out.CopiedFiles,
 			"duration_ms":         out.DurationMS,
-		})
+		}
+		if len(out.SharedServices) > 0 {
+			payload["shared_services"] = out.SharedServices
+		}
+		r.emitJSON(payload)
 		return nil
 	}
 	fmt.Fprintf(r.Stdout, "Hydrated %s (%dms)\n", out.Worktree.Slug, out.DurationMS)

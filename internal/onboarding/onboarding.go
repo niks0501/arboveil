@@ -58,6 +58,7 @@ type InspectReport struct {
 	SuggestedDatabase string                          `json:"suggested_database"`
 	SuggestedServices map[string]config.ServiceConfig `json:"suggested_services"`
 	Questions         []Question                      `json:"questions"`
+	Compose           *ComposeReport                  `json:"compose,omitempty"`
 	// databaseKey is the variable Init isolates when the spec names none.
 	databaseKey string
 }
@@ -132,6 +133,9 @@ func Inspect(repoRoot string, masker *redact.Masker) (*InspectReport, error) {
 		SuggestedServices: map[string]config.ServiceConfig{},
 		Questions:         []Question{},
 	}
+
+	// An unreadable Compose file is left to Compose to report; doctor --parallel names it.
+	report.Compose, _ = LintCompose(repoRoot)
 
 	stackSet := map[string]bool{}
 	pmSet := map[string]bool{}
