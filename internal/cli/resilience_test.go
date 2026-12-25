@@ -376,7 +376,6 @@ func TestAutoBreakerLifecycle(t *testing.T) {
 
 // Intent: ARBO-42 Part 1 item 7 - fallback classification keeps real safety-guard codes strictly fallback_safe=false
 // and real daemon/integration drift codes fallback_safe=true and breaker-eligible.
-// ARBO-161 database isolation: a database that cannot be shown to be the worktree's own also stops.
 func TestFallbackClassification(t *testing.T) {
 	mustStop := []string{
 		"LIVE_KEY_BLOCKED",
