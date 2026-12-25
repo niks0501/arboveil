@@ -16,7 +16,8 @@
         "messages": {
           "type": ["array", "null"],
           "items": { "$ref": "#/$defs/inboxMessage" }
-        }
+        },
+        "timed_out": { "type": "boolean" }
       }
     },
     {

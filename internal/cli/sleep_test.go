@@ -146,7 +146,7 @@ app.listen(+process.env.PORT,'127.0.0.1',()=>fs.appendFileSync('starts',process.
 		t.Fatalf("expected orders error: %d", failed.StatusCode)
 	}
 	asleep()
-	traces, e := client.Trace(ctx, s.wt, true, 1)
+	traces, _, e := client.Trace(ctx, s.wt, true, 1, daemon.Filter{})
 	if e != nil || len(traces) != 1 || !strings.Contains(strings.Join(traces[0].StderrLines, " "), "orders ledger unavailable") {
 		t.Fatalf("sleep lost error diagnostics: %v %v", traces, e)
 	}

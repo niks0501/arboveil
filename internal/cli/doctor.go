@@ -289,6 +289,7 @@ func (r *Runner) cmdDoctor(ctx context.Context, args []string) error {
 		}
 		if arg == "--parallel" {
 			checks = append(checks, parallelChecks(cfg, verifiedRoot)...)
+			checks = append(checks, migrationChecks(ctx, verifiedRoot)...)
 			break
 		}
 	}

@@ -58,6 +58,7 @@ type Runner struct {
 	IsTTY       bool
 	Masker      *redact.Masker
 	JSONOut     bool
+	Compact     bool
 	Cwd         string
 	HomeDir     string
 	CfgPath     string
@@ -238,8 +239,8 @@ func (r *Runner) Run(args []string) int {
 	return 0
 }
 
-// extractGlobalFlags pulls --json, --cwd, --home, --config whether placed before or after the subcommand,
-// stopping before `--` so `arboveil exec -- <cmd>` never swallows child flags.
+// extractGlobalFlags pulls --json, --compact, --cwd, --home, --config whether placed before or after the
+// subcommand, stopping before `--` so `arboveil exec -- <cmd>` never swallows child flags.
 func (r *Runner) extractGlobalFlags(args []string) (string, []string, error) {
 	var sub string
 	var rest []string
@@ -274,6 +275,9 @@ func (r *Runner) extractGlobalFlags(args []string) (string, []string, error) {
 				return "", nil, aperr.New("INVALID_FLAG", "--expect-env requires a variable name", "arboveil --expect-env <VAR> ...")
 			}
 			r.expectEnv = name
+		// `exec sh -c ...` needs no `--`, so a -c or --compact after exec's command is the command's own.
+		case (a == "--compact" || a == "-c") && !(sub == "exec" && execCommandStarted(rest)):
+			r.JSONOut, r.Compact = true, true
 		case a == "--cwd":
 			if i+1 >= len(args) {
 				return "", nil, aperr.New("INVALID_FLAG", "--cwd requires a path argument", "arboveil --cwd <path> ...")
@@ -345,7 +349,11 @@ func (r *Runner) checkGuards() error {
 }
 
 func (r *Runner) emitJSON(v any) {
-	b, err := r.Masker.MarshalIndentedJSON(v)
+	marshal := r.Masker.MarshalIndentedJSON
+	if r.Compact {
+		marshal = r.Masker.MarshalCompactJSON
+	}
+	b, err := marshal(v)
 	if err != nil {
 		fmt.Fprintf(r.Stdout, "{\"ok\":false,\"code\":\"JSON_ENCODE_ERROR\",\"reason\":%q}\n", err.Error())
 		return
@@ -427,13 +435,20 @@ Commands:
                          Remove unused database templates and abandoned staging databases
   down                   Stop supervised services for this worktree
   exec -- <cmd>          Run a command with this worktree's isolated environment
-  logs [service]         Show scoped stdout/stderr logs for this worktree
+  logs [service]         Show scoped stdout/stderr logs, kept after a stop until the next healthy start
+                         --tail N, --stderr, --summary (counts and last error per service)
   trace [--errors]       Show Proxy Flight Recorder requests and correlated 5xx stderr
+                         --limit N, --status 404,5xx
   inbox [--clear]        Show captured local SMTP emails and HTTP webhooks
+                         logs, trace and inbox filter with --since 5m|<time> and --grep <regexp>;
+                         logs and trace take --service, trace and inbox take --path.
+                         --wait 30s returns at the first match, or after at most 60s
   db reset               Restore this worktree's database from the golden template
   ls [--all] [--refresh] List active worktrees, origins, services, DBs, and git status
+                         --summary (short rows), --overlaps (files other worktrees also changed)
   doctor [--parallel]    Validate config, proxy, NTFS/CoW safety, live keys, and hooks
-                         --parallel adds advisory service port and working directory checks
+                         --parallel adds advisory service port, working directory and
+                         migration checks
   bypass on|off|status   Manage local gitignored bypass (--project|--global, --reason)
   clean                  Stop services, drop ephemeral DB, safely unlink junctions & lease
   clean --merged [--dry-run]
@@ -444,6 +459,7 @@ Commands:
 
 Global flags:
   --json                 Emit pure schema-valid JSON on stdout; logs go to stderr
+  --compact, -c          The same JSON on one line (implies --json)
   --cwd <path>           Run as if invoked in <path>
   --home <path>          Override state directory (default: ~/.arboveil or $ARBOVEIL_HOME)
                          For skill, override the user home unless --user-home is given

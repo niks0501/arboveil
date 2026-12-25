@@ -20,11 +20,24 @@ import (
 	"github.com/niks0501/arboveil/internal/supervisor"
 )
 
+// Overlap is another checkout of the same repository that changed some of the
+// same files. It is advice: the changes need not conflict.
+type Overlap struct {
+	Slug   string   `json:"slug"`
+	Branch string   `json:"branch"`
+	Files  int      `json:"files"`
+	Paths  []string `json:"paths,omitempty"`
+}
 type Item struct {
 	PreviewState string `json:"preview_state"`
 	state.WorktreeRecord
 	Dirty             bool                       `json:"dirty"`
 	Merged            bool                       `json:"merged"`
+	Ahead             int                        `json:"ahead"`
+	Behind            int                        `json:"behind"`
+	Base              string                     `json:"base,omitempty"`
+	Overlaps          []Overlap                  `json:"overlaps,omitempty"`
+	files             []string
 	Checked           time.Time                  `json:"git_checked_at,omitzero"`
 	Services          []supervisor.ServiceStatus `json:"services"`
 	BrowserProfileDir string                     `json:"browser_profile_dir"`
@@ -40,6 +53,7 @@ type Fleet struct {
 type Query struct {
 	Project, Path string
 	Refresh       bool
+	Overlaps      bool // name the overlapping paths, not only count them
 }
 
 func Worktrees(ctx context.Context, home string, port int, q Query) (Fleet, error) {
@@ -96,6 +110,7 @@ func (d *Daemon) handleWorktrees(w http.ResponseWriter, r *http.Request) {
 			wg.Go(func() { background[i] = d.checkGit(r.Context(), &out.Worktrees[i], q.Refresh) })
 		}
 		wg.Wait()
+		findOverlaps(out.Worktrees, q.Overlaps)
 	}
 	writeJSON(w, 200, out)
 	if q.Path == "" && !q.Refresh {
@@ -122,10 +137,51 @@ func (d *Daemon) handleWorktrees(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// findOverlaps compares the changed files of checkouts of one repository.
+func findOverlaps(items []Item, paths bool) {
+	for i := range items {
+		mine := make(map[string]bool, len(items[i].files))
+		for _, f := range items[i].files {
+			mine[f] = true
+		}
+		for j, other := range items {
+			if i == j || other.MainRepoPath != items[i].MainRepoPath {
+				continue
+			}
+			var shared []string
+			for _, f := range other.files {
+				if mine[f] {
+					shared = append(shared, f)
+				}
+			}
+			if len(shared) == 0 {
+				continue
+			}
+			o := Overlap{Slug: other.Slug, Branch: other.Branch, Files: len(shared)}
+			if paths {
+				o.Paths = shared
+			}
+			items[i].Overlaps = append(items[i].Overlaps, o)
+		}
+	}
+}
+
+// gitState is what the last Git check of a checkout found.
+type gitState struct {
+	gitwt.Changes
+	merged bool
+	base   string
+}
+
+func (s gitState) apply(it *Item, at time.Time) {
+	it.Dirty, it.Merged, it.Checked = s.Dirty, s.merged, at
+	it.Ahead, it.Behind, it.Base, it.files = s.Ahead, s.Behind, s.base, s.Files
+}
+
 type gitSnapshot struct {
 	sync.Mutex
 	at               time.Time
-	dirty, merged    bool
+	state            gitState
 	branch           string
 	checking         chan struct{}
 	cancelBackground context.CancelFunc
@@ -141,7 +197,7 @@ func (d *Daemon) checkGit(ctx context.Context, it *Item, refresh bool) func() {
 		checking := snap.checking
 		if !refresh {
 			if snap.branch == it.Branch {
-				it.Dirty, it.Merged, it.Checked = snap.dirty, snap.merged, snap.at
+				snap.state.apply(it, snap.at)
 			}
 			if checking == nil && (it.Checked.IsZero() || time.Since(it.Checked) > time.Second) {
 				snap.checking = make(chan struct{})
@@ -167,7 +223,8 @@ func (d *Daemon) checkGit(ctx context.Context, it *Item, refresh bool) func() {
 		if checking == nil {
 			snap.checking = make(chan struct{})
 			snap.Unlock()
-			it.Dirty, it.Merged, it.Checked = snap.update(ctx, *it, true)
+			state, at := snap.update(ctx, *it, true)
+			state.apply(it, at)
 			return nil
 		}
 		if snap.cancelBackground != nil {
@@ -182,28 +239,32 @@ func (d *Daemon) checkGit(ctx context.Context, it *Item, refresh bool) func() {
 	}
 }
 
-func (snap *gitSnapshot) update(ctx context.Context, it Item, parallel bool) (bool, bool, time.Time) {
-	var dirty, merged bool
-	var dirtyErr error
-	if parallel {
-		var wg sync.WaitGroup
-		wg.Go(func() { dirty, dirtyErr = gitwt.IsDirty(ctx, it.WorktreePath) })
-		merged = gitwt.IsBranchMerged(ctx, it.MainRepoPath, it.Branch)
-		wg.Wait()
-	} else {
-		dirty, dirtyErr = gitwt.IsDirty(ctx, it.WorktreePath)
-		merged = gitwt.IsBranchMerged(ctx, it.MainRepoPath, it.Branch)
+func (snap *gitSnapshot) update(ctx context.Context, it Item, parallel bool) (gitState, time.Time) {
+	var state gitState
+	var err error
+	if !gitwt.PathEqual(it.WorktreePath, it.MainRepoPath) {
+		state.base = gitwt.BaseBranch(it.MainRepoPath)
 	}
+	read := func() { state.Changes, err = gitwt.ReadChanges(ctx, it.WorktreePath, state.base) }
+	var wg sync.WaitGroup
+	if parallel {
+		wg.Go(read)
+	} else {
+		read()
+	}
+	merged := gitwt.IsBranchMerged(ctx, it.MainRepoPath, it.Branch)
+	wg.Wait()
+	state.merged = merged
 	snap.Lock()
 	defer snap.Unlock()
 	close(snap.checking)
 	snap.checking = nil
 	snap.cancelBackground = nil
-	if ctx.Err() != nil || dirtyErr != nil {
-		return false, false, time.Time{}
+	if ctx.Err() != nil || err != nil {
+		return gitState{}, time.Time{}
 	}
-	snap.dirty, snap.merged, snap.branch, snap.at = dirty, merged, it.Branch, time.Now()
-	return dirty, merged, snap.at
+	snap.state, snap.branch, snap.at = state, it.Branch, time.Now()
+	return state, snap.at
 }
 
 func Collect(ctx context.Context, home string, port, keep int) ([]string, error) {
@@ -331,6 +392,7 @@ func (d *Daemon) removeLease(ctx context.Context, wt state.WorktreeRecord, orpha
 	if e = d.supMgr.StopWorktree(wt.WorktreePath); e != nil {
 		return out, e
 	}
+	d.supMgr.Forget(wt.WorktreePath)
 	d.proxySrv.RemoveWorktree(wt.WorktreePath)
 	d.sinkMgr.UnbindSMTP(wt.WorktreePath)
 	kept, e := d.drop(ctx, wt)

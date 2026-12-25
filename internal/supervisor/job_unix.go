@@ -250,3 +250,18 @@ func IsPIDAlive(pid int) bool {
 	}
 	return syscall.Kill(pid, 0) == nil
 }
+
+// groupOwners maps each live job's process groups to its worktree.
+func groupOwners(jobs map[string]*WorktreeJob) map[int]string {
+	owner := map[int]string{}
+	for key, job := range jobs {
+		job.mu.Lock()
+		if !job.closed {
+			for _, pgid := range job.pgids {
+				owner[pgid] = key
+			}
+		}
+		job.mu.Unlock()
+	}
+	return owner
+}

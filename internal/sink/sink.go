@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/niks0501/arboveil/internal/notify"
 	"github.com/niks0501/arboveil/internal/redact"
 )
 
@@ -48,6 +49,7 @@ type Manager struct {
 	mu           sync.Mutex
 	inboxes      map[string]*worktreeInbox // worktreeKey -> inbox
 	masker       *redact.Masker
+	changed      notify.Hub
 }
 
 // NewManager creates a new side-effect sink manager.
@@ -161,17 +163,42 @@ func (m *Manager) Close() {
 	}
 }
 
+// Changed is closed when a message of the worktree is next captured.
+func (m *Manager) Changed(worktreeKey string) <-chan struct{} {
+	return m.changed.Changed(worktreeKey)
+}
+
 // ReadMessages marks the returned snapshot read without deleting it.
 func (m *Manager) ReadMessages(worktreeKey string) []Message {
+	msgs, through := m.Messages(worktreeKey)
+	m.MarkRead(worktreeKey, through)
+	return msgs
+}
+
+// MarkRead marks read what Messages returned up to through.
+func (m *Manager) MarkRead(worktreeKey string, through int64) {
 	m.mu.Lock()
 	ib, ok := m.inboxes[worktreeKey]
 	m.mu.Unlock()
 	if !ok {
-		return []Message{}
+		return
 	}
 	ib.mu.Lock()
 	defer ib.mu.Unlock()
-	ib.readThrough = ib.seq
+	ib.readThrough = max(ib.readThrough, through)
+}
+
+// Messages returns the captured messages newest first, leaving them unread, with
+// the mark that reading them would reach.
+func (m *Manager) Messages(worktreeKey string) ([]Message, int64) {
+	m.mu.Lock()
+	ib, ok := m.inboxes[worktreeKey]
+	m.mu.Unlock()
+	if !ok {
+		return []Message{}, 0
+	}
+	ib.mu.Lock()
+	defer ib.mu.Unlock()
 	out := make([]Message, len(ib.messages))
 	for i := range ib.messages {
 		msg := ib.messages[i]
@@ -180,7 +207,7 @@ func (m *Manager) ReadMessages(worktreeKey string) []Message {
 		}
 		out[len(ib.messages)-1-i] = msg
 	}
-	return out
+	return out, ib.seq
 }
 
 // Clear removes all captured messages for worktreeKey while keeping its SMTP listener open.
@@ -245,6 +272,7 @@ func (m *Manager) appendMessage(worktreeKey string, msg Message) bool {
 	} else {
 		ib.messages = append(ib.messages, msg)
 	}
+	m.changed.Notify(worktreeKey)
 	return true
 }
 

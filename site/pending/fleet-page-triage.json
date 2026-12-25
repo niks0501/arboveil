@@ -1,0 +1,22 @@
+{
+  "id": "fleet-page-triage",
+  "category": "Added",
+  "title": "Triage on the fleet page",
+  "impact": "The localhost fleet page shows each worktree's Git state, service links, server errors, unread messages and memory, with read-only log and trace views.",
+  "example": "Open the proxy's localhost address after arboveil up.",
+  "guide": "reference/",
+  "review": {
+    "limits": "The page does not refresh itself and shows no CPU use. Log and trace views, redacted, open to anything on the same machine.",
+    "guideExemption": "The repository README documents this; the shipped guides and catalog cover earlier binaries until the first edition with this change."
+  },
+  "paths": [
+    "internal/proxy/fleet.go",
+    "internal/proxy/fleet.html",
+    "internal/daemon/fleetpage.go",
+    "internal/supervisor/supervisor.go",
+    "internal/supervisor/job_unix.go",
+    "internal/supervisor/memory_darwin.go",
+    "internal/supervisor/memory_linux.go",
+    "internal/supervisor/memory_windows.go"
+  ]
+}

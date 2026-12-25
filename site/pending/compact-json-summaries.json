@@ -1,0 +1,21 @@
+{
+  "id": "compact-json-summaries",
+  "category": "Added",
+  "title": "Compact JSON and short summaries",
+  "impact": "--compact or -c prints the same redacted JSON on one line, and ls and logs accept --summary for short rows and per-service counts.",
+  "example": "arboveil ls --summary --compact",
+  "guide": "reference/",
+  "review": {
+    "limits": "After exec's command, -c and --compact belong to that command.",
+    "guideExemption": "The repository README documents this; the shipped guides and catalog cover earlier binaries until the first edition with this change."
+  },
+  "paths": [
+    "README.md",
+    "internal/redact/",
+    "internal/cli/cli.go",
+    "internal/cli/exec.go",
+    "internal/cli/compact_flag_test.go",
+    "docs/schemas/logs.schema.json",
+    "docs/schemas/ls.schema.json"
+  ]
+}

@@ -22,10 +22,23 @@ import (
 	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/config"
 	"github.com/niks0501/arboveil/internal/envfile"
+	"github.com/niks0501/arboveil/internal/notify"
 	"github.com/niks0501/arboveil/internal/redact"
 )
 
 const maxLogLinesPerService = 1000
+
+// What is kept of a service after its session ends, so that 15 stopped
+// worktrees cost little memory.
+const (
+	maxPostMortemLines     = 200
+	maxPostMortemLineBytes = 2048
+)
+
+var errorLine = regexp.MustCompile(`(?i)\b(\w*error|\w*exception|panic|fatal|traceback|unhandled)\b`)
+
+// LooksLikeError reports whether a line reads as one reporting a failure.
+func LooksLikeError(line string) bool { return errorLine.MatchString(line) }
 
 // DetachedEnv tells a daemon that it was launched to run on its own.
 const DetachedEnv = "ARBOVEIL_DAEMON_DETACHED"
@@ -54,27 +67,58 @@ type LogLine struct {
 	Stream    string    `json:"stream"` // "stdout" | "stderr"
 	Service   string    `json:"service"`
 	Line      string    `json:"line"`
+	// Exited marks a line of a process that no longer runs.
+	Exited bool `json:"exited_session,omitempty"`
 }
 
 type logRing struct {
-	mu    sync.RWMutex
-	lines []LogLine
+	mu      sync.RWMutex
+	lines   []LogLine
+	retired bool
+	added   func()
+}
+
+// retire shrinks the ring to its post-mortem size. It stays writable, because
+// the pipes of a stopped process may still be draining.
+func (r *logRing) retire() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.retired = true
+	kept := slices.Clone(r.lines[max(0, len(r.lines)-maxPostMortemLines):])
+	for i := range kept {
+		kept[i].Line = clipLine(kept[i].Line)
+	}
+	r.lines = kept
+}
+
+func clipLine(s string) string {
+	if len(s) <= maxPostMortemLineBytes {
+		return s
+	}
+	return strings.ToValidUTF8(s[:maxPostMortemLineBytes], "") + "..."
 }
 
 func (r *logRing) append(ll LogLine) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if len(r.lines) >= maxLogLinesPerService {
+	limit := maxLogLinesPerService
+	if r.retired {
+		limit, ll.Line = maxPostMortemLines, clipLine(ll.Line)
+	}
+	if len(r.lines) >= limit {
 		r.lines = append(r.lines[1:], ll)
 	} else {
 		r.lines = append(r.lines, ll)
+	}
+	r.mu.Unlock()
+	if r.added != nil {
+		r.added()
 	}
 }
 
 func (r *logRing) tail(n int, stderrOnly bool) []LogLine {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	var filtered []LogLine
+	filtered := make([]LogLine, 0, len(r.lines))
 	for _, l := range r.lines {
 		if stderrOnly && l.Stream != "stderr" {
 			continue
@@ -87,17 +131,24 @@ func (r *logRing) tail(n int, stderrOnly bool) []LogLine {
 	return filtered
 }
 
+// stderrWindow is what stderr said in the window. A service that reports its
+// errors on stdout instead gives those lines, marked as such.
 func (r *logRing) stderrWindow(from, to time.Time) []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	var out []string
+	var out, stdout []string
 	for _, l := range r.lines {
-		if l.Stream != "stderr" {
+		if l.Timestamp.Before(from) || l.Timestamp.After(to) {
 			continue
 		}
-		if !l.Timestamp.Before(from) && !l.Timestamp.After(to) {
+		if l.Stream == "stderr" {
 			out = append(out, l.Line)
+		} else if LooksLikeError(l.Line) {
+			stdout = append(stdout, "[stdout] "+l.Line)
 		}
+	}
+	if len(out) == 0 {
+		return stdout
 	}
 	return out
 }
@@ -166,6 +217,10 @@ type Manager struct {
 	groups        map[string]*worktreeGroup
 	reservedPorts map[int]struct{}
 	masker        *redact.Masker
+	// past holds each stopped service's last lines, by worktree and service,
+	// until a healthy start or a clean.
+	past    map[string]map[string]*logRing
+	changed notify.Hub
 }
 
 // NewManager creates a process supervisor manager.
@@ -177,7 +232,20 @@ func NewManager(masker *redact.Masker) *Manager {
 		groups:        make(map[string]*worktreeGroup),
 		reservedPorts: make(map[int]struct{}),
 		masker:        masker,
+		past:          make(map[string]map[string]*logRing),
 	}
+}
+
+// Changed is closed when a service of the worktree next writes a line.
+func (m *Manager) Changed(worktreeKey string) <-chan struct{} {
+	return m.changed.Changed(worktreeKey)
+}
+
+// Forget drops what is kept of a worktree's ended sessions.
+func (m *Manager) Forget(worktreeKey string) {
+	m.mu.Lock()
+	delete(m.past, worktreeKey)
+	m.mu.Unlock()
 }
 
 // allocateEphemeralPort asks the OS for an unused loopback port right before process launch,
@@ -326,6 +394,7 @@ func (m *Manager) startStack(ctx context.Context, opts StartOptions, order []str
 			return nil, retryable, first
 		}
 	}
+	m.Forget(opts.WorktreeKey)
 	return m.ServiceStatuses(opts.WorktreeKey), false, nil
 }
 
@@ -457,7 +526,7 @@ func (m *Manager) launchAndProbe(
 			fmt.Sprintf("check [services.%s].cmd in arboveil.toml", name))
 	}
 
-	ring := &logRing{}
+	ring := &logRing{added: func() { m.changed.Notify(opts.WorktreeKey) }}
 	rs := &runningService{
 		name:      name,
 		cfg:       svcCfg,
@@ -623,8 +692,13 @@ func (m *Manager) StopWorktree(worktreeKey string) error {
 	m.mu.Lock()
 	if m.groups[worktreeKey] == grp {
 		delete(m.groups, worktreeKey)
-		for _, rs := range grp.services {
+		for name, rs := range grp.services {
 			delete(m.reservedPorts, rs.port)
+			rs.logs.retire()
+			if m.past[worktreeKey] == nil {
+				m.past[worktreeKey] = make(map[string]*logRing)
+			}
+			m.past[worktreeKey][name] = rs.logs
 		}
 	}
 	m.mu.Unlock()
@@ -689,33 +763,40 @@ func (m *Manager) ServiceStatuses(worktreeKey string) []ServiceStatus {
 	return out
 }
 
-// Logs returns tail log lines for one service (or all services when service == "").
+// Logs returns tail log lines for one service (or all services when service == ""),
+// from the running stack and from what is kept of ended sessions. A tail of zero
+// returns every line held.
 func (m *Manager) Logs(worktreeKey, service string, tail int, stderrOnly bool) []LogLine {
+	type source struct {
+		ring *logRing
+		proc *managedProcess // nil once stopped
+	}
+	sources := map[string]source{}
 	m.mu.Lock()
-	grp, ok := m.groups[worktreeKey]
-	if !ok || grp == nil {
-		m.mu.Unlock()
-		return []LogLine{}
+	for name, ring := range m.past[worktreeKey] {
+		sources[name] = source{ring: ring}
 	}
-	if service != "" {
-		rs, exists := grp.services[service]
-		m.mu.Unlock()
-		if !exists {
-			return []LogLine{}
+	if grp := m.groups[worktreeKey]; grp != nil {
+		for name, rs := range grp.services {
+			sources[name] = source{ring: rs.logs, proc: rs.proc}
 		}
-		return rs.logs.tail(tail, stderrOnly)
-	}
-	snapshot := make([]*runningService, 0, len(grp.services))
-	for _, rs := range grp.services {
-		snapshot = append(snapshot, rs)
 	}
 	m.mu.Unlock()
 
-	var all []LogLine
-	for _, rs := range snapshot {
-		all = append(all, rs.logs.tail(tail, stderrOnly)...)
+	all := []LogLine{}
+	for name, s := range sources {
+		if service != "" && name != service {
+			continue
+		}
+		lines := s.ring.tail(tail, stderrOnly)
+		if s.proc == nil || hasExited(s.proc) {
+			for i := range lines {
+				lines[i].Exited = true
+			}
+		}
+		all = append(all, lines...)
 	}
-	sort.Slice(all, func(i, j int) bool {
+	sort.SliceStable(all, func(i, j int) bool {
 		return all[i].Timestamp.Before(all[j].Timestamp)
 	})
 	if tail > 0 && len(all) > tail {
@@ -727,16 +808,15 @@ func (m *Manager) Logs(worktreeKey, service string, tail int, stderrOnly bool) [
 // StderrWindow implements proxy.StderrProvider for Flight Recorder 5xx correlation.
 func (m *Manager) StderrWindow(worktreeKey, service string, from, to time.Time) []string {
 	m.mu.Lock()
-	grp, ok := m.groups[worktreeKey]
-	var rs *runningService
-	if ok && grp != nil {
-		rs = grp.services[service]
+	ring := m.past[worktreeKey][service]
+	if grp := m.groups[worktreeKey]; grp != nil && grp.services[service] != nil {
+		ring = grp.services[service].logs
 	}
 	m.mu.Unlock()
-	if rs == nil {
+	if ring == nil {
 		return nil
 	}
-	return rs.logs.stderrWindow(from, to)
+	return ring.stderrWindow(from, to)
 }
 
 // RunningWorktreeCount returns how many worktrees currently have supervised process groups.
@@ -756,6 +836,15 @@ func (m *Manager) RunningWorktreeCount() int {
 		}
 	}
 	return n
+}
+
+func hasExited(proc *managedProcess) bool {
+	select {
+	case <-proc.Done():
+		return true
+	default:
+		return false
+	}
 }
 
 func processExitCode(proc *managedProcess) int {
@@ -860,4 +949,16 @@ func primaryHMRService(cfg *config.Config) string {
 		}
 	}
 	return primary
+}
+
+// Memory reads the resident memory of each running worktree's process tree. It
+// is asked for, never sampled.
+func (m *Manager) Memory() map[string]uint64 {
+	m.mu.Lock()
+	jobs := make(map[string]*WorktreeJob, len(m.groups))
+	for key, grp := range m.groups {
+		jobs[key] = grp.job
+	}
+	m.mu.Unlock()
+	return jobsMemory(jobs)
 }
