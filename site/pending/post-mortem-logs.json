@@ -1,0 +1,17 @@
+{
+  "id": "post-mortem-logs",
+  "category": "Added",
+  "title": "Logs kept after a service stops",
+  "impact": "Each service's last 200 log lines stay readable after down, a restart or idle sleep until the next healthy start, and a 5xx with no stderr shows stdout error lines.",
+  "example": "Run arboveil down, then arboveil logs --summary.",
+  "guide": "reference/",
+  "review": {
+    "limits": "Kept lines live in the daemon's memory and are lost when the daemon stops. Long lines are clipped. Error lines on stdout are recognised by common words only.",
+    "guideExemption": "The repository README documents this; the shipped guides and catalog cover earlier binaries until the first edition with this change."
+  },
+  "paths": [
+    "internal/supervisor/supervisor.go",
+    "internal/supervisor/postmortem_test.go",
+    "docs/schemas/logs.schema.json"
+  ]
+}

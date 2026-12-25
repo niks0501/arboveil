@@ -240,7 +240,7 @@ func (d *Daemon) failure(w http.ResponseWriter, e error) {
 // A refused connection is safe to replay; a lost response after provisioning is not.
 func request(ctx context.Context, home string, port int, path string, payload, output any) error {
 	// A dead older daemon leaves its file behind, so only a current one is dialed unchecked.
-	if meta, e := ReadMeta(home); e == nil && meta.Protocol >= protocol {
+	if meta, e := ReadMeta(home); e == nil && meta.Protocol >= isolationProtocol {
 		c := &Client{meta: *meta, homeDir: home, http: &http.Client{}}
 		e = c.doJSON(ctx, http.MethodPost, path, payload, output)
 		var op *net.OpError

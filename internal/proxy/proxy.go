@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/niks0501/arboveil/internal/notify"
 	"github.com/niks0501/arboveil/internal/redact"
 	"github.com/niks0501/arboveil/internal/sink"
 )
@@ -119,6 +120,9 @@ type Server struct {
 	sinkMgr    *sink.Manager
 	stderrProv StderrProvider
 	masker     *redact.Masker
+	changed    notify.Hub
+	// fleetSource is set before serving and may be nil.
+	fleetSource FleetSource
 }
 
 // New creates a new *.localhost reverse proxy bound to port (0 assigns an ephemeral port).
@@ -290,6 +294,11 @@ func (s *Server) RemoveWorktree(worktreeKey string) {
 		delete(s.byWorktree, worktreeKey)
 	}
 	delete(s.traces, worktreeKey)
+}
+
+// Changed is closed when a request of the worktree is next recorded.
+func (s *Server) Changed(worktreeKey string) <-chan struct{} {
+	return s.changed.Changed(worktreeKey)
 }
 
 // Traces returns recorded flight-recorder entries for a worktree (newest first).
@@ -477,6 +486,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Origin:          origin,
 			CORSErrorHint:   hint,
 		})
+		s.changed.Notify(wtKey)
 	}
 }
 

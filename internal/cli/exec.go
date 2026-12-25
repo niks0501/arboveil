@@ -44,6 +44,20 @@ type execOptions struct {
 	maxOutput int
 }
 
+// execCommandStarted reports whether args, exec's words so far, already hold the
+// first word of the command, by parseExec's rule.
+func execCommandStarted(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--timeout" || a == "--service" || a == "--max-output-bytes":
+			i++
+		case !strings.HasPrefix(a, "-"):
+			return true
+		}
+	}
+	return false
+}
+
 // parseExec reads exec's own flags, which end at "--" or at the first word that
 // is not one of them.
 func parseExec(args []string) (execOptions, error) {

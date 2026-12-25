@@ -2,10 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/logs.schema.json",
   "title": "arboveil logs --json",
-  "description": "JSON output of `arboveil logs [service] --json`.",
+  "description": "JSON output of `arboveil logs [service] --json`: the matching lines, or with `--summary` one entry per service.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["ok", "worktree", "service", "lines"],
+  "required": ["ok", "worktree", "service"],
+  "oneOf": [
+    { "required": ["lines"], "not": { "anyOf": [{ "required": ["summary"] }, { "required": ["services"] }] } },
+    { "required": ["summary", "services"], "not": { "required": ["lines"] } }
+  ],
   "properties": {
     "ok": { "type": "boolean", "const": true },
     "worktree": { "type": "string" },
@@ -13,7 +17,13 @@
     "lines": {
       "type": ["array", "null"],
       "items": { "$ref": "#/$defs/logLine" }
-    }
+    },
+    "summary": { "type": "boolean", "const": true },
+    "services": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/serviceSummary" }
+    },
+    "timed_out": { "type": "boolean", "description": "Present with --wait: whether it ended without a match." }
   },
   "$defs": {
     "logLine": {
@@ -24,7 +34,22 @@
         "timestamp": { "type": "string" },
         "stream": { "type": "string", "enum": ["stdout", "stderr"] },
         "service": { "type": "string" },
-        "line": { "type": "string" }
+        "line": { "type": "string" },
+        "exited_session": { "type": "boolean", "const": true, "description": "The process that wrote the line no longer runs." }
+      }
+    },
+    "serviceSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["service", "lines", "stderr_lines", "error_lines", "last_line"],
+      "properties": {
+        "service": { "type": "string" },
+        "lines": { "type": "integer", "minimum": 0 },
+        "stderr_lines": { "type": "integer", "minimum": 0 },
+        "error_lines": { "type": "integer", "minimum": 0 },
+        "last_line": { "type": "string" },
+        "last_error": { "type": "string" },
+        "exited_session": { "type": "boolean", "const": true }
       }
     }
   }

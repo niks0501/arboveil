@@ -15,7 +15,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,7 +33,14 @@ import (
 )
 
 // protocol rises when an older daemon would carry out a request wrongly.
-const protocol = 2
+// isolationProtocol is the oldest that isolates databases and Redis as this
+// version does; queryProtocol the oldest that filters and waits, where an older
+// one ignores both and answers with everything at once.
+const (
+	isolationProtocol = 2
+	queryProtocol     = 3
+	protocol          = queryProtocol
+)
 
 // Meta is written to <ARBOVEIL_HOME>/daemon.json so CLI invocations locate and authenticate to the running daemon.
 type Meta struct {
@@ -224,6 +230,7 @@ func Start(opts Options) (*Daemon, error) {
 	}
 
 	sinkMgr.BeginCapture = d.beginActivity
+	proxySrv.SetFleetSource(d)
 	mux := http.NewServeMux()
 	mux.HandleFunc(holdPath, d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		release, ok := d.pinRequest(w, r)
@@ -603,39 +610,6 @@ func (d *Daemon) handleClean(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, 200, out)
-}
-
-func (d *Daemon) handleLogs(w http.ResponseWriter, r *http.Request) {
-	wtKey := gitwt.NormalizePath(r.URL.Query().Get("worktree"))
-	svc := r.URL.Query().Get("service")
-	tail, _ := strconv.Atoi(r.URL.Query().Get("tail"))
-	if tail <= 0 {
-		tail = 100
-	}
-	stderrOnly := r.URL.Query().Get("stderr") == "true"
-	lines := d.supMgr.Logs(wtKey, svc, tail, stderrOnly)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "lines": lines})
-}
-
-func (d *Daemon) handleTrace(w http.ResponseWriter, r *http.Request) {
-	wtKey := gitwt.NormalizePath(r.URL.Query().Get("worktree"))
-	errorsOnly := r.URL.Query().Get("errors") == "true"
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	if limit <= 0 {
-		limit = 50
-	}
-	entries := d.proxySrv.Traces(wtKey, errorsOnly, limit)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "traces": entries})
-}
-
-func (d *Daemon) handleInbox(w http.ResponseWriter, r *http.Request) {
-	wtKey := gitwt.NormalizePath(r.URL.Query().Get("worktree"))
-	msgs := d.sinkMgr.ReadMessages(wtKey)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":        true,
-		"smtp_port": d.sinkMgr.SMTPPort(wtKey),
-		"messages":  msgs,
-	})
 }
 
 func (d *Daemon) handleInboxClear(w http.ResponseWriter, r *http.Request) {

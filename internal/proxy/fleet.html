@@ -1,20 +1,33 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Worktrees · arboveil</title>
+<title>{{with .View}}{{.Slug}} {{.Kind}}{{else}}Worktrees{{end}} · arboveil</title>
 <style>
-:root{color-scheme:light dark;--bg:#f5f7fa;--panel:white;--ink:#162739;--muted:#566678;--line:#dce3e9;--link:#006857;--sleep:#735111}
-@media(prefers-color-scheme:dark){:root{--bg:#101720;--panel:#17222e;--ink:#edf4fa;--muted:#a9bbcb;--line:#304052;--link:#64e0ba;--sleep:#f3c579}}
+:root{color-scheme:light dark;--bg:#f5f7fa;--panel:white;--ink:#162739;--muted:#566678;--line:#dce3e9;--link:#006857;--sleep:#735111;--bad:#a32d2d}
+@media(prefers-color-scheme:dark){:root{--bg:#101720;--panel:#17222e;--ink:#edf4fa;--muted:#a9bbcb;--line:#304052;--link:#64e0ba;--sleep:#f3c579;--bad:#ff9b9b}}
 *{box-sizing:border-box}body{margin:0 auto;padding:6vh 5vw;max-width:1040px;color:var(--ink);background:var(--bg);font:15px/1.5 system-ui,sans-serif}
-header,li{display:flex;align-items:center;gap:16px}header{justify-content:space-between;font-weight:650;color:var(--link)}code,small,p,.stopped{color:var(--muted)}code{font:13px monospace}h1{font-size:26px;letter-spacing:-.03em;margin:24px 0 14px}ul{padding:0;list-style:none;background:var(--panel);border:1px solid var(--line);border-radius:12px}li{padding:16px 20px}li+li{border-top:1px solid var(--line)}li>*{overflow-wrap:anywhere;min-width:0}li div{flex:2}small{display:block;font-size:13px}li span{flex:1}strong{font-size:13px;min-width:88px;text-transform:capitalize}strong:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:8px}a,.running{color:var(--link)}a{text-underline-offset:3px}.sleeping,.waking{color:var(--sleep)}p{font-size:14px}
-@media(max-width:580px){li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px}li span{grid-row:2}li a:last-child{text-align:right}}
+header{display:flex;justify-content:space-between;align-items:center;gap:16px;font-weight:650;color:var(--link)}code,small,p,.stopped,.quiet{color:var(--muted)}code,pre{font:13px/1.6 monospace}h1{font-size:26px;letter-spacing:-.03em;margin:24px 0 14px;overflow-wrap:anywhere}
+ul{padding:0;list-style:none;background:var(--panel);border:1px solid var(--line);border-radius:12px}li{padding:14px 20px}li+li{border-top:1px solid var(--line)}
+.row{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;overflow-wrap:anywhere;min-width:0}.row+.row{margin-top:6px;font-size:14px}.grow{flex:1;min-width:0}small{display:block;font-size:13px}
+strong{font-size:13px;min-width:88px;text-transform:capitalize}strong:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:8px}a,.running{color:var(--link)}a{text-underline-offset:3px}.sleeping,.waking,.dirty{color:var(--sleep)}.bad,a.bad{color:var(--bad);font-weight:650}p{font-size:14px}
+pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.body{margin-top:4px;color:var(--muted)}
+@media(max-width:580px){body{padding:24px 16px}li{padding:14px}}
 </style></head><body>
 <header>arboveil <code>localhost:{{.Port}}</code></header>
-<main><h1>Worktrees · {{len .Routes}}</h1>
+<main>{{with .View}}<p><a href="/">All worktrees</a></p><h1>{{.Project}}/{{.Slug}} {{.Kind}}</h1>
+{{if eq .Kind "trace"}}{{if .Traces}}<ul>{{range .Traces}}
+<li><div class="row"><b{{if ge .Status 500}} class="bad"{{end}}>{{.Status}}</b><code class="grow">{{.Method}} {{.Path}}</code><span class="quiet">{{.Service}} · {{.LatencyMS}} ms</span></div>
+{{if .ResponseSnippet}}<pre class="body">{{.ResponseSnippet}}</pre>{{end}}{{range .StderrLines}}<pre class="body bad">{{.}}</pre>{{end}}</li>{{end}}
+</ul><p>Newest first. Secrets are redacted.</p>{{else}}<p>No requests recorded.</p>{{end}}
+{{else}}{{if .Lines}}<ul><li>{{range .Lines}}<pre><span class="quiet">{{.Time.Local.Format "15:04:05"}} {{.Service}}{{if .Exited}} (ended){{end}} |</span> <span{{if eq .Stream "stderr"}} class="bad"{{end}}>{{.Line}}</span></pre>{{end}}</li></ul>
+<p>The last lines of each service, oldest first. Secrets are redacted. Red lines came from stderr.</p>{{else}}<p>No output held.</p>{{end}}{{end}}
+{{else}}<h1>Worktrees · {{len .Routes}}</h1>
 {{if .Routes}}<ul>{{range .Routes}}
-<li><div><small>{{.Project}}</small>{{if eq .State "stopped"}}<b>{{.Slug}}</b>{{else}}<a href="{{.Origin}}"><b>{{.Slug}}</b></a>{{end}}</div>
-<span>{{if .Services}}{{join .Services ", "}}{{else}}—{{end}}</span>
-<strong class="{{.State}}">{{.State}}</strong><a href="{{.Inbox}}">Inbox</a></li>
-{{end}}</ul><p>Open a sleeping worktree to wake it. Use <code>arboveil up</code> to start a stopped one.</p>
-{{else}}<p>No registered worktrees. Run <code>arboveil up</code> in a checkout to start a preview.</p>{{end}}
+<li><div class="row"><div class="grow"><small>{{.Project}}{{with .Info}}{{if .Branch}} · {{.Branch}}{{end}}{{end}}</small>{{if eq .State "stopped"}}<b>{{.Slug}}</b>{{else}}<a href="{{.Origin}}"><b>{{.Slug}}</b></a>{{end}}</div>
+{{with .Info}}{{if .Memory}}<span class="quiet">{{mib .Memory}}</span>{{end}}{{end}}<strong class="{{.State}}">{{.State}}</strong></div>
+<div class="row">{{with .Info}}{{if .GitKnown}}{{if .Dirty}}<span class="dirty">uncommitted changes</span>{{else}}<span class="quiet">committed</span>{{end}}{{if .HasBase}}<span class="quiet">{{.Ahead}} ahead, {{.Behind}} behind</span>{{end}}{{if .Overlaps}}<span class="dirty">same files as {{range $i, $s := .Overlaps}}{{if $i}}, {{end}}{{$s}}{{end}}</span>{{end}}{{else}}<span class="quiet">Git not read yet</span>{{end}}{{end}}</div>
+<div class="row"><span class="grow">{{range $i, $s := .Links}}{{if $i}} · {{end}}<a href="{{$s.Origin}}">{{$s.Name}}</a>{{else}}<span class="quiet">no services</span>{{end}}</span>
+{{if .ServerErr}}<a class="bad" href="{{.Trace}}">{{.ServerErr}} 5xx</a>{{end}}<a href="{{.Logs}}">Logs</a><a href="{{.Trace}}">Trace</a><a href="{{.Inbox}}">Inbox{{with .Info}}{{if .Unread}} <b>({{.Unread}} unread)</b>{{end}}{{end}}</a></div></li>
+{{end}}</ul><p>Open a sleeping worktree to wake it. Use <code>arboveil up</code> to start a stopped one. Reload to read Git and memory again.</p>
+{{else}}<p>No registered worktrees. Run <code>arboveil up</code> in a checkout to start a preview.</p>{{end}}{{end}}
 </main></body></html>

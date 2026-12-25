@@ -1,0 +1,20 @@
+{
+  "id": "sibling-overlaps",
+  "category": "Added",
+  "title": "Ahead, behind and shared files across worktrees",
+  "impact": "ls reports commits ahead and behind and the sibling worktrees that changed the same files, and doctor --parallel warns about migrations made side by side.",
+  "example": "arboveil ls --overlaps",
+  "guide": "reference/",
+  "review": {
+    "limits": "A shared file is advice, not a predicted conflict. At most 500 changed paths per worktree are compared.",
+    "guideExemption": "The repository README documents this; the shipped guides and catalog cover earlier binaries until the first edition with this change."
+  },
+  "paths": [
+    "internal/gitwt/",
+    "internal/daemon/fleet.go",
+    "internal/cli/fleet.go",
+    "internal/cli/doctor.go",
+    "internal/cli/doctor_migrations.go",
+    "docs/schemas/ls.schema.json"
+  ]
+}

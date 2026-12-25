@@ -182,7 +182,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, payload any, o
 	// An older daemon ignores newer isolation settings and still reports success.
 	switch path {
 	case "/hydrate", "/hydrate/env", "/worktree/clean", "/db/reset", "/db/gc", "/redis/flush":
-		if c.meta.Protocol < protocol {
+		if c.meta.Protocol < isolationProtocol {
 			return aperr.New("DAEMON_OUTDATED", "the running daemon is from an older arboveil and would skip this version's database and Redis isolation", "arboveil daemon stop --json, then run the command again")
 		}
 	}
@@ -251,8 +251,23 @@ func Clean(ctx context.Context, home string, port int, path string) (CleanResult
 	return out, err
 }
 
-// Logs fetches scoped stdout/stderr log lines for a worktree.
-func (c *Client) Logs(ctx context.Context, worktreePath, service string, tail int, stderrOnly bool) ([]supervisor.LogLine, error) {
+// query asks one of the daemon's filtered reads, leaving it time to wait.
+func (c *Client) query(ctx context.Context, path string, q url.Values, f Filter, out any) error {
+	f.encode(q)
+	if (f.narrows() || f.Wait > 0) && c.meta.Protocol < queryProtocol {
+		return aperr.New("DAEMON_OUTDATED", "the running daemon is from an older arboveil and would ignore these filters", "arboveil daemon stop --json, then run the command again")
+	}
+	if f.Wait > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, min(f.Wait, MaxWait)+defaultRPCTimeout)
+		defer cancel()
+	}
+	return c.doJSON(ctx, http.MethodGet, path+"?"+q.Encode(), nil, out)
+}
+
+// Logs fetches the tail of a worktree's service logs; timedOut reports that a
+// wait ended with no match.
+func (c *Client) Logs(ctx context.Context, worktreePath, service string, tail int, stderrOnly bool, f Filter) (lines []supervisor.LogLine, timedOut bool, _ error) {
 	q := url.Values{}
 	q.Set("worktree", worktreePath)
 	if service != "" {
@@ -265,17 +280,15 @@ func (c *Client) Logs(ctx context.Context, worktreePath, service string, tail in
 		q.Set("stderr", "true")
 	}
 	var resp struct {
-		OK    bool                 `json:"ok"`
-		Lines []supervisor.LogLine `json:"lines"`
+		Lines    []supervisor.LogLine `json:"lines"`
+		TimedOut bool                 `json:"timed_out"`
 	}
-	if err := c.doJSON(ctx, http.MethodGet, "/worktree/logs?"+q.Encode(), nil, &resp); err != nil {
-		return nil, err
-	}
-	return resp.Lines, nil
+	err := c.query(ctx, "/worktree/logs", q, f, &resp)
+	return resp.Lines, resp.TimedOut, err
 }
 
 // Trace fetches Flight Recorder entries for a worktree.
-func (c *Client) Trace(ctx context.Context, worktreePath string, errorsOnly bool, limit int) ([]proxy.TraceEntry, error) {
+func (c *Client) Trace(ctx context.Context, worktreePath string, errorsOnly bool, limit int, f Filter) (entries []proxy.TraceEntry, timedOut bool, _ error) {
 	q := url.Values{}
 	q.Set("worktree", worktreePath)
 	if errorsOnly {
@@ -284,29 +297,28 @@ func (c *Client) Trace(ctx context.Context, worktreePath string, errorsOnly bool
 	if limit > 0 {
 		q.Set("limit", strconv.Itoa(limit))
 	}
+	if f.Service != "" {
+		q.Set("service", f.Service)
+	}
 	var resp struct {
-		OK     bool               `json:"ok"`
-		Traces []proxy.TraceEntry `json:"traces"`
+		Traces   []proxy.TraceEntry `json:"traces"`
+		TimedOut bool               `json:"timed_out"`
 	}
-	if err := c.doJSON(ctx, http.MethodGet, "/worktree/trace?"+q.Encode(), nil, &resp); err != nil {
-		return nil, err
-	}
-	return resp.Traces, nil
+	err := c.query(ctx, "/worktree/trace", q, f, &resp)
+	return resp.Traces, resp.TimedOut, err
 }
 
 // Inbox fetches captured SMTP emails and HTTP webhooks for a worktree.
-func (c *Client) Inbox(ctx context.Context, worktreePath string) (int, []sink.Message, error) {
+func (c *Client) Inbox(ctx context.Context, worktreePath string, f Filter) (smtpPort int, msgs []sink.Message, timedOut bool, _ error) {
 	q := url.Values{}
 	q.Set("worktree", worktreePath)
 	var resp struct {
-		OK       bool           `json:"ok"`
 		SMTPPort int            `json:"smtp_port"`
 		Messages []sink.Message `json:"messages"`
+		TimedOut bool           `json:"timed_out"`
 	}
-	if err := c.doJSON(ctx, http.MethodGet, "/worktree/inbox?"+q.Encode(), nil, &resp); err != nil {
-		return 0, nil, err
-	}
-	return resp.SMTPPort, resp.Messages, nil
+	err := c.query(ctx, "/worktree/inbox", q, f, &resp)
+	return resp.SMTPPort, resp.Messages, resp.TimedOut, err
 }
 
 // ClearInbox clears captured inbox messages for a worktree.

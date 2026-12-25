@@ -445,6 +445,15 @@ func fromHex(c byte) (byte, bool) {
 // MarshalIndentedJSON scrubs all string values and map keys BEFORE JSON escaping so secrets
 // containing <, >, &, ", or \ cannot bypass masking via JSON escape sequences.
 func (m *Masker) MarshalIndentedJSON(v any) ([]byte, error) {
+	return m.marshalJSON(v, "  ")
+}
+
+// MarshalCompactJSON is MarshalIndentedJSON on one line, for readers that pay by the byte.
+func (m *Masker) MarshalCompactJSON(v any) ([]byte, error) {
+	return m.marshalJSON(v, "")
+}
+
+func (m *Masker) marshalJSON(v any, indent string) ([]byte, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {
 		return nil, err
@@ -460,7 +469,7 @@ func (m *Masker) MarshalIndentedJSON(v any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
+	enc.SetIndent("", indent)
 	if err := enc.Encode(scrubbed); err != nil {
 		return nil, err
 	}

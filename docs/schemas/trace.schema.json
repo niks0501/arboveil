@@ -14,7 +14,8 @@
     "traces": {
       "type": ["array", "null"],
       "items": { "$ref": "#/$defs/traceEntry" }
-    }
+    },
+    "timed_out": { "type": "boolean" }
   },
   "$defs": {
     "traceEntry": {

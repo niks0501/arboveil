@@ -14,12 +14,9 @@ import (
 )
 
 func (r *Runner) cmdLS(ctx context.Context, args []string) error {
-	showAll := false
-	for _, a := range args {
-		if a == "--all" {
-			showAll = true
-		}
-	}
+	showAll := slices.Contains(args, "--all")
+	summary := slices.Contains(args, "--summary")
+	overlaps := slices.Contains(args, "--overlaps")
 
 	started := time.Now()
 	project := ""
@@ -36,11 +33,19 @@ func (r *Runner) cmdLS(ctx context.Context, args []string) error {
 	if e != nil {
 		return e
 	}
-	fleet, e := daemon.Worktrees(ctx, r.HomeDir, port, daemon.Query{Project: project, Refresh: slices.Contains(args, "--refresh")})
+	fleet, e := daemon.Worktrees(ctx, r.HomeDir, port, daemon.Query{Project: project, Refresh: slices.Contains(args, "--refresh"), Overlaps: overlaps})
 	if e != nil {
 		return e
 	}
 	items, reaped := fleet.Worktrees, fleet.Reaped
+	if r.JSONOut && summary {
+		rows := make([]lsSummary, len(items))
+		for i, it := range items {
+			rows[i] = summarizeItem(it)
+		}
+		r.emitJSON(map[string]any{"ok": true, "count": len(rows), "summary": true, "worktrees": rows})
+		return nil
+	}
 	if r.JSONOut {
 		r.emitJSON(map[string]any{
 			"ok":          true,
@@ -60,9 +65,49 @@ func (r *Runner) cmdLS(ctx context.Context, args []string) error {
 		if !it.Checked.IsZero() {
 			dirty = fmt.Sprint(it.Dirty)
 		}
-		fmt.Fprintf(r.Stdout, "%-24s %-16s %s  db=%s  dirty=%s\n", it.Slug, it.Branch, it.Origin, it.DBName, dirty)
+		git := ""
+		if it.Base != "" {
+			git = fmt.Sprintf("  ahead=%d  behind=%d", it.Ahead, it.Behind)
+		}
+		if n := len(it.Overlaps); n > 0 {
+			git += fmt.Sprintf("  overlaps=%d", n)
+		}
+		fmt.Fprintf(r.Stdout, "%-24s %-16s %s  db=%s  dirty=%s%s\n", it.Slug, it.Branch, it.Origin, it.DBName, dirty, git)
+		if summary {
+			continue
+		}
+		for _, o := range it.Overlaps {
+			for _, path := range o.Paths {
+				fmt.Fprintf(r.Stdout, "    also changed by %s: %s\n", o.Slug, r.Masker.Scrub(path))
+			}
+		}
 	}
 	return nil
+}
+
+// lsSummary is the part of a worktree an agent needs to choose where to look.
+type lsSummary struct {
+	Slug         string            `json:"slug"`
+	Branch       string            `json:"branch"`
+	Origin       string            `json:"origin"`
+	PreviewState string            `json:"preview_state"`
+	Dirty        *bool             `json:"dirty,omitempty"` // absent until Git has been read
+	Ahead        int               `json:"ahead"`
+	Behind       int               `json:"behind"`
+	Overlaps     int               `json:"overlaps"`
+	Services     map[string]string `json:"services"`
+}
+
+func summarizeItem(it daemon.Item) lsSummary {
+	s := lsSummary{Slug: it.Slug, Branch: it.Branch, Origin: it.Origin, PreviewState: it.PreviewState,
+		Ahead: it.Ahead, Behind: it.Behind, Overlaps: len(it.Overlaps), Services: map[string]string{}}
+	if !it.Checked.IsZero() {
+		s.Dirty = &it.Dirty
+	}
+	for _, svc := range it.Services {
+		s.Services[svc.Name] = svc.Status
+	}
+	return s
 }
 
 func (r *Runner) cmdStatus(ctx context.Context) error {

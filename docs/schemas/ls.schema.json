@@ -2,10 +2,22 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/niks0501/arboveil/blob/main/docs/schemas/ls.schema.json",
   "title": "arboveil ls --json",
-  "description": "JSON output of `arboveil ls [--all] [--refresh] --json`.",
+  "description": "JSON output of `arboveil ls [--all] [--refresh] [--overlaps] --json`, or with `--summary` a short row per worktree.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["ok", "count", "duration_ms", "worktrees", "reaped"],
+  "required": ["ok", "count", "worktrees"],
+  "oneOf": [
+    {
+      "required": ["duration_ms", "reaped"],
+      "not": { "required": ["summary"] },
+      "properties": { "worktrees": { "items": { "$ref": "#/$defs/worktreeItem" } } }
+    },
+    {
+      "required": ["summary"],
+      "not": { "anyOf": [{ "required": ["duration_ms"] }, { "required": ["reaped"] }] },
+      "properties": { "worktrees": { "items": { "$ref": "#/$defs/summaryItem" } } }
+    }
+  ],
   "properties": {
     "ok": {
       "type": "boolean",
@@ -13,10 +25,8 @@
     },
     "count": { "type": "integer", "minimum": 0 },
     "duration_ms": { "type": "number" },
-    "worktrees": {
-      "type": ["array", "null"],
-      "items": { "$ref": "#/$defs/worktreeItem" }
-    },
+    "summary": { "type": "boolean", "const": true },
+    "worktrees": { "type": ["array", "null"] },
     "reaped": {
       "type": ["array", "null"],
       "items": { "$ref": "#/$defs/reapedWorktree" }
@@ -68,6 +78,8 @@
         "updated_at",
         "dirty",
         "merged",
+        "ahead",
+        "behind",
         "services",
         "browser_profile_dir"
       ],
@@ -97,11 +109,49 @@
         "dirty": { "type": "boolean" },
         "merged": { "type": "boolean" },
         "git_checked_at": { "type": "string" },
+        "ahead": { "type": "integer", "minimum": 0, "description": "Commits not on the base branch. Meaningful once git_checked_at is present." },
+        "behind": { "type": "integer", "minimum": 0 },
+        "base": { "type": "string", "description": "Branch compared with; absent for the main checkout." },
+        "overlaps": {
+          "type": "array",
+          "description": "Advisory: other checkouts of the repository that changed some of the same files.",
+          "items": { "$ref": "#/$defs/overlap" }
+        },
         "services": {
           "type": ["array", "null"],
           "items": { "$ref": "#/$defs/serviceStatus" }
         },
         "browser_profile_dir": { "type": "string" }
+      }
+    },
+    "overlap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["slug", "branch", "files"],
+      "properties": {
+        "slug": { "type": "string" },
+        "branch": { "type": "string" },
+        "files": { "type": "integer", "minimum": 1 },
+        "paths": { "type": "array", "items": { "type": "string" }, "description": "Only with --overlaps." }
+      }
+    },
+    "summaryItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["slug", "branch", "origin", "preview_state", "ahead", "behind", "overlaps", "services"],
+      "properties": {
+        "slug": { "type": "string" },
+        "branch": { "type": "string" },
+        "origin": { "type": "string" },
+        "preview_state": { "type": "string", "enum": ["stopped", "running", "sleeping", "waking"] },
+        "dirty": { "type": "boolean", "description": "Absent until Git has been read." },
+        "ahead": { "type": "integer", "minimum": 0 },
+        "behind": { "type": "integer", "minimum": 0 },
+        "overlaps": { "type": "integer", "minimum": 0 },
+        "services": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "enum": ["running", "exited"] }
+        }
       }
     },
     "reapedWorktree": {
