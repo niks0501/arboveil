@@ -111,7 +111,7 @@ func atTerminal(t *testing.T, how session, args ...string) (*exec.Cmd, *os.File,
 		mu.Lock()
 		defer mu.Unlock()
 		// Which process is stopped or holds the terminal is what a failure turns on.
-		table, err := exec.Command("ps", "-A", "-o", "pid=,ppid=,pgid=,tpgid=,stat=,command=").Output()
+		table, err := exec.Command("ps", "-ww", "-A", "-o", "pid=,ppid=,pgid=,tpgid=,stat=,command=").Output()
 		var ours []string
 		for _, line := range strings.Split(string(table), "\n") {
 			if strings.Contains(line, worktree) || strings.Contains(line, "echo ready") {
