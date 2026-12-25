@@ -195,3 +195,13 @@ func TestPreviewLimitUnderConcurrentWakes(t *testing.T) {
 		}
 	}
 }
+
+// A start that then fails must not erase what a settling pass still owes.
+func TestPreviewLimitStartKeepsOwedEviction(t *testing.T) {
+	d := limitedDaemon(t, "1")
+	d.overLimit.Store(true)
+	d.trimPreviews(d.session(t.TempDir()), true)
+	if !d.overLimit.Load() {
+		t.Fatal("a starting pass cleared the pending eviction")
+	}
+}

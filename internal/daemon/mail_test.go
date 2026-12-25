@@ -136,6 +136,12 @@ func TestMailSinkFollowsUse(t *testing.T) {
 	if again := hydrateOK(t, d, wt, cfg, 0).SMTPPort; again != port || !listening(port) {
 		t.Fatalf("hydrate after restart took port %d, want %d listening", again, port)
 	}
+
+	cfg.Guard.MailSink = false
+	hydrateOK(t, d, wt, cfg, 0)
+	if rec, err := d.store.GetWorktree(wt.WorktreePath); err != nil || rec.SMTPPort != 0 {
+		t.Fatalf("lease after mail_sink off = %+v, %v; want no port", rec, err)
+	}
 }
 
 func TestMailSinkFollowsSleepWakeAndExec(t *testing.T) {
@@ -175,7 +181,7 @@ func TestMailSinkFollowsSleepWakeAndExec(t *testing.T) {
 	// A command keeps the sink up through a sleep.
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	hold, err := HoldExecIn(ctx, d.opts.HomeDir, wt.WorktreePath)
+	hold, err := HoldExecIn(ctx, d.opts.HomeDir, ExecMail{wt.WorktreePath, port})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,5 +215,54 @@ func TestMailSinkFollowsSleepWakeAndExec(t *testing.T) {
 	}
 	if strings.Contains(got, "secret") {
 		t.Fatal("real mail credentials reached the worktree")
+	}
+
+	// A command whose port was taken is refused, not given a sink elsewhere.
+	take := func(port int) net.Listener {
+		t.Helper()
+		ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ln
+	}
+	idlePreview(p)
+	held := take(moved)
+	refused, err := HoldExecIn(ctx, d.opts.HomeDir, ExecMail{wt.WorktreePath, moved})
+	if err == nil {
+		refused.Release()
+	}
+	if err == nil || !strings.Contains(err.Error(), "LEASE_CHANGED") {
+		t.Fatalf("hold on a taken port: %v", err)
+	}
+
+	// A hydrate moves the port of the sleeping preview, then the old one frees.
+	next := hydrateOK(t, d, wt, cfg, 0).SMTPPort
+	hold, err = HoldExecIn(ctx, d.opts.HomeDir, ExecMail{wt.WorktreePath, next})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold.Release()
+	for deadline := time.Now().Add(5 * time.Second); listening(next); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("still listening after the command ended")
+		}
+	}
+	held.Close()
+	if got := visit(); got != url(next) || worktreeEnv(t, wt)["SMTP_URL"] != url(next) {
+		t.Fatalf("woken service sees %q and the file %q, want %q", got, worktreeEnv(t, wt)["SMTP_URL"], url(next))
+	}
+
+	// A wake that fails leaves nothing listening.
+	idlePreview(p)
+	if err := os.WriteFile(filepath.Join(wt.WorktreePath, "server.js"), []byte("process.exit(1)"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	req.Host = wt.Slug + ".mail.localhost"
+	resp := httptest.NewRecorder()
+	d.proxySrv.ServeHTTP(resp, req)
+	if resp.Code == http.StatusOK || listening(next) {
+		t.Fatalf("after a failed wake: status %d, listening %v", resp.Code, listening(next))
 	}
 }

@@ -56,3 +56,27 @@ func TestIsolatePointsPresentMailSettingsAtSink(t *testing.T) {
 		}
 	}
 }
+
+// Following a moved port never writes the main checkout's file, and leaves a
+// file that names no old port alone.
+func TestRepointMailFileWritesOnlyWorktreeChanges(t *testing.T) {
+	main, linked := t.TempDir(), t.TempDir()
+	const original = "SMTP_URL=smtp://127.0.0.1:41234\n"
+	source, dest := filepath.Join(main, ".env"), filepath.Join(linked, ".env")
+	if err := os.WriteFile(source, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(source, dest); err != nil {
+		t.Fatal(err)
+	}
+	if err := RepointMailFile(main, linked, ".env", 41234, 41235); err == nil {
+		t.Fatal("wrote through a link to the main environment")
+	}
+	if raw, err := os.ReadFile(source); err != nil || string(raw) != original {
+		t.Fatalf("main environment = %q, %v", raw, err)
+	}
+	// Writing is refused on this link, so success means nothing was written.
+	if err := RepointMailFile(main, linked, ".env", 50000, 50001); err != nil {
+		t.Fatalf("unchanged file: %v", err)
+	}
+}

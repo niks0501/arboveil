@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/niks0501/arboveil/internal/aperr"
@@ -368,12 +369,19 @@ type ExecHold struct {
 
 // HoldExec opens the hold, which also keeps leases to their worktree until it ends.
 func HoldExec(ctx context.Context, home string, leases ...ExecLease) (*ExecHold, error) {
-	return HoldExecIn(ctx, home, "", leases...)
+	return HoldExecIn(ctx, home, ExecMail{}, leases...)
 }
 
-// HoldExecIn also keeps the mail sink of the worktree at mail listening while
-// the command runs; an empty path names none.
-func HoldExecIn(ctx context.Context, home, mail string, leases ...ExecLease) (*ExecHold, error) {
+// ExecMail is the sink a command's environment names; the zero value is none.
+type ExecMail struct {
+	Worktree string
+	Port     int
+}
+
+const mailPortTaken = "the worktree's mail port was taken"
+
+// HoldExecIn also keeps that sink listening while the command runs.
+func HoldExecIn(ctx context.Context, home string, mail ExecMail, leases ...ExecLease) (*ExecHold, error) {
 	meta, e := ReadMeta(home)
 	if e != nil {
 		return nil, e
@@ -384,8 +392,9 @@ func HoldExecIn(ctx context.Context, home, mail string, leases ...ExecLease) (*E
 		// The answer waits for a hydrate of the same worktree, which may migrate.
 		wait = 10 * time.Minute
 	}
-	if mail != "" {
-		query.Set("mail", mail)
+	if mail != (ExecMail{}) {
+		query.Set("mail", mail.Worktree)
+		query.Set("mail_port", strconv.Itoa(mail.Port))
 		wait = 10 * time.Minute
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -415,8 +424,12 @@ func HoldExecIn(ctx context.Context, home, mail string, leases ...ExecLease) (*E
 		return nil, e
 	}
 	if resp.StatusCode == http.StatusConflict {
+		why, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
 		resp.Body.Close()
 		cancel()
+		if strings.TrimSpace(string(why)) == mailPortTaken {
+			return nil, aperr.New("LEASE_CHANGED", mailPortTaken+" before the command could start", "run the command again")
+		}
 		return nil, aperr.New("LEASE_CHANGED", "the worktree's Redis lease changed before the command could start", "run the command again")
 	}
 	if resp.StatusCode != http.StatusOK {

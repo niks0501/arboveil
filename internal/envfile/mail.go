@@ -43,7 +43,7 @@ func RepointMail(env map[string]string, from, to int) map[string]string {
 }
 
 // RepointMailFile applies RepointMail to a worktree's env file, if it has one.
-func RepointMailFile(worktreeRoot, relPath string, from, to int) error {
+func RepointMailFile(mainRepoRoot, worktreeRoot, relPath string, from, to int) error {
 	path := filepath.Join(worktreeRoot, filepath.FromSlash(relPath))
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
@@ -54,9 +54,19 @@ func RepointMailFile(worktreeRoot, relPath string, from, to int) error {
 	}
 	doc := Parse(string(raw))
 	before := doc.Map()
+	changed := false
 	for k, v := range RepointMail(before, from, to) {
 		if v != before[k] {
 			doc.Set(k, v)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	if src, err := os.Stat(filepath.Join(mainRepoRoot, filepath.FromSlash(relPath))); err == nil {
+		if dest, e := os.Stat(path); e == nil && os.SameFile(src, dest) {
+			return fmt.Errorf("refusing to rewrite main environment through %s", path)
 		}
 	}
 	return (&fileinput.Snapshot{}).Write(path, []byte(doc.Render()), 0o600, false)

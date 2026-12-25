@@ -81,18 +81,21 @@ func (m *Manager) BindSMTP(worktreeKey string, preferred int) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("failed to bind local SMTP sink: %w", err)
 	}
-	port := ln.Addr().(*net.TCPAddr).Port
+	return m.serve(worktreeKey, ln), nil
+}
 
+// serve accepts mail for worktreeKey on ln. The caller holds m.mu.
+func (m *Manager) serve(worktreeKey string, ln net.Listener) int {
 	ib, ok := m.inboxes[worktreeKey]
 	if !ok {
 		ib = &worktreeInbox{}
 		m.inboxes[worktreeKey] = ib
 	}
 	ib.listener = ln
-	ib.port = port
+	ib.port = ln.Addr().(*net.TCPAddr).Port
 
 	go m.acceptSMTP(worktreeKey, ln)
-	return port, nil
+	return ib.port
 }
 
 // UnbindSMTP closes worktreeKey's listener and keeps its captured messages.
@@ -105,18 +108,20 @@ func (m *Manager) UnbindSMTP(worktreeKey string) {
 	}
 }
 
-// Rebind listens again on the port worktreeKey had before an unbind. It does
-// nothing for a worktree that never listened.
-func (m *Manager) Rebind(worktreeKey string) {
+// BindExact reports whether worktreeKey listens on port, binding it if nothing
+// is listening for the worktree. It never moves to another port.
+func (m *Manager) BindExact(worktreeKey string, port int) bool {
 	m.mu.Lock()
-	port := 0
-	if ib, ok := m.inboxes[worktreeKey]; ok && ib.listener == nil {
-		port = ib.port
+	defer m.mu.Unlock()
+	if ib, ok := m.inboxes[worktreeKey]; ok && ib.listener != nil {
+		return ib.port == port
 	}
-	m.mu.Unlock()
-	if port != 0 {
-		_, _ = m.BindSMTP(worktreeKey, port)
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return false
 	}
+	m.serve(worktreeKey, ln)
+	return true
 }
 
 // SMTPPort returns the port worktreeKey's listener is on, or 0 while none listens.

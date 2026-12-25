@@ -42,7 +42,13 @@ func (d *Daemon) handleExecGuard(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	if path := r.URL.Query().Get("mail"); path != "" {
-		defer d.useMail(path)()
+		port, _ := strconv.Atoi(r.URL.Query().Get("mail_port"))
+		done, ok := d.useMail(path, port)
+		if !ok {
+			http.Error(w, mailPortTaken, http.StatusConflict)
+			return
+		}
+		defer done()
 	}
 	if rc.Flush() != nil {
 		return

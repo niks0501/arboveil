@@ -222,9 +222,9 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 	if out.RedisDB > 0 {
 		leases = append(leases, daemon.ExecLease{Worktree: out.Worktree.WorktreePath, Branch: out.Worktree.Branch, Endpoint: out.RedisEndpoint, DB: out.RedisDB})
 	}
-	mail := ""
+	var mail daemon.ExecMail
 	if out.SMTPPort > 0 {
-		mail = out.Worktree.WorktreePath
+		mail = daemon.ExecMail{Worktree: out.Worktree.WorktreePath, Port: out.SMTPPort}
 	}
 	hold, err := daemon.HoldExecIn(context.WithoutCancel(ctx), r.HomeDir, mail, leases...)
 	if err != nil {

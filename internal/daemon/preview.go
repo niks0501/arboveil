@@ -88,8 +88,11 @@ func (d *Daemon) trimPreviews(current *session, starting bool) {
 		}
 		c.p.session.Unlock()
 	}
-	// Busy previews are never stopped; their last request retries.
-	d.overLimit.Store(running > d.maxPreviews)
+	// Busy previews are never stopped; their last request retries. A starting
+	// pass is not serialized, so it may raise the flag but never lower it.
+	if over := running > d.maxPreviews; over || !starting {
+		d.overLimit.Store(over)
+	}
 }
 
 // settlePreviews applies the limit once current's preview is running, for starts
@@ -278,6 +281,9 @@ func (p *preview) wake(f *wakeFlight) {
 			if f.err == nil {
 				p.h = h
 				_, _, f.err = p.d.start(p.d.gitContext, s, p.h, p.opts, true)
+			}
+			if f.err != nil {
+				p.d.unbindMail(wt.WorktreePath)
 			}
 		}
 	}

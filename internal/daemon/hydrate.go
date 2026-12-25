@@ -78,11 +78,6 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 	}
 
 	origin, inboxURL := rec.Origin, rec.InboxURL
-	// The lease keeps its port while the sink is off, so read it only when on.
-	smtpPort, mailHost := 0, ""
-	if cfg.Guard.MailSink {
-		smtpPort, mailHost = rec.SMTPPort, "127.0.0.1"
-	}
 	webhookURL := proxy.LoopbackWebhookURL(proxyPort, cfg.Project, wt.Slug)
 
 	serviceOrigins := make(map[string]string, len(cfg.Services))
@@ -169,8 +164,8 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		DBDatabase:     plannedDBEnv,
 		MainEnv:        mainEnv,
 		DBServer:       db.Server(opts),
-		MailHost:       mailHost,
-		MailPort:       smtpPort,
+		MailHost:       "127.0.0.1",
+		MailPort:       rec.SMTPPort,
 		InboxURL:       inboxURL,
 		WebhookURL:     webhookURL,
 		RedisDB:        rec.RedisDB,
@@ -259,7 +254,7 @@ func (d *Daemon) provisionTracked(ctx context.Context, wt *gitwt.Info, cfg *conf
 		Origin:        origin,
 		InboxURL:      inboxURL,
 		WebhookURL:    webhookURL,
-		SMTPPort:      smtpPort,
+		SMTPPort:      rec.SMTPPort,
 		RedisDB:       rec.RedisDB,
 		RedisMode:     rec.RedisMode,
 		RedisEndpoint: rec.RedisEndpoint,
@@ -316,8 +311,9 @@ func browserProfile(wt *gitwt.Info) string {
 }
 
 // handleHydratedEnv rebuilds a hydrated worktree's environment without
-// installing, migrating, rewriting files or running hooks. It has its own route
-// so an older daemon refuses the request instead of hydrating.
+// installing, migrating or running hooks, and rewrites files only to follow a
+// moved mail port. It has its own route so an older daemon refuses the request
+// instead of hydrating.
 func (d *Daemon) handleHydratedEnv(w http.ResponseWriter, r *http.Request) {
 	var req hydrateRequest
 	if json.NewDecoder(r.Body).Decode(&req) != nil || req.Worktree == nil || req.Config == nil {
@@ -555,7 +551,7 @@ func (d *Daemon) register(ctx context.Context, wt *gitwt.Info, cfg *config.Confi
 	inboxURL := fmt.Sprintf("http://inbox.%s.%s.localhost:%d", wt.Slug, cfg.Project, d.meta.ProxyPort)
 	d.proxySrv.RegisterWorktree(wtKey, cfg.Project, wt.Slug)
 
-	if sameLease && (smtpPort == 0 || old.SMTPPort == smtpPort) && old.Origin == origin && old.WorktreeSlot > 0 && lease.Satisfied(*old) {
+	if sameLease && old.SMTPPort == smtpPort && old.Origin == origin && old.WorktreeSlot > 0 && lease.Satisfied(*old) {
 		return old, nil
 	}
 	if sameLease {
