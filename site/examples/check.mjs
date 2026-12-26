@@ -93,7 +93,9 @@ function checkLab(runs, validate) {
 
 export function checkExamples(records = examples, runs = lab, release = baseline) {
   const schemas = readSchemas(release);
-  const ajv = new Ajv2020({ strict: true, allErrors: true });
+  // The ls and logs schemas after v0.2.2 narrow shared properties inside oneOf branches.
+  // That is valid draft 2020-12, which these two Ajv authoring lints refuse.
+  const ajv = new Ajv2020({ strict: true, strictRequired: false, strictTypes: false, allErrors: true });
   addFormats(ajv);
   const validators = new Map();
   for (const [name, schema] of schemas) {

@@ -332,8 +332,31 @@ try {
     await el('[data-run=auth-boom]:visible').waitFor();
     await context.close();
   }
+  // The approved release plan: the current release and guide pages hold at 320 and 1440 wide in both themes.
+  for (const colorScheme of ['light', 'dark']) {
+    const context = await browser.newContext({ colorScheme, reducedMotion: 'reduce' });
+    const page = await context.newPage();
+    page.on('pageerror', (e) => errors.push(e.message));
+    for (const width of [320, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const path of [
+        '', 'guides/', 'agents/', 'install/', 'reference/', 'troubleshooting/', 'limits/',
+        'whats-new/', `whats-new/${releases[0].version}/`,
+      ]) {
+        const name = `${path || 'quickstart'} at ${width} ${colorScheme}`;
+        assert((await page.goto(base + 'docs/' + path)).ok(), name);
+        await page.locator('html.enhanced').waitFor();
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0, `Sideways scroll: ${name}`);
+        if (process.env.SHOTS) {
+          const slug = path.replaceAll('/', '-') || 'quickstart-';
+          await page.screenshot({ path: join(process.env.SHOTS, `${slug}${width}-${colorScheme}.png`) });
+        }
+      }
+    }
+    await context.close();
+  }
   await checkInstall(browser, base, stable, guides[stable].installers);
-  await checkHome(browser, base);
+  await checkHome(browser, base, lab);
   await checkDesign(browser, base);
   const plain = await browser.newPage({ javaScriptEnabled: false, viewport: { width: 340, height: 760 } });
   for (const [path, selector, count] of [

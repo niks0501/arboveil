@@ -38,7 +38,7 @@ Check project, global and ARBOVEIL_DISABLE settings. Resolve the reason before r
 
 ## Capacity or missing captures
 
-Inspect `arboveil ls --json` and refresh stale Git facts before reclaiming any of v0.2's 15 Redis slots. Verify MAIL_PORT or ARBOVEIL_WEBHOOK_URL, then reproduce a single request. [History windows](../limits/#trace-window-v0-2-0) are not archives.
+Inspect `arboveil ls --json` and refresh stale Git facts before reclaiming any of v0.2's 15 Redis slots; releases newer than v0.2.2 share them per Redis server. When none can be given, `redis_mode` `auto` falls back to a key prefix and `db` refuses instead. A prefix isolates only apps that read it. Verify MAIL_PORT or ARBOVEIL_WEBHOOK_URL, then reproduce a single request. [History windows](../limits/#trace-window-v0-2-0) are not archives.
 
 ## Cleanup refused
 

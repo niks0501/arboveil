@@ -113,10 +113,17 @@ function compareReleases(delta, before, after) {
       for (const flag of a.flags) if (!flag.endsWith('=') && !b.flags.includes(flag)) set.add(`${group} ${flag}`);
     }
   }
+  // Global flags are parsed ahead of every command, though not every command acts on each, so
+  // their delta is declared under 'global'.
+  // A flag in both releases must also keep the same spellings.
+  const base = flag => flag.replace(/=.*/, '');
+  const [oldBases, newBases] = [before, after].map(release => release.flags.map(base));
+  for (const flag of after.flags) if (!flag.endsWith('=') && !oldBases.includes(flag)) added.add(`global ${flag}`);
+  for (const flag of before.flags) if (!flag.endsWith('=') && !newBases.includes(flag)) removed.add(`global ${flag}`);
+  same('prior global flags', after.flags.filter(f => oldBases.includes(base(f))), before.flags.filter(f => newBases.includes(base(f))));
   const flatten = obj => Object.entries(obj).flatMap(([group, flags]) => flags.map(f => `${group} ${f}`));
   same('added flags', flatten(delta.addedFlags), [...added]);
   same('removed flags', flatten(delta.removedFlags), [...removed]);
-  same('prior global flags', after.flags, before.flags);
   for (const key of ['global', 'error']) if (before[key] !== after[key]) changed.add(key);
   for (const name of Object.keys(before.settings)) {
     if (before.settings[name] !== after.settings[name] || before.defaults[name] !== after.defaults[name]) changed.add(name);

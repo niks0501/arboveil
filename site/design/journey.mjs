@@ -4,15 +4,22 @@
 // sideways scroll, a visible focus ring and the visitor's install method.
 import assert from 'node:assert/strict';
 
-// Typed from the recorded run, so a change to the replay has to be deliberate.
-const replay = [
-  ['auth', 'health', '200 /health', 'auth answers from its own database, auth-054d.sqlite.'],
-  ['auth', 'boom', '500 /boom', 'auth failed at server.js:68. billing still answers 200.'],
-  ['auth', 'mail', '200 /send-mail', 'auth caught “Welcome from auth-054d”. billing has no mail.'],
-  ['billing', 'health', '200 /health', 'billing answers from its own database, billing-a18e.sqlite.'],
-  ['billing', 'boom', '500 /boom', 'billing failed at server.js:68. auth still answers 200.'],
-  ['billing', 'mail', '200 /send-mail', 'billing caught “Welcome from billing-a18e”. auth has no mail.'],
-];
+// Typed from the recorded run, so a change to the replay has to be deliberate. The database names
+// come from the capture itself: a worktree's slug follows the path it was recorded at.
+const replayOf = (lab) => {
+  const name = (branch) =>
+    lab.find((run) => run.branch === branch && run.scene === 'health')[branch].status.database.name;
+  const [auth, billing] = [name('auth'), name('billing')];
+  const slug = (database) => database.replace(/\.sqlite$/, '');
+  return [
+    ['auth', 'health', '200 /health', `auth answers from its own database, ${auth}.`],
+    ['auth', 'boom', '500 /boom', 'auth failed at server.js:68. billing still answers 200.'],
+    ['auth', 'mail', '200 /send-mail', `auth caught “Welcome from ${slug(auth)}”. billing has no mail.`],
+    ['billing', 'health', '200 /health', `billing answers from its own database, ${billing}.`],
+    ['billing', 'boom', '500 /boom', 'billing failed at server.js:68. auth still answers 200.'],
+    ['billing', 'mail', '200 /send-mail', `billing caught “Welcome from ${slug(billing)}”. auth has no mail.`],
+  ];
+};
 const widths = [1920, 1440, 1000, 768, 480, 390, 340, 320];
 const agents = {
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36': 'Windows',
@@ -42,7 +49,8 @@ async function assertSeparated(page, label) {
   assert.deepEqual(await opacities(page, '#separate .steps3 li'), ['1', '1', '1'], `${label}: all three captions show`);
 }
 
-export async function checkHome(browser, base) {
+export async function checkHome(browser, base, lab) {
+  const replay = replayOf(lab);
   {
     const { context, page } = await visit(browser, base, { viewport: { width: 1280, height: 860 } });
     for (const [branch, scene, response, sentence] of replay) {

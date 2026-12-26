@@ -27,6 +27,6 @@ In the first edition with content checks, remove “Use fresh dependencies after
 
 ## Comparison and coverage
 
-`delta` holds reference differences between consecutive tags, not counts of release changes or a historical guide.
+`delta` holds reference differences between consecutive tags, not counts of release changes or a historical guide. Flags added to or removed from the shared parser are listed under `global`. Every command accepts them, but not all act on them: the checkout guards are not checked for help, version or skill.
 
-The extractor targets the syntax in these two releases, not arbitrary Go. Review new parser forms, flag semantics, defaults, helper and runtime changes manually before adding a pin. Example checks cover the simple command arguments and TOML literal forms used here, not execution or a full TOML parse. The site build owns guide links and result examples; the Go schema tests cover real CLI output.
+The extractor targets the syntax in the reviewed releases, including the helpers that parse `exec`, `gc --db` and the read filters, not arbitrary Go. Review new parser forms, flag semantics, defaults, helper and runtime changes manually before adding a pin. Example checks cover the simple command arguments and TOML literal forms used here, not execution or a full TOML parse. The site build owns guide links and result examples; the Go schema tests cover real CLI output.
