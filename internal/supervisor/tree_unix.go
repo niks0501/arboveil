@@ -684,17 +684,32 @@ func stopTrees(trees []*members) (left []*members, err error) {
 			return append(left, busy...), errors.Join(append(errs, errors.New("processes kept running"))...)
 		}
 		if trees = busy; len(busy) > 0 {
-			errs = append(errs, stopProcesses(found, func() []process { return findAll(busy) }))
+			errs = append(errs, stopProcesses(found, busy))
 		}
 	}
 	return left, errors.Join(errs...)
 }
 
-// waitEnded polls for at most limit while any of procs is alive.
-func waitEnded(procs []process, limit time.Duration) {
-	for deadline := time.Now().Add(limit); slices.ContainsFunc(procs, process.alive) && time.Now().Before(deadline); {
+// waitEnded polls for at most limit while any of procs is alive or anything
+// still runs in groups.
+func waitEnded(procs []process, groups []int, limit time.Duration) {
+	running := func() bool {
+		return slices.ContainsFunc(procs, process.alive) || slices.ContainsFunc(groups, groupRuns)
+	}
+	for deadline := time.Now().Add(limit); running() && time.Now().Before(deadline); {
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// groupRuns reports a process still running in the group. The probe alone also
+// counts one that has ended and awaits its parent. A failed listing is left for
+// the next pass to report.
+func groupRuns(group int) bool {
+	if errors.Is(probing(group), syscall.ESRCH) {
+		return false
+	}
+	all, err := listing()
+	return err == nil && slices.ContainsFunc(all, func(p procInfo) bool { return p.pgid == group })
 }
 
 // findAll is the members of every tree now. What it cannot tell is left for the
@@ -713,10 +728,10 @@ func findAll(trees []*members) []process {
 }
 
 // stopProcesses checks each identity before each signal, as a number freed in
-// the meantime may already belong to another process. again is asked for the
-// members while the resistant ones still live: what they started during the grace
+// the meantime may already belong to another process. The members are found
+// again while the resistant ones still live: what they started during the grace
 // cannot be shown to be theirs once they are killed.
-func stopProcesses(procs []process, again func() []process) error {
+func stopProcesses(procs []process, trees []*members) error {
 	var errs []error
 	signalAll := func(sig syscall.Signal) {
 		for _, p := range procs {
@@ -733,10 +748,24 @@ func stopProcesses(procs []process, again func() []process) error {
 		}
 	}
 	signalAll(syscall.SIGTERM)
-	waitEnded(procs, 2*time.Second)
-	procs = append(procs, again()...)
+	waitEnded(procs, nil, 2*time.Second)
+	procs = append(procs, findAll(trees)...)
+	// A member can fork after that listing. Signalling the group reaches the
+	// child, and must come first, while a member still shows the group is ours.
+	var groups []int
+	for _, m := range trees {
+		m.mu.Lock()
+		// Our own group would take us with it. A refusal is left to signalAll and
+		// the next pass, which report whatever still runs.
+		if m.group != syscall.Getpgrp() {
+			if sent, _ := m.send(syscall.SIGKILL); sent {
+				groups = append(groups, m.group)
+			}
+		}
+		m.mu.Unlock()
+	}
 	signalAll(syscall.SIGKILL)
-	waitEnded(procs, time.Second)
+	waitEnded(procs, groups, time.Second)
 	return errors.Join(errs...)
 }
 
