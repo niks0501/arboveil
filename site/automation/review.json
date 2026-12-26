@@ -655,7 +655,7 @@
       ]
     },
     "v0.3.0": {
-      "sha": "baa4d3ffd2186e32d690ef73e3b9f48dac7455ec",
+      "sha": "0923f92e400092d3af342bdea51546886e58297c",
       "previous": "v0.2.2",
       "commits": [
         {
@@ -1071,6 +1071,26 @@
               ]
             }
           ]
+        },
+        {
+          "sha": "a916fa2033501bb71464794a65f434be6120c114",
+          "pr": 92,
+          "changes": [{ "id": "late-fork-stop" }]
+        },
+        {
+          "sha": "54d02517fc4b981708fc9ae1b6787a8eae200108",
+          "pr": 93,
+          "changes": [{ "id": "release-review-lock-030" }]
+        },
+        {
+          "sha": "0e09f2bee32a46706e2901e39c7096b67d367f1d",
+          "pr": 94,
+          "changes": [{ "id": "preview-limit-late-check" }]
+        },
+        {
+          "sha": "0923f92e400092d3af342bdea51546886e58297c",
+          "pr": 95,
+          "changes": [{ "id": "edition-v0-3-0-refresh" }]
         }
       ],
       "feature": [
@@ -1219,7 +1239,11 @@
         "* fix(env): switch off TLS mail settings in worktrees using the mail sink by @niks0501 in https://github.com/niks0501/arboveil/pull/88",
         "* fix(cli): sync v0.3 output schemas, compact exec and agent guide by @niks0501 in https://github.com/niks0501/arboveil/pull/89",
         "* docs(site): group release notes by category within each version by @niks0501 in https://github.com/niks0501/arboveil/pull/90",
-        "* docs(site): prepare the v0.3.0 guide and release notes by @niks0501 in https://github.com/niks0501/arboveil/pull/91"
+        "* docs(site): prepare the v0.3.0 guide and release notes by @niks0501 in https://github.com/niks0501/arboveil/pull/91",
+        "* fix(supervisor): kill what an orphan forks as it is being stopped by @niks0501 in https://github.com/niks0501/arboveil/pull/92",
+        "* chore(release): record the v0.3.0 review lock by @niks0501 in https://github.com/niks0501/arboveil/pull/93",
+        "* fix(daemon): keep a late settle pass from sleeping the latest used preview by @niks0501 in https://github.com/niks0501/arboveil/pull/94",
+        "* docs(site): add the late fixes to the v0.3.0 release notes by @niks0501 in https://github.com/niks0501/arboveil/pull/95"
       ]
     }
   },
