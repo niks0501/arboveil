@@ -1,0 +1,13 @@
+{
+  "id": "late-fork-stop",
+  "category": "Fixed",
+  "title": "Stopping a command also ends a process forked at the last moment",
+  "impact": "On macOS and Linux, a process that a command or orphaned service starts just before it is killed no longer survives the stop, which could also report that the process group was not signalled.",
+  "example": "Stop a command whose shell ignores SIGTERM and keeps starting short-lived processes; none of them remain afterwards.",
+  "guide": "troubleshooting/",
+  "review": {
+    "limits": "Covers processes still in the command's process group. A group is signalled only while a member shows that it belongs to the command, and never when it is the caller's own group.",
+    "guideExemption": "Stopping works as documented; no command, setting or guide step changes."
+  },
+  "paths": ["internal/supervisor/"]
+}
