@@ -9255,7 +9255,7 @@
         "impact": "Runtime behavior is unchanged. The public Scoop and Homebrew manifests now name the v0.2.2 archives, and their checksums match the v0.2.2 SHA256SUMS. npm already answered 200 at 0.2.2 for all seven packages. Installs at 0.2.2 through Scoop or Homebrew are not yet tested.",
         "example": "Run scoop install arboveil or brew install niks0501/arboveil/arboveil, then arboveil --version. Confirm the output names 0.2.2 before relying on it.",
         "guide": "install/",
-        "note": "This check dates from the v0.2.2 release. A current install names a newer version."
+        "note": "This check dates from the v0.2.2 release. The version a current install names depends on what its package feed offers."
       },
       {
         "id": "journey-search-reload-022",
@@ -9280,7 +9280,7 @@
         "impact": "Install evidence for Scoop and Homebrew now names Arboveil 0.2.2 and the platforms that passed the native install check: Windows x64, Ubuntu x64 and macOS ARM64. Runtime behavior is unchanged.",
         "example": "Run arboveil --version after installing from Scoop or Homebrew and confirm it names 0.2.2.",
         "guide": "install/",
-        "note": "This check dates from the v0.2.2 release. A current install names a newer version."
+        "note": "This check dates from the v0.2.2 release. The version a current install names depends on what its package feed offers."
       },
       {
         "id": "short-install-commands",
