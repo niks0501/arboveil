@@ -1,9 +1,9 @@
 ---
 import { commitment } from '../limits/index.mjs';
 import { mono } from './names.mjs';
-import { repo, stable as latest, releases, limits, fixes, pins, slug, topics } from './model.mjs';
+import { repo, stable as latest, releases, limits, fixes, pins, slug, topics, guides, base } from './model.mjs';
 const { stable, edition } = Astro.props;
-const { delta, commands, changed } = edition;
+const { commands } = edition;
 const { topic, docs } = Astro.props;
 const register = topic === 'limits/',
   version = topic.split('/')[1];
@@ -13,6 +13,24 @@ const options = register
   : shown.flatMap((r) => r.entries.map((e) => e.category));
 const archive = docs + 'whats-new/',
   ref = docs + 'reference/';
+// A release page compares that release, whichever manual it is read in. v0.1.0 has no manual and no
+// predecessor, so it has nothing to compare.
+const compared = version || stable;
+const comparison = version ? guides[version] : edition;
+const comparedRef = compared === stable ? ref : base + compared + '/docs/reference/';
+// Breaking and security notes come ahead of routine changes.
+const order = [
+  'Breaking', 'Security', 'Removed', 'Deprecated', 'Added', 'Changed',
+  'Fixed', 'Performance', 'Packaging', 'Documentation', 'Testing', 'Maintenance',
+];
+const groups = (release) =>
+  [...new Set(release.entries.map((e) => e.category))]
+    .sort((a, b) => order.indexOf(a) - order.indexOf(b))
+    .map((category) => ({
+      category,
+      id: release.version + '-group-' + slug(category),
+      entries: release.entries.filter((e) => e.category === category),
+    }));
 const fixFor = (l) => fixes.find((f) => f.key === l.key);
 const fixedEntry = (l) =>
   releases.find((r) => r.version === l.fixed)?.entries.find((e) => e.commits.includes(fixFor(l)?.commit));
@@ -87,7 +105,7 @@ const affected = {
       <p>
         Full guides begin at v0.2.0. See the{' '}
         <a href={`${repo}/blob/${r.sha}/README.md`}>original README</a> and the{' '}
-        <a href={archive + r.version + '/#comparison'}>comparison</a>.
+        <a href={archive + 'v0.2.0/#comparison'}>comparison</a>.
       </p>
     )}
     {register ? (
@@ -139,10 +157,13 @@ const affected = {
     ) : (
       <>
         <p>
-          {r.date} · {r.entries.length} changes ·{' '}
-          {[...new Set(r.entries.map((e) => e.category))]
-            .map((cat) => `${r.entries.filter((e) => e.category === cat).length} ${cat.toLowerCase()}`)
-            .join(' · ')}
+          {r.date} · {r.entries.length} changes
+          {groups(r).map((g) => (
+            <>
+              {' · '}
+              <a href={'#' + g.id}>{g.entries.length} {g.category.toLowerCase()}</a>
+            </>
+          ))}
         </p>
         <p set:html={mono(r.summary)} />
         <div class="callout">
@@ -158,46 +179,55 @@ const affected = {
           </a>
           <a href={docs + 'limits/#' + r.version}>Limits for {r.version}</a>
         </div>
-        {r.entries.map((e) => {
-          const fix = fixes.find((f) => e.commits.includes(f.commit)),
-            warning = limits.find((l) => l.key === fix?.key);
-          const cmd = r.version === stable && commands.find((c) => c.name === affected[e.id]);
-          return (
-            <article data-filter={e.category} id={r.version + '-' + e.id}>
-              <h3>
-                <a href={`${archive}${r.version}/#${r.version}-${e.id}`} set:html={mono(e.title)} />
-              </h3>
-              <p class="caption">{e.category}</p>
-              <p set:html={mono(e.impact)} />
-              <p class="example" set:html={mono(e.example)} />
-              {warning && (
-                <p>
-                  <a href={docs + 'limits/#' + warning.id}>
-                    {fix.developmentOnly ? 'Startup scope' : 'Fixed in ' + warning.fixed}
-                  </a>{' '}
-                  · <Fragment set:html={mono(warning.impact)} />
-                </p>
-              )}
-              <div class="links" data-pagefind-ignore>
-                <a href={docs + e.guide}>
-                  {stable} · {topics[e.guide]}
-                </a>
-                {cmd && (
-                  <>
-                    <a href={ref + '#' + slug(cmd.name)}><code>{cmd.name}</code></a>
-                    <a href={ref + 'json/' + cmd.schema + '/'}>JSON examples</a>
-                  </>
-                )}
-                {e.prs.map((pr) => (
-                  <a href={repo + '/pull/' + pr}>PR #{pr}</a>
-                ))}
-                {e.commits.map((sha) => (
-                  <a href={repo + '/commit/' + sha}>{sha.slice(0, 7)}</a>
-                ))}
-              </div>
-            </article>
-          );
-        })}
+        {groups(r).map((g) => (
+          <div data-group>
+            <h3 id={g.id}>{g.category}</h3>
+            {g.entries.map((e) => {
+              const fix = fixes.find((f) => e.commits.includes(f.commit)),
+                warning = limits.find((l) => l.key === fix?.key);
+              const cmd = r.version === stable && commands.find((c) => c.name === affected[e.id]);
+              return (
+                <article data-filter={e.category} id={r.version + '-' + e.id}>
+                  <h4>
+                    <a href={`${archive}${r.version}/#${r.version}-${e.id}`} set:html={mono(e.title)} />
+                  </h4>
+                  <p set:html={mono(e.impact)} />
+                  {warning && (
+                    <p>
+                      <a href={docs + 'limits/#' + warning.id}>
+                        {fix.developmentOnly ? 'Startup scope' : 'Fixed in ' + warning.fixed}
+                      </a>{' '}
+                      · <Fragment set:html={mono(warning.impact)} />
+                    </p>
+                  )}
+                  <details class="entry-more">
+                    <summary data-pagefind-ignore>
+                      Example, guide and sources<span class="sr"> for <Fragment set:html={mono(e.title)} /></span>
+                    </summary>
+                    <p class="example" set:html={mono(e.example)} />
+                    <div class="links" data-pagefind-ignore>
+                      <a href={docs + e.guide}>
+                        {stable} · {topics[e.guide]}
+                      </a>
+                      {cmd && (
+                        <>
+                          <a href={ref + '#' + slug(cmd.name)}><code>{cmd.name}</code></a>
+                          <a href={ref + 'json/' + cmd.schema + '/'}>JSON examples</a>
+                        </>
+                      )}
+                      {e.prs.map((pr) => (
+                        <a href={repo + '/pull/' + pr}>PR #{pr}</a>
+                      ))}
+                      {e.commits.map((sha) => (
+                        <a href={repo + '/commit/' + sha}>{sha.slice(0, 7)}</a>
+                      ))}
+                    </div>
+                  </details>
+                </article>
+              );
+            })}
+          </div>
+        ))}
         <details>
           <summary>Workarounds in {r.version}</summary>
           {limits
@@ -212,38 +242,46 @@ const affected = {
     )}
   </section>
 ))}
-{!register && (
+{!register && (comparison ? (
   <section>
-    <h2 id="comparison">{delta.from} → {delta.to}</h2>
-    {stable === 'v0.2.0' ? (
+    <h2 id="comparison">{comparison.delta.from} → {comparison.delta.to}</h2>
+    {compared === 'v0.2.0' ? (
     <p>
-      24 → 26 JSON schemas. Two new contracts, eight edited. A successful <a href={ref + 'json/up/'}><code>up</code></a>{' '}
+      24 → 26 JSON schemas. Two new contracts, eight edited. A successful <a href={comparedRef + 'json/up/'}><code>up</code></a>{' '}
       used to include <code>origin</code>. Check bypassed first.
     </p>
-    ) : <p set:html={mono(edition.comparison)} />}
-    {changed.map((c) => (
+    ) : <p set:html={mono(comparison.comparison)} />}
+    {comparison.changed.map((c) => (
       <div class="row">
-        <a href={ref + 'json/' + c.name + '/'}>
+        <a href={comparedRef + 'json/' + c.name + '/'}>
           <code>{c.name}</code> · {c.added ? 'added' : 'edited'}
         </a>
         {!c.added && (
-          <a href={`${repo}/blob/${pins[delta.from]}/docs/schemas/${c.name}.schema.json`}>
+          <a href={`${repo}/blob/${pins[comparison.delta.from]}/docs/schemas/${c.name}.schema.json`}>
             Original schema
           </a>
         )}
       </div>
     ))}
-    <p>New commands: {delta.addedCommands.map((c, i) => <>{i > 0 && ', '}<code>{c}</code></>)}.{stable === 'v0.2.0' ? ' No command removals or changes to TOML key names.' : ''}</p>
-    {Object.entries(delta.addedFlags).map(([key, flags]) => (
+    <p>New commands: {comparison.delta.addedCommands.length ? comparison.delta.addedCommands.map((c, i) => <>{i > 0 && ', '}<code>{c}</code></>) : 'none'}.{compared === 'v0.2.0' ? ' No command removals or changes to TOML key names.' : ''}</p>
+    {Object.entries(comparison.delta.addedFlags).map(([key, flags]) => (
       <p>
         <code>{key}</code>: {flags.map((f, i) => <>{i > 0 && ', '}<code class="flag">{f}</code></>)}
       </p>
     ))}
-    {Object.entries(delta.behavior).map(([key, text]) => (
+    {Object.entries(comparison.delta.behavior).map(([key, text]) => (
       <div class="row">
         <code>{key}</code>
         <span set:html={mono(text)} />
       </div>
     ))}
   </section>
-)}
+) : (
+  <section>
+    <h2 id="comparison">No earlier release to compare</h2>
+    <p>
+      {compared} is the first release. See{' '}
+      <a href={archive + 'v0.2.0/#comparison'}>what changed in v0.2.0</a>.
+    </p>
+  </section>
+))}

@@ -1,0 +1,21 @@
+{
+  "id": "archive-category-groups",
+  "category": "Documentation",
+  "title": "Group release notes by category within each version",
+  "impact": "What’s new lists each release’s changes under category headings, with breaking and security notes first and linked counts at the top. Each entry shows its title, impact and first-fix link; its example, guide and sources open on request, and open by themselves for a link or a search match. A release page now compares that release with the one before it. Arboveil CLI behavior is unchanged.",
+  "example": "Open /arboveil/docs/whats-new/v0.2.1/ and follow the fixed count at the top.",
+  "guide": "",
+  "review": {
+    "limits": "Site search can only take a release note hit to its entry with JavaScript; without it the page opens with every entry folded and readable.",
+    "guideExemption": "Release note presentation only; CLI commands, TOML settings, JSON schemas and release behavior are unchanged."
+  },
+  "paths": [
+    "DESIGN.md",
+    "site/automation/review.json",
+    "site/design/rules.mjs",
+    "site/journeys.mjs",
+    "site/src/Archive.astro",
+    "site/src/client.js",
+    "site/src/style.css"
+  ]
+}
