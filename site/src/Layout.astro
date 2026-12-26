@@ -40,6 +40,7 @@ const body = home || Astro.props.title ? null : (await Astro.slots.render('defau
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>{name} · Arboveil {stable}</title>
     {(draft || prefix || Astro.props.noindex) && <meta name="robots" content="noindex" />}
+    {home && !prefix && <meta name="appbuildersph-verification" content="hfbolrs1dylxxrmatoanbc26ygmyszvv" />}
     <link rel="icon" href={logo} />
     <link rel="preload" as="font" type="font/woff2" href={font} crossorigin />
     <script is:inline>
