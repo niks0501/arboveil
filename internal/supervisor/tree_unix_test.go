@@ -4,6 +4,7 @@ package supervisor
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -170,6 +171,79 @@ func TestReapOrphansStopsWhatWasStartedDuringTheGrace(t *testing.T) {
 	if reaped != nil || len(failed) != 0 {
 		t.Fatal(failed, reaped)
 	}
+}
+
+// Task intent: stopping an orphan also stops what it forks after the last
+// listing taken before SIGKILL.
+func TestReapOrphansStopsWhatWasForkedAfterTheFinalListing(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "child")
+	cmd := exec.Command("sh", "-c", `trap '' TERM; echo ready; read go; sleep 60 >/dev/null 2>&1 & echo $! >"$CHILD"; wait`)
+	cmd.Env = append(os.Environ(), "CHILD="+name)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := cmd.Process.Pid
+	identity := ProcessIdentity(pid)
+	t.Cleanup(func() {
+		if pid > 1 && identity != "" && ProcessIdentity(pid) == identity {
+			_ = syscall.Kill(-pid, syscall.SIGKILL)
+		}
+	})
+	if _, err := ready.Read(make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = cmd.Wait() }()
+
+	child, childIdentity := 0, ""
+	t.Cleanup(func() {
+		if child > 1 && childIdentity != "" && ProcessIdentity(child) == childIdentity {
+			_ = syscall.Kill(child, syscall.SIGKILL)
+		}
+	})
+	calls := 0
+	// The second listing is the last before SIGKILL: fork once it has been read.
+	listing = func() ([]procInfo, error) {
+		calls++
+		if calls != 2 {
+			return listProcesses()
+		}
+		before, err := listProcesses()
+		if err != nil {
+			return nil, err
+		}
+		if _, err := io.WriteString(stdin, "\n"); err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(10 * time.Second); child == 0; time.Sleep(20 * time.Millisecond) {
+			if b, err := os.ReadFile(name); err == nil && strings.HasSuffix(string(b), "\n") {
+				child, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+			}
+			if child == 0 && time.Now().After(deadline) {
+				t.Fatal("the child was not named")
+			}
+		}
+		childIdentity = ProcessIdentity(child)
+		return before, nil
+	}
+	t.Cleanup(func() { listing = listProcesses })
+
+	failed, reaped := ReapOrphans([]Orphan{{PID: pid, Identity: identity}})
+	if child <= 1 {
+		t.Fatal("nothing was forked after the listing")
+	}
+	if reaped != nil || len(failed) != 0 {
+		t.Fatal(failed, reaped)
+	}
+	gone(t, child)
 }
 
 // Task intent: a group is signalled only while something shown to be the one
