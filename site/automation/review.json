@@ -1281,9 +1281,9 @@
     {
       "version": "v0.3.0",
       "path": "editions/v0.3.0.json",
-      "blob": "91d8a5366ddca4bd33005f870d692e61af38d2c1",
-      "reason": "Add the published SHA256SUMS text so the edition builds offline, and date the npm install checks in the upgrade advice and npm limit now that 0.3.0 is published. No release note entry changes. Record the seven first fixes, retire their v0.2.2 limits, and report the public manifests and npm packages at 0.3.0.",
-      "evidence": "Release run 51952478325 published v0.3.0; the six downloaded archives and six sidecars matched SHA256SUMS on December 26, 2026. A disposable Windows x64 npm install printed arboveil 0.3.0 on December 26, 2026; the v0.2.2 npm check is dated December 22, 2026. The same fix commits. On December 26, 2026 the public Scoop and Homebrew manifests named 0.3.0 and matched the v0.3.0 SHA256SUMS, and the launcher and six platform packages answered 200."
+      "blob": "a0d40d8cada1b2e3e945a0b4a7cfbac78b280ef8",
+      "reason": "Add the published SHA256SUMS text so the edition builds offline, and date the npm install checks in the upgrade advice and npm limit now that 0.3.0 is published. No release note entry changes. Record the seven first fixes, retire their v0.2.2 limits, and report the public manifests and npm packages at 0.3.0. Report the native Scoop and Homebrew results in the upgrade advice and feed limit.",
+      "evidence": "Release run 51952478325 published v0.3.0; the six downloaded archives and six sidecars matched SHA256SUMS on December 26, 2026. A disposable Windows x64 npm install printed arboveil 0.3.0 on December 26, 2026; the v0.2.2 npm check is dated December 22, 2026. The same fix commits. On December 26, 2026 the public Scoop and Homebrew manifests named 0.3.0 and matched the v0.3.0 SHA256SUMS, and the launcher and six platform packages answered 200. Native packages run 51963961501 passed all six jobs: fresh installs of 0.3.0, upgrades from 0.2.2 and repeat updates on windows/amd64, linux/amd64 and darwin/arm64."
     }
   ]
 }

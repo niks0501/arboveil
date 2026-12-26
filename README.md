@@ -89,11 +89,11 @@ On NTFS, package junctions point to the read-only pool, never the main repositor
 
 - **Scoop (Windows):** with Git, add the bucket once: `scoop bucket add arboveil https://github.com/niks0501/scoop-arboveil`. Install with `scoop install arboveil/arboveil`; update with `scoop update arboveil`.
 - **Homebrew (macOS and Linux):** `brew install niks0501/arboveil/arboveil`; update with `brew upgrade niks0501/arboveil/arboveil`.
-- **npm (Node 18 or newer):** `npm install -g @niks0501/arboveil`; update with `npm update -g @niks0501/arboveil`. The launcher installs the matching platform package from `@niks0501`. A disposable Windows x64 install of 0.2.2 printed `arboveil 0.2.2`; other platforms and permanent PATH remain unverified.
+- **npm (Node 18 or newer):** `npm install -g @niks0501/arboveil`; update with `npm update -g @niks0501/arboveil`. The launcher installs the matching platform package from `@niks0501`. A disposable Windows x64 install of 0.3.0 printed `arboveil 0.3.0`; other platforms and permanent PATH remain unverified.
 - **Manual:** match your OS and CPU (amd64 or arm64), verify against `SHA256SUMS` at [GitHub Releases](https://github.com/niks0501/arboveil/releases), then extract. Replace only your manual copy when updating.
 - **Go:** `go install github.com/niks0501/arboveil/cmd/arboveil@latest` (requires Go as declared in `go.mod`).
 
-Fresh installs, upgrades from v0.2.0 to v0.2.2 and repeat updates passed with Scoop on Windows x64 and Homebrew on Ubuntu x64 and macOS ARM64 in [Native packages run 50976200733](https://github.com/niks0501/arboveil/actions/runs/50976200733). Pending: that run used the reviewed branch before merge; the main-branch run will replace it. Earlier checks at v0.2.0 covered the same routes. Other manager CPUs, permanent PATH, GUI launches and Gatekeeper remain unverified. Direct installer tests used real archives and staged scripts on all six targets.
+Fresh installs of v0.3.0, upgrades from v0.2.2 and repeat updates passed with Scoop on Windows x64 and Homebrew on Ubuntu x64 and macOS ARM64 in [Native packages run 51963961501](https://github.com/niks0501/arboveil/actions/runs/51963961501). Other manager CPUs, permanent PATH, GUI launches and Gatekeeper remain unverified. Direct installer tests used real archives and staged scripts on all six targets.
 
 Check the install with `arboveil --version`. Binaries built from a git checkout report `dev`.
 
