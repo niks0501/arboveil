@@ -30,6 +30,12 @@ export function checkSite(coverage) {
       assert.equal(createHash('sha256').update(readFileSync(`dist/${path}`)).digest('hex'), hash, path);
     }
   }
+  // App Builders PH proves the maintainer's ownership by reading this tag from the published homepage.
+  assert.equal(
+    load(readFileSync('dist/index.html', 'utf8'))('head meta[name="appbuildersph-verification"]').attr('content'),
+    'hfbolrs1dylxxrmatoanbc26ygmyszvv',
+    'Homepage lost its App Builders PH verification tag',
+  );
   const external = githubLinks(coverage, guides);
   const pages = new Map(),
     links = [];

@@ -1,0 +1,17 @@
+{
+  "id": "appbuildersph-verification",
+  "category": "Documentation",
+  "title": "Verify ownership of the homepage with App Builders PH",
+  "impact": "The homepage head carries an App Builders PH ownership tag. Nothing visible changes and the runtime is unaffected.",
+  "example": "View the source of the homepage and find the appbuildersph-verification meta tag.",
+  "guide": "agents/",
+  "review": {
+    "limits": "The tag only answers App Builders PH when it reads the homepage under /arboveil/.",
+    "guideExemption": "No guide describes third-party ownership tags."
+  },
+  "paths": [
+    "site/src/Layout.astro",
+    "site/verify.mjs",
+    "site/automation/review.json"
+  ]
+}
