@@ -1,0 +1,13 @@
+{
+  "id": "release-review-lock-030-refresh",
+  "category": "Maintenance",
+  "title": "Move the unpublished v0.3.0 review lock to include the late fixes",
+  "impact": "Runtime behavior is unchanged. The unpublished v0.3.0 entry in the release review manifest now pins commit 0923f92 instead of baa4d3f, with 34 commits and pull requests since v0.2.2 and the matching expected generated notes.",
+  "example": "Inspect site/automation/review.json under releases.v0.3.0 before the release is published.",
+  "guide": "",
+  "review": {
+    "limits": "The lock is skipped until a GitHub release exists. Its publication date and checksum digests are added after the release, and first fixes are recorded then too. No tag is created by this change.",
+    "guideExemption": "Changes only the reviewed release manifest for site maintenance; the CLI, published guides and installers are unchanged."
+  },
+  "paths": ["site/automation/review.json"]
+}
