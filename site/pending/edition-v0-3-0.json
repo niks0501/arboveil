@@ -2,7 +2,7 @@
   "id": "edition-v0-3-0",
   "category": "Documentation",
   "title": "Prepare the v0.3.0 guide and release notes",
-  "impact": "Runtime behavior is unchanged. The site gains the reviewed v0.3.0 guide data: commands, flags, settings, examples, limits, upgrade steps and release notes grouped by category, shown once v0.3.0 is published. The shared agent and troubleshooting text no longer calls the newer Redis limits and guide v4 unreleased, the reference checks read the flags that helper functions parse, and the example check accepts the branched ls and logs schemas.",
+  "impact": "Runtime behavior is unchanged. The site gains the reviewed v0.3.0 guide data: commands, flags, settings, examples, limits, upgrade steps and release notes grouped by category, shown once v0.3.0 is published. The shared agent and troubleshooting text no longer calls the newer Redis limits and guide v4 unreleased, the guide, install and home pages say a package feed can lag behind a release, a release note can date or correct its example, the reference checks read the flags that helper functions parse, and the example check accepts the branched ls and logs schemas.",
   "example": "Inspect site/editions/v0.3.0.json before the release is published.",
   "guide": "",
   "review": {
@@ -10,6 +10,7 @@
     "guideExemption": "Release edition data and shared wording; CLI commands, TOML settings, JSON schemas and release behavior are unchanged."
   },
   "paths": [
+    "site/README.md",
     "site/automation/review.json",
     "site/catalog/",
     "site/design/journey.mjs",
@@ -17,6 +18,10 @@
     "site/examples/check.mjs",
     "site/journeys.mjs",
     "site/limits/check.mjs",
+    "site/src/Archive.astro",
+    "site/src/Guides.astro",
+    "site/src/Home.astro",
+    "site/src/Install.astro",
     "site/src/agents.md",
     "site/src/troubleshooting.md"
   ]
