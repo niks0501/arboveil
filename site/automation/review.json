@@ -657,6 +657,9 @@
     "v0.3.0": {
       "sha": "0923f92e400092d3af342bdea51546886e58297c",
       "previous": "v0.2.2",
+      "sums": "876488e58532b5274058f38323c5ea3f8fdc0278ca455ecde40f8df797fb73a5",
+      "publishedAt": "2026-12-26T13:12:31Z",
+      "body": "4eae76b64f9896e672f14c57418028e961d05e07124a282154f9213d0536994a",
       "commits": [
         {
           "sha": "7ed3754df8684282aaf7e9ccb3da87f57d9a0260",
@@ -1274,6 +1277,13 @@
       "blob": "5b6e8862055900ffe8ded298edccfb9022bae9bd",
       "reason": "Replace the untested-manager warning with the verified native matrix and remaining gaps, list the verified npm route at 0.2.2, name 0.2.2 for the public Scoop and Homebrew feeds, and record the v0.2.2 native package run on Ubuntu x64, Windows x64 and macOS ARM64 as pending until the main-branch run.",
       "evidence": "Reviewed channels plus GitHub Actions runs 50520236567 (native packages) and 50521024019 (staged direct installers); the Release run 50963033024 that published the seven @niks0501 packages at 0.2.2, a disposable Windows x64 npm install that printed 0.2.2, and the launcher and six platform packages answering 200 at 0.2.2 on December 22, 2026. The public Scoop and Homebrew feeds name 0.2.2 and match the v0.2.2 SHA256SUMS on December 22, 2026. Native packages run 50976200733 on the pull request branch passed all six jobs at 0.2.2 (fresh and upgrade from 0.2.0), printing arboveil 0.2.2 on linux/amd64, windows/amd64 and darwin/arm64."
+    },
+    {
+      "version": "v0.3.0",
+      "path": "editions/v0.3.0.json",
+      "blob": "4b4179ca25b93b439612c91f81d6c610dbf6f37d",
+      "reason": "Add the published SHA256SUMS text so the edition builds offline. No guide or release note wording changes.",
+      "evidence": "Release run 51952478325 published v0.3.0; the six downloaded archives and six sidecars matched SHA256SUMS on December 26, 2026."
     }
   ]
 }

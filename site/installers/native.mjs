@@ -70,8 +70,8 @@ try {
   mkdirSync(tools);
   mkdirSync(bin);
   if (windows) execFileSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', 'Get-Command Invoke-WebRequest'], { env });
-  const old = release('v0.1.0');
-  const current = release('v0.2.0');
+  const old = release('v0.2.2');
+  const current = release('v0.3.0');
   if (!windows) {
     writeFileSync(join(tools, 'curl'), `#!/bin/sh
 set -eu
@@ -91,21 +91,21 @@ exec /bin/mv "$@"
   run(current.install, windows ? '.ps1' : '.sh', /Installer checksum mismatch/);
   assert.deepEqual(readdirSync(bin), []);
   run(old.install);
-  const previous = installed('0.1.0');
+  const previous = installed('0.2.2');
   run(current.update, windows ? '.zip' : '.gz', /Archive checksum mismatch/);
-  assert.deepEqual(installed('0.1.0'), previous);
+  assert.deepEqual(installed('0.2.2'), previous);
   run(current.update, 'rollback', /shadows Arboveil|receipt failure/);
-  assert.deepEqual(installed('0.1.0'), previous);
+  assert.deepEqual(installed('0.2.2'), previous);
   run(current.update);
-  const updated = installed('0.2.0');
+  const updated = installed('0.3.0');
   run(current.install);
-  assert.deepEqual(installed('0.2.0'), updated);
+  assert.deepEqual(installed('0.3.0'), updated);
   run(old.install, '', /downgrade/);
-  assert.deepEqual(installed('0.2.0'), updated);
+  assert.deepEqual(installed('0.3.0'), updated);
   const alias = join(bin, 'linked-copy');
   linkSync(exe, alias);
   run(current.uninstall, '', /Not a direct install|Not a regular file/);
-  assert.deepEqual(installed('0.2.0'), updated);
+  assert.deepEqual(installed('0.3.0'), updated);
   rmSync(alias);
   run(current.uninstall);
   assert.deepEqual(readdirSync(bin), []);

@@ -1,0 +1,13 @@
+{
+  "id": "release-record-030",
+  "category": "Maintenance",
+  "title": "Record the published v0.3.0 release checksums",
+  "impact": "Runtime behavior is unchanged. The site records the v0.3.0 publication date and checksums, so the v0.3.0 guide can be published, and the direct installer checks now upgrade from v0.2.2 to v0.3.0.",
+  "example": "Inspect site/automation/review.json under releases.v0.3.0 for publishedAt, body and sums.",
+  "guide": "",
+  "review": {
+    "limits": "Scoop and Homebrew still offered v0.2.2 when this was recorded. Package manager installs of v0.3.0 are checked separately.",
+    "guideExemption": "Records already published release facts and updates an installer check; the CLI, installer scripts and guide wording are unchanged."
+  },
+  "paths": ["site/automation/review.json", "site/editions/v0.3.0.json", "site/installers/native.mjs", "site/README.md"]
+}

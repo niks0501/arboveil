@@ -9613,5 +9613,6 @@
         "guide": ""
       }
     ]
-  }
+  },
+  "sums": "476ed0cdecb916741c2b77a70b0de038c1063d4693cb5f3f5046637cb6275946  arboveil_0.3.0_darwin_amd64.tar.gz\n30949e0ed7647167df52692856e675eef362159f52a340aaf06a5a04f693ed3e  arboveil_0.3.0_darwin_arm64.tar.gz\ncfe25126318a97d1b2f618ece16874504392480feb231f7a66c2d2ca2b218a16  arboveil_0.3.0_linux_amd64.tar.gz\n0e6542639d1267515477dd3cde8e9383dea66abd20b134a497fe22d5fc25b147  arboveil_0.3.0_linux_arm64.tar.gz\n2a7d94242c60801fdd79f7bc33acc080657d928f6b216d845d5c211982a2eb0f  arboveil_0.3.0_windows_amd64.zip\n7b922ac087eedfdae0009d52c6fd32469990268288614930028706dff4d02f99  arboveil_0.3.0_windows_arm64.zip\n"
 }

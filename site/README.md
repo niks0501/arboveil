@@ -26,7 +26,7 @@ Run `npx playwright install chromium --only-shell` once, then `npm run journeys`
 
 Review both templates and the bootstrap commands together. Users need a trusted, private, writable local directory, not a shared path. `ARBOVEIL_INSTALL_DIR` overrides the default with a physical absolute directory for all three operations. The shell path requires curl, tar with gzip, sha256sum or shasum and standard Unix utilities. PowerShell needs script execution permission and .NET ZIP support. Never relax execution policy or platform protections. A checksum is not a signature. The receipt protects against accidental replacement, not a malicious writer in the same account. If interrupted, inspect `.arboveil-install.lock` for a previous executable and receipt before recovery; never blindly delete a running transaction.
 
-Run `node installers/native.mjs` on a matching host. The isolated probe caches actual release archives, substitutes staged Pages responses, and exercises clean install, upgrade, repeat, rollback, mismatches, downgrade refusal, removal and an unmanaged collision. The history-only older release is generated for the probe only. Update the release pair alongside stable release review. Verify actual downloads and copied commands separately after deployment.
+Run `node installers/native.mjs` on a matching host. The isolated probe caches actual release archives, substitutes staged Pages responses, and exercises clean install, upgrade, repeat, rollback, mismatches, downgrade refusal, removal and an unmanaged collision. The probe upgrades from the previous stable release to the current one. Update the release pair alongside stable release review. Verify actual downloads and copied commands separately after deployment.
 
 ## Dependency advisories
 
