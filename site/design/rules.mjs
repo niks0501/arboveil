@@ -25,7 +25,7 @@ function checkPages() {
   const failures = [];
   for (const file of files) {
     const $ = load(readFileSync(file, 'utf8'));
-    $('main h1, main article h3').each((_, heading) => {
+    $('main h1, main article h3, main article h4').each((_, heading) => {
       const before = $(heading).prevAll().text().trim();
       if (before && (heading.tagName === 'h1' || $(heading).parent().is('article')))
         failures.push(`${file}: "${before.slice(0, 40)}" sits above a headline`);

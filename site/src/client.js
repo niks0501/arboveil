@@ -90,6 +90,7 @@ if (one('#filters')) {
   const inputs = all('#filters input,#filters select');
   function filter() {
     let count = 0;
+    const term = inputs.find((i) => i.name === 'text')?.value.trim().toLowerCase() ?? '';
     for (const section of all('[data-release]')) section.hidden = false;
     for (const el of all('[data-filter]')) {
       const data = {
@@ -100,12 +101,13 @@ if (one('#filters')) {
       el.hidden = !inputs.every(
         ({ name, value }) =>
           !value ||
-          (name === 'text'
-            ? el.textContent.toLowerCase().includes(value.trim().toLowerCase())
-            : data[name] === value),
+          (name === 'text' ? `${el.textContent} ${data.category}`.toLowerCase().includes(term) : data[name] === value),
       );
       if (!el.hidden) count++;
+      revealMatch(el, term);
     }
+    for (const group of all('[data-group]'))
+      group.hidden = !group.querySelector('[data-filter]:not([hidden])');
     for (const section of all('[data-release]'))
       section.hidden = !section.querySelector('[data-filter]:not([hidden])');
     one('#count').textContent = count
@@ -113,6 +115,30 @@ if (one('#filters')) {
         ? '1 match'
         : `${count} matches`
       : 'No matches. Reset filters to see everything.';
+  }
+  // Opens a folded entry when the search text is only inside it, and folds it again afterwards. A fold
+  // the reader or a link opened is left alone.
+  function revealMatch(entry, term) {
+    const more = entry.querySelector('.entry-more');
+    if (!more) return;
+    const text = (parent, skip) =>
+      [...parent.children]
+        .filter((child) => child !== skip)
+        .map((child) => child.textContent)
+        .join(' ')
+        .toLowerCase();
+    const wanted =
+      !!term &&
+      !entry.hidden &&
+      !text(entry, more).includes(term) &&
+      text(more, more.querySelector('summary')).includes(term);
+    if (wanted && !more.open) {
+      more.open = true;
+      more.dataset.matched = '';
+    } else if (!wanted && 'matched' in more.dataset) {
+      more.open = false;
+      delete more.dataset.matched;
+    }
   }
   function reset() {
     inputs.forEach((i) => (i.value = ''));
@@ -125,6 +151,21 @@ if (one('#filters')) {
     document.getElementById(location.hash.slice(1))?.scrollIntoView();
   });
   filter();
+}
+// The entry holding more of the searched words than any other, or than the release's introduction.
+function matchedEntry({ anchors, content, locations }) {
+  const words = content.split(/\s+/);
+  const found = (from, to) =>
+    new Set(locations.filter((l) => l >= from && l < to).map((l) => words[l].toLowerCase().replace(/\W/g, '')))
+      .size;
+  const entries = anchors.filter((a) => a.element === 'article');
+  let best,
+    most = found(0, entries[0]?.location ?? Infinity);
+  entries.forEach((entry, i) => {
+    const count = found(entry.location, entries[i + 1]?.location ?? Infinity);
+    if (count > most) [best, most] = [entry.id, count];
+  });
+  return best;
 }
 if (one('#search')) {
   const form = one('#search'),
@@ -153,6 +194,11 @@ if (one('#search')) {
       for (const hit of hits) {
         const a = document.createElement('a');
         const url = new URL(hit.sub_results?.[0]?.url || hit.url, location.href);
+        // Pagefind stops at headings. A release note hit goes on to the entry that holds the match.
+        if (url.pathname.includes('/docs/whats-new/')) {
+          const id = matchedEntry(hit);
+          if (id) url.hash = id;
+        }
         const path = url.pathname.replace(/^\/arboveil\//, '').replace(/^v[0-9][^/]*\//, '');
         a.href = root + path.replace(/index\.html$/, '') + url.hash;
         a.innerHTML = mono(hit.meta.title);
@@ -210,6 +256,12 @@ function revealHash(hash) {
   const target = document.getElementById(id);
   if (!target) return;
   let opened = false;
+  const more = target.querySelector(':scope > .entry-more');
+  if (more) {
+    opened = !more.open;
+    more.open = true;
+    delete more.dataset.matched;
+  }
   let node = target;
   while (node) {
     if (node.tagName === 'DETAILS' && !node.open) {

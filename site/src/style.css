@@ -395,7 +395,8 @@ pre {
 }
 h1,
 h2,
-h3 {
+h3,
+h4 {
   line-height: 1.2;
   text-wrap: balance;
   color: var(--fg);
@@ -486,12 +487,20 @@ kbd {
   letter-spacing: -0.02em;
   margin: 8px 0 10px;
 }
+/* A release note's title sits under its category heading, a size smaller. */
+.docs h4 {
+  font-size: clamp(18px, 2vw, 21px);
+  font-weight: 650;
+  margin: 0 0 10px;
+}
 .docs h3 a,
+.docs h4 a,
 .permalink {
   color: inherit;
   text-decoration: none;
 }
 .docs h3 a:hover,
+.docs h4 a:hover,
 .permalink:hover {
   text-decoration: underline;
 }
@@ -798,6 +807,19 @@ footer a svg.i {
   border-radius: 22px;
   padding: 22px 24px;
   margin: 14px 0;
+}
+.docs [data-group] > h3 {
+  margin: 32px 0 14px;
+}
+.docs article details .example {
+  background: var(--panel);
+}
+/* A count stays on one line with its category. */
+.docs .counts a {
+  white-space: nowrap;
+}
+.docs .entry-more .links {
+  margin-bottom: 0;
 }
 .docs article h2 {
   margin-top: 0;

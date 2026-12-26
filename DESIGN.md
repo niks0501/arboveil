@@ -370,6 +370,13 @@ its source open from "See the full capture".
 **Refusal panel.** Shows Arboveil's own words under three plain questions: what
 happened, why, and what to do next.
 
+**Release notes.** Each release lists its changes under category headings, with
+breaking and security notes first. The counts at the top link to those headings.
+An entry shows its title, its impact and any first-fix link. Its example, guide
+and sources fold under "Example, guide and sources", which opens for a link to
+the entry or for search text found only inside it. An entry title takes the
+`lead` size at weight 650.
+
 **Command block.** One command or one step, with a Copy button that has a spoken
 name and confirms with "Copied". If the clipboard is blocked, it selects the
 text and says so. On phones the button sits above the command, never over it.

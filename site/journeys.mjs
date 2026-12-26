@@ -51,6 +51,60 @@ try {
       assert(response ? response.ok() : page.url() === base + path, path);
       await el('html.enhanced').waitFor();
     }
+    // The approved release archive plan: every entry under its category with its impact showing, linked
+    // counts, and examples and sources folded until a link or the search text asks for them.
+    async function checkArchive() {
+      for (const release of releases) {
+        const section = el(`[data-release="${release.version}"]`);
+        const categories = [...new Set(release.entries.map((e) => e.category))];
+        assert.equal(await section.locator('[data-group]').count(), categories.length, release.version);
+        for (const category of categories) {
+          const count = release.entries.filter((e) => e.category === category).length;
+          const link = section.getByRole('link', { name: `${count} ${category.toLowerCase()}`, exact: true });
+          const heading = (await link.getAttribute('href')).slice(1);
+          const group = section.locator(`[data-group]:has(> [id="${heading}"])`);
+          assert.equal(await group.locator('article').count(), count, heading);
+        }
+      }
+      assert.match(await el('[data-release="v0.1.0"] [data-group] > h3').first().textContent(), /^Security/);
+      assert.equal(await el('.entry-more[open]').count(), 0, 'Entries start folded');
+
+      const [release] = releases;
+      const entry = release.entries.find((e) => !e.example.includes('`') && !e.impact.includes(e.example));
+      const article = el(`[id="${release.version}-${entry.id}"]`);
+      const more = article.locator('.entry-more');
+      const example = article.locator('.example');
+      assert(await article.locator('h4').isVisible(), 'The title shows');
+      assert(!(await example.isVisible()), 'Example starts folded');
+      await more.locator('summary').focus();
+      await page.keyboard.press('Enter');
+      await example.waitFor();
+      await page.keyboard.press('Enter');
+      await example.waitFor({ state: 'hidden' });
+
+      await el('[name=text]').fill(entry.example);
+      assert(await example.isVisible(), 'Search text inside a fold opens it');
+      assert.equal(await el('#count').textContent(), '1 match');
+      assert.equal(await el('[data-group]:visible').count(), 1, 'Only the heading over the match stays');
+      await el('[name=text]').fill(entry.title);
+      assert(!(await example.isVisible()), 'A title match leaves the entry folded');
+      await el('[name=text]').fill(entry.example);
+      await el('#filters button').click();
+      assert(!(await example.isVisible()), 'Reset folds what the search opened');
+      await el('[name=text]').fill('zzzzzzzz');
+      assert.equal(await el('[data-group]:visible').count(), 0, 'No heading is left over nothing');
+      assert.match(await el('#count').textContent(), /No matches/);
+      await el('#filters button').click();
+
+      const link = `docs/whats-new/${release.version}/#${release.version}-${entry.id}`;
+      await open(link);
+      assert(await example.isVisible(), 'A link to an entry opens it');
+
+      await open('docs/search/?q=' + encodeURIComponent(entry.example));
+      await el('#results a').first().click();
+      await page.waitForURL(base + link);
+      await example.waitFor();
+    }
     await open('');
     await shot('home');
     if (process.env.AUDIT) {
@@ -210,6 +264,7 @@ try {
         assert.equal(await el('article:visible').count(), 0);
         await el('#filters button').click();
         assert.equal(await el('article:visible').count(), totalChanges);
+        await checkArchive();
       }
     }
     if (width < 940) await el('#menu').click();
@@ -254,6 +309,10 @@ try {
     }
     for (const release of releases) {
       await open(`docs/whats-new/${release.version}/`);
+      assert.equal(
+        (await el('#comparison').textContent()).trim(),
+        release.previous ? `${release.previous} → ${release.version}` : 'No earlier release to compare',
+      );
       const label = await el('[data-release] h2').innerText();
       assert(
         label.includes(
