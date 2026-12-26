@@ -62,7 +62,7 @@ Let the host manage Git. Give each independent preview its own local linked work
 2. **Review trust and isolation.** Check the effective `arboveil.toml`, dependencies, hooks and inherited environment. Keep trust prompts. Remove live credentials and connection strings. Don’t link shared data directories. Services must use `PORT`, the isolated database and storage paths, `MAIL_PORT` and `ARBOVEIL_WEBHOOK_URL`. Hard-coded URLs, external databases, Docker names and third-party services aren’t automatically isolated.
 3. **Run [Preflight](#preflight).** Check existing startup automation first. Run **Preview** only on demand: it already prepares the checkout. Don’t add another setup step or start a second dev server.
 4. **Check Preview and Status.** Require successful JSON (`ok: true`, not `bypassed`) even on exit zero. Match `worktree.worktree_path` to the verified root. Confirm services are ready and data targets are private. Open the returned `origin` with `browser_profile_dir` as the browser’s user data directory, never a guessed port or personal profile. Use `arboveil exec --` for commands needing injected settings.
-5. **Close the browser profile, then Stop.** Check that `stopped` is true and `worktree` matches. Stop keeps the lease and data. In v0.2, even setup alone uses one of 15 leases per project, with or without Redis, and the sixteenth fails rather than sharing. **Unreleased:** only numbered Redis databases are limited to 15; see the repository README's Redis isolation section.
+5. **Close the browser profile, then Stop.** Check that `stopped` is true and `worktree` matches. Stop keeps the lease and data. In v0.2, even setup alone uses one of 15 leases per project, with or without Redis, and the sixteenth fails rather than sharing. In releases newer than v0.2.2, only numbered Redis databases are limited to 15; see the repository README's Redis isolation section.
 6. **Before host removal**, confirm ownership and that everyone is finished. Only then run `arboveil clean --json` manually at that root. It can run hooks and drop the clone. Verify `ok: true`, the matching `worktree` and expected cleanup before letting the host remove it. Never automate cleanup or use `wt rm`. Stop if anything is uncertain.
 
 If tooling is missing or fallback is explicitly safe, continue ordinary coding. Ask before unprotected previews or migrations when guards apply. Never bypass a safety refusal. See [fallback paths](#five-fallback-paths).
@@ -97,7 +97,7 @@ Use safe labels, not paths, arguments, logs or secrets. Check HEAD and Git statu
 
 For requested diagnostics only, substitute `doctor --parallel --json` for ordinary doctor. Older binaries can ignore the flag. Missing `parallel_config` means unknown; `ok` covers static review only. A pass can reset breakers. Never reset one unasked.
 
-**Guide v4 (unreleased)** also covers `--compact`, the `--linked-only` and `--expect-env` guards, `exec` limits, filtered and waiting reads, `gc --db`, the preview limit and shared services. An installed v3 copy is upgraded by `arboveil skill update`.
+**Guide v4**, bundled with releases newer than v0.2.2, also covers `--compact`, the `--linked-only` and `--expect-env` guards, `exec` limits, filtered and waiting reads, `gc --db`, the preview limit and shared services. An installed v3 copy is upgraded by `arboveil skill update --global`.
 
 To preview the user-wide destinations without writing:
 

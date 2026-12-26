@@ -333,7 +333,7 @@ try {
     await context.close();
   }
   await checkInstall(browser, base, stable, guides[stable].installers);
-  await checkHome(browser, base);
+  await checkHome(browser, base, lab);
   await checkDesign(browser, base);
   const plain = await browser.newPage({ javaScriptEnabled: false, viewport: { width: 340, height: 760 } });
   for (const [path, selector, count] of [

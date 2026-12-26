@@ -153,12 +153,18 @@ if (one('#filters')) {
   filter();
 }
 // The entry holding more of the searched words than any other, or than the release's introduction.
-function matchedEntry({ anchors, content, locations }) {
+function matchedEntry({ anchors, content, locations }, query) {
   const words = content.split(/\s+/);
   const found = (from, to) =>
     new Set(locations.filter((l) => l >= from && l < to).map((l) => words[l].toLowerCase().replace(/\W/g, '')))
       .size;
   const entries = anchors.filter((a) => a.element === 'article');
+  // The last entry's range runs on to the end of the page, so counting words alone can favour it
+  // over an entry that quotes the whole query.
+  const phrase = query.toLowerCase().split(/\s+/).join(' ');
+  const quoted = phrase.includes(' ') && entries.find((entry, i) =>
+    words.slice(entry.location, entries[i + 1]?.location).join(' ').toLowerCase().includes(phrase));
+  if (quoted) return quoted.id;
   let best,
     most = found(0, entries[0]?.location ?? Infinity);
   entries.forEach((entry, i) => {
@@ -196,7 +202,7 @@ if (one('#search')) {
         const url = new URL(hit.sub_results?.[0]?.url || hit.url, location.href);
         // Pagefind stops at headings. A release note hit goes on to the entry that holds the match.
         if (url.pathname.includes('/docs/whats-new/')) {
-          const id = matchedEntry(hit);
+          const id = matchedEntry(hit, q.value.trim());
           if (id) url.hash = id;
         }
         const path = url.pathname.replace(/^\/arboveil\//, '').replace(/^v[0-9][^/]*\//, '');

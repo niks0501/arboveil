@@ -13,7 +13,7 @@ const statuses = new Set(['By design', 'Requires setup', 'Not supported', 'Confi
 function settings(source) {
   const keys = []
   for (const [, type, body] of source.matchAll(/type (\w*)Config struct \{([^}]+)\}/g)) {
-    const prefix = type === 'Service' ? 'services.<name>' : type.toLowerCase()
+    const prefix = { Service: 'services.<name>', SharedService: 'shared_services.<name>' }[type] ?? type.toLowerCase()
     for (const [, name] of body.matchAll(/toml:"(\w+)/g)) {
       keys.push(prefix ? `${prefix}.${name}` : name)
     }
@@ -37,7 +37,8 @@ function commands(show) {
     children.skill = skill.match(/case (".+"):/)[1].replaceAll('"', '').split(', ')
     if (skill.includes('args[0] == "help"')) children.skill.push('help')
   }
-  return roots.flatMap(name => children[name]?.map(child => `${name} ${child}`) ?? name)
+  // A command can be named again outside dispatch, as exec is by the compact flag check.
+  return [...new Set(roots)].flatMap(name => children[name]?.map(child => `${name} ${child}`) ?? name)
 }
 
 export function readSources(versions = pins, predecessors = {}) {
