@@ -1,0 +1,13 @@
+{
+  "id": "preview-limit-late-check",
+  "category": "Fixed",
+  "title": "A delayed limit check no longer sleeps the preview you just used",
+  "impact": "With max_active_previews set, a check queued by one preview's start could run late and sleep another preview that had been used since. It now leaves the most recently used preview running. No limit is set by default.",
+  "example": "Set max_active_previews = 1, keep a request open on one preview, start a second, then finish the request; the first stays running and the second sleeps.",
+  "guide": "reference/",
+  "review": {
+    "limits": "Previews with a request or exec command open are still never stopped, so the limit can be exceeded until they finish.",
+    "guideExemption": "The setting and its least recently used rule work as documented."
+  },
+  "paths": ["internal/daemon/"]
+}

@@ -80,6 +80,7 @@ type Daemon struct {
 	maxPreviews int
 	settling    sync.Mutex
 	overLimit   atomic.Bool
+	uses        atomic.Uint64
 	// execs holds an *execUse per command whose worktree may send mail.
 	execs      sync.Map
 	pools      sync.RWMutex
