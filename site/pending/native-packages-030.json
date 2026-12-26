@@ -1,0 +1,18 @@
+{
+  "id": "native-packages-030",
+  "category": "Testing",
+  "title": "Check the v0.3.0 Scoop and Homebrew installs natively",
+  "impact": "Runtime behavior is unchanged. The native package check now installs v0.3.0, upgrades from v0.2.2 and expects guide v4. It passed with Scoop on Windows x64 and Homebrew on Ubuntu x64 and macOS ARM64, and the install limits and upgrade advice now say so.",
+  "example": "Run the Native packages workflow and read each job log for the system and CPU it covered.",
+  "guide": "install/",
+  "review": {
+    "limits": "Permanent PATH, GUI launches, Gatekeeper and CPUs without a hosted job remain unverified.",
+    "guideExemption": "Changes the check pins and dates the install evidence; the CLI, installers and guide pages are unchanged."
+  },
+  "paths": [
+    ".github/native-packages/check.mjs",
+    "README.md",
+    "docs/packaging/README.md",
+    "site/editions/v0.3.0.json"
+  ]
+}

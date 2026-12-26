@@ -5,8 +5,8 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, delimiter } from 'node:path'
 
-const previous = { version: '0.2.0', scoop: 'd1e5b02349b0e2afe2c4d019cd89dc59c2879738', brew: '6ed09e1f38e173cc0048d17c6b280346a1ae7987' }
-const current = { version: '0.2.2', guide: '3', scoop: 'b19ae6ce4c8f4c48f8f5630da3dfa7fa895d0b46', brew: 'b72c0b01192443fb08f82d7c8ed7268204168af2' }
+const previous = { version: '0.2.2', scoop: 'b19ae6ce4c8f4c48f8f5630da3dfa7fa895d0b46', brew: 'b72c0b01192443fb08f82d7c8ed7268204168af2' }
+const current = { version: '0.3.0', guide: '4', scoop: '1ccaa93134104589e9141419d2e4755fe217d84a', brew: '65b63f053dd589413072b3169cf9e1f307fd6952' }
 const review = JSON.parse(readFileSync('site/automation/review.json')).releases
 const scenario = process.argv[2]
 const { RUNNER_ENVIRONMENT, RUNNER_TEMP, RUNNER_OS, RUNNER_ARCH, ImageVersion } = process.env

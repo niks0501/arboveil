@@ -1,0 +1,17 @@
+{
+  "id": "channel-refresh-030",
+  "category": "Packaging",
+  "title": "Point the site and packaging copies at the v0.3.0 Scoop and Homebrew manifests",
+  "impact": "Runtime behavior is unchanged. The site now checks the public Scoop and Homebrew manifests and npm packages at v0.3.0, and the repository copies of both manifests match the published ones.",
+  "example": "Compare docs/packaging/scoop/arboveil.json with the manifest in the Scoop bucket.",
+  "guide": "install/",
+  "review": {
+    "limits": "Matching addresses and checksums are not an installation test.",
+    "guideExemption": "The install page reads the reviewed channel digests; the CLI, installers and guide text are unchanged."
+  },
+  "paths": [
+    "site/automation/review.json",
+    "docs/packaging/scoop/arboveil.json",
+    "docs/packaging/homebrew/arboveil.rb"
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "id": "first-fixes-030",
+  "category": "Documentation",
+  "title": "List what v0.3.0 first fixed and the v0.2.2 known issues",
+  "impact": "Runtime behavior is unchanged. The v0.2.2 limits now list seven known issues with workarounds, each linked to its first fix in v0.3.0. The v0.3.0 install limits now report the public manifests and npm packages at 0.3.0.",
+  "example": "Open the v0.2.2 limits page and follow First fixed in v0.3.0.",
+  "guide": "",
+  "review": {
+    "limits": "Earlier releases than v0.2.2 keep their own limits and were not reassessed for these defects.",
+    "guideExemption": "Adds reviewed data for the existing pages; the CLI and installers are unchanged."
+  },
+  "paths": [
+    "site/editions/v0.2.2.json",
+    "site/editions/v0.3.0.json",
+    "site/automation/review.json"
+  ]
+}
