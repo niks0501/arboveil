@@ -814,6 +814,13 @@ footer a svg.i {
 .docs article details .example {
   background: var(--panel);
 }
+/* A count stays on one line with its category. */
+.docs .counts a {
+  white-space: nowrap;
+}
+.docs .entry-more .links {
+  margin-bottom: 0;
+}
 .docs article h2 {
   margin-top: 0;
 }
