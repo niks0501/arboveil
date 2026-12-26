@@ -18,7 +18,7 @@ var guide string
 var content = []byte(strings.ReplaceAll(guide, "\r\n", "\n"))
 
 const (
-	guideVersion = "3"
+	guideVersion = "4"
 	sharedSkill  = ".agents/skills/arboveil/SKILL.md"
 	claudeSkill  = ".claude/skills/arboveil/SKILL.md"
 	nativeSkill  = ".gemini/config/skills/arboveil/SKILL.md"
@@ -27,6 +27,7 @@ const (
 	// Shipped v1 guide (fail-closed wording), upgradable by skill update.
 	v1Hash = "0c714c4b2ab0bb1b02cdb3ca8c8d09c914e06310a3029ef5385d93d821c40182"
 	v2Hash = "84d591297da8b8ef9205fdd6b45a6eccb0b4e7e6e4aa9975110e097c536f5c41"
+	v3Hash = "9cf43203d3f9c8542bf7954ba375516d728b313be323f17903188ad09f5afa03"
 )
 
 func digest(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
@@ -39,6 +40,8 @@ func classify(data []byte) (state, version string) {
 		return "missing", ""
 	case bytes.Equal(data, content):
 		return "current", guideVersion
+	case digest(data) == v3Hash:
+		return "stale", "3"
 	case digest(data) == v2Hash:
 		return "stale", "2"
 	case digest(data) == v1Hash:

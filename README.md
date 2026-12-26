@@ -42,14 +42,14 @@ Arboveil lets people and agents run, verify and remove one worktree without chan
 
 | Promise | Code owner | Representative test | Coverage |
 | --- | --- | --- | --- |
-| Isolation: labels never establish ownership; main and sibling data survive | [`internal/gitwt`](internal/gitwt/gitwt.go), [`internal/daemon/hydrate.go`](internal/daemon/hydrate.go) | [`TestE2E_FiveParallelWorktreesTraceInboxResetAndGC`](internal/cli/e2e_test.go) | Covered |
+| Isolation: labels never establish ownership; main and sibling data survive | [`internal/gitwt`](internal/gitwt/gitwt.go), [`internal/daemon/hydrate.go`](internal/daemon/hydrate.go), [`internal/daemon/redis.go`](internal/daemon/redis.go), [`internal/envfile/sidecar.go`](internal/envfile/sidecar.go) | [`TestE2E_FiveParallelWorktreesTraceInboxResetAndGC`](internal/cli/e2e_test.go), [`TestRedisAssignsOnlyConfirmedEmptyDatabases`](internal/daemon/redis_test.go), [`TestIsolateLocalSidecars`](internal/envfile/sidecar_test.go) | Covered |
 | Single daemon writer: only the daemon changes the registry | [`internal/daemon/internal/state`](internal/daemon/internal/state/state.go) (private import) | [`TestDoctorReadOnlyStateDB`](internal/cli/diagnostics_test.go) | Covered by `TestSingleStateWriterBoundary` |
-| Privacy: configured mail and webhooks stay local; diagnostics hide secrets | [`internal/envfile`](internal/envfile/envfile.go), [`internal/sink`](internal/sink/sink.go), [`internal/redact`](internal/redact/redact.go), [`internal/proxy`](internal/proxy/proxy.go) | [`TestMarshalIndentedJSONScrubsEscapedSecretCharacters`](internal/redact/redact_test.go) | Partial: user commands can bypass injected endpoints |
+| Privacy: configured mail and webhooks stay local; diagnostics hide secrets | [`internal/envfile`](internal/envfile/envfile.go), [`internal/sink`](internal/sink/sink.go), [`internal/redact`](internal/redact/redact.go), [`internal/proxy`](internal/proxy/proxy.go), [`internal/envfile/copy.go`](internal/envfile/copy.go) | [`TestMarshalIndentedJSONScrubsEscapedSecretCharacters`](internal/redact/redact_test.go), [`TestCopyFilesGuards`](internal/envfile/copy_test.go), [`TestTraceAndStatusHideRequestURLSecretsWhilePreservingUpstream`](internal/cli/trace_privacy_test.go) | Partial: user commands can bypass injected endpoints |
 | Deterministic selection: equivalent inputs choose the same service, whatever the start order | [`internal/config`](internal/config/config.go) (`MachinePort`, `ServiceOrder`), [`internal/proxy`](internal/proxy/proxy.go) (`selectTarget`) | [`TestConfigLoadAndServiceOrder`](internal/config/config_test.go) | Covered |
-| Safe reuse: `up` reuses only a matching live stack; spares go to one claimant | [`internal/daemon/session.go`](internal/daemon/session.go), [`internal/db/standby.go`](internal/db/standby.go) | [`TestMySQLStandby`](internal/db/mysql_test.go), [`TestInterruptedSQLiteHydrate` and `TestMySQLInterruptedHydrate`](internal/daemon/hydrate_interrupt_test.go), [`TestWarmInputContents`](internal/daemon/content_test.go), [`TestWarmLockContents`](internal/cli/content_test.go) | Interrupted setup and retry run on SQLite; MySQL tests require a disposable MariaDB or MySQL via `ARBOVEIL_TEST_MYSQL` |
-| Lifecycle: only ready services get traffic; sleep can wake, explicit stop cannot | [`internal/supervisor`](internal/supervisor/supervisor.go), [`internal/daemon/preview.go`](internal/daemon/preview.go), [`internal/proxy`](internal/proxy/proxy.go) | [`TestPreviewSleepAndWake`](internal/cli/sleep_test.go) | Covered |
-| Verified cleanup: removal rechecks the lease and preserves what it cannot verify | [`internal/daemon/fleet.go`](internal/daemon/fleet.go) (`remove`), [`internal/cli/wt.go`](internal/cli/wt.go), [`internal/gitwt`](internal/gitwt/gitwt.go), [`internal/deps`](internal/deps/deps.go) | [`TestRemoveRefusesStaleLeaseAfterReplacement`](internal/daemon/fleet_stale_cleanup_test.go), [`TestE2E_WTRemoveRefusesOnFailedGitStatusCheck`](internal/cli/part3_e2e_test.go) | Stale-lease refusal and unforced `wt rm` refusal on failed Git checks are covered |
-| Truthful automation: one redacted machine result with meaningful exit status | [`internal/cli`](internal/cli/cli.go), [`internal/aperr`](internal/aperr/errors.go), [`internal/onboarding`](internal/onboarding/onboarding.go) | [`TestE2E_HookSubcommandsQuietAndClean`](internal/cli/part3_e2e_test.go) | [Output schemas](docs/schemas) checked against real CLI results by `TestSchemasCompileAndValidateAllOutputs` |
+| Safe reuse: `up` reuses only a matching live stack; spares go to one claimant | [`internal/daemon/session.go`](internal/daemon/session.go), [`internal/db/standby.go`](internal/db/standby.go), [`internal/daemon/shared.go`](internal/daemon/shared.go) | [`TestMySQLStandby`](internal/db/mysql_test.go), [`TestInterruptedSQLiteHydrate` and `TestMySQLInterruptedHydrate`](internal/daemon/hydrate_interrupt_test.go), [`TestWarmInputContents`](internal/daemon/content_test.go), [`TestWarmLockContents`](internal/cli/content_test.go), [`TestEnsureSharedStartsOnce`](internal/daemon/shared_test.go) | Interrupted setup and retry run on SQLite; MySQL tests require a disposable MariaDB or MySQL via `ARBOVEIL_TEST_MYSQL` |
+| Lifecycle: only ready services get traffic; sleep can wake, explicit stop cannot | [`internal/supervisor`](internal/supervisor/supervisor.go), [`internal/daemon/preview.go`](internal/daemon/preview.go), [`internal/proxy`](internal/proxy/proxy.go), [`internal/cli/exec.go`](internal/cli/exec.go) | [`TestPreviewSleepAndWake`](internal/cli/sleep_test.go), [`TestPreviewLimitNeverStopsABusyPreview`](internal/daemon/preview_limit_test.go), [`TestExecStopsGrandchildren`](internal/cli/exec_e2e_test.go) | Covered |
+| Verified cleanup: removal rechecks the lease and preserves what it cannot verify | [`internal/daemon/fleet.go`](internal/daemon/fleet.go) (`remove`), [`internal/cli/wt.go`](internal/cli/wt.go), [`internal/gitwt`](internal/gitwt/gitwt.go), [`internal/deps`](internal/deps/deps.go), [`internal/db/gc.go`](internal/db/gc.go), [`internal/redisdb/redisdb.go`](internal/redisdb/redisdb.go) | [`TestRemoveRefusesStaleLeaseAfterReplacement`](internal/daemon/fleet_stale_cleanup_test.go), [`TestE2E_WTRemoveRefusesOnFailedGitStatusCheck`](internal/cli/part3_e2e_test.go), [`TestDBGCKeepsOrphanedLeases`](internal/daemon/dbgc_test.go), [`TestFlushRefusesOtherDatabasesAndHosts`](internal/redisdb/redisdb_test.go) | Stale-lease refusal and unforced `wt rm` refusal on failed Git checks are covered |
+| Truthful automation: one redacted machine result with meaningful exit status | [`internal/cli`](internal/cli/cli.go), [`internal/aperr`](internal/aperr/errors.go), [`internal/onboarding`](internal/onboarding/onboarding.go) | [`TestE2E_HookSubcommandsQuietAndClean`](internal/cli/part3_e2e_test.go), [`TestSchemasRejectMalformedPayloads`](internal/cli/schemas_test.go), [`TestSkillUpgrade`](internal/onboarding/skill_test.go) | [Output schemas](docs/schemas) checked against real CLI results by `TestSchemasCompileAndValidateAllOutputs` |
 | Standalone performance: a CGO-free binary with measured warm and proxy budgets | [`internal/cli`](internal/cli/latency_test.go), [`internal/proxy`](internal/proxy/latency_test.go), [CI](.github/workflows/ci.yml) | [`TestWarmCommands`](internal/cli/latency_test.go) | Partial: cross-compiling proves no runtime behavior |
 
 Gaps are open defects or missing checks, not accepted behavior. Close one by adding its check with the owning change.
@@ -107,7 +107,7 @@ Already using Playwright Test? After an authorized preview, the [opt-in example]
 
 Every package embeds [internal/onboarding/SKILL.md](internal/onboarding/SKILL.md) without installing instructions or hooks on install or startup. See [Choose a scope](site/src/agents.md#choose-a-scope) for the `arboveil skill` install, status, update and uninstall commands, host visibility paths and project-level shadowing. Limit global operations with `--targets codex,gemini,claude,antigravity` or `--user-home`, check [docs/schemas/skill.schema.json](docs/schemas/skill.schema.json) for JSON state, and uninstall managed copies before removing the package. For repository instructions without hooks, use `arboveil integrate --harnesses codex,gemini,antigravity,claude-skill --json`; reserve hook-enabling `claude` and `all` targets for trusted projects.
 
-#### Parallel check replies (guide v3)
+#### Parallel check replies (guide v4)
 
 For authorized parallel previews or tests, follow the task-reply format, revision/build verification, privacy rules and cleanup-owner boundaries in [SKILL.md](internal/onboarding/SKILL.md#parallel-preview-or-test-reply) and [site/src/agents.md](site/src/agents.md#choose-a-scope). Use the project's runner or the [optional Playwright example](docs/integrations/arboveil-preview), and see [Troubleshooting parallel previews](#troubleshooting-parallel-previews) for `doctor --parallel --json`.
 
@@ -195,11 +195,14 @@ copy_files = ["certs/*.pem", ".env.testing"] # gitignored files to copy from the
 cmd = "php artisan serve --host=127.0.0.1 --port=${PORT}"
 ready = "http://127.0.0.1:${PORT}/up"
 route = "/"
+# cwd = "api"
+# depends_on = ["vite"]
 
 [services.vite]
 cmd = "npm run dev -- --host 127.0.0.1 --port ${PORT} --strictPort"
 ready = "tcp://127.0.0.1:${PORT}"
 hmr = true
+# hmr_paths = ["/docs/_next/webpack-hmr"] # extra hot-reload paths for this service
 
 [deps]
 strategy = "auto" # auto | store | cow | hash-pool | install | none
@@ -218,9 +221,17 @@ schema_paths = []        # extra files or directories that change the schema
 mail_sink = true
 webhook_sink = true
 redis_isolate = true
+redis_mode = "auto" # auto | db | prefix
 storage_isolate = true
 block_live_keys = true
+
+# Backing services every worktree shares; Arboveil never stops them.
+[shared_services.postgres]
+ready = "tcp://127.0.0.1:5432"
+start_cmd = "docker compose up -d pgsql" # optional; runs in the main checkout
 ```
+
+See [Redis isolation](#redis-isolation) and [Compose stacks and shared services](#compose-stacks-and-shared-services). Machine-wide limits are not set here: `max_active_previews` belongs in `~/.arboveil/config.toml`, as in [Limiting running previews](#limiting-running-previews).
 
 ## Parallel worktrees
 

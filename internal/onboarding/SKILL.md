@@ -2,7 +2,7 @@
 name: arboveil
 description: Use Arboveil for isolated Git worktree previews, service status, browser profiles and 5xx diagnostics in configured projects, with a preflight and a per-harness fallback to the default workflow when Arboveil fails.
 ---
-<!-- managed by arboveil skill v3 -->
+<!-- managed by arboveil skill v4 -->
 
 # Isolated worktree previews
 
@@ -87,6 +87,32 @@ Fallback never skips verification: run the project's tests and check the result 
 6. Close the isolated browser before teardown. Require explicit intent and verify the
    target before `down`, `db reset`, `clean`, orphan cleanup or `wt rm`. Never infer
    permission to use `--force`, discard changes or recursively delete dependency links.
+
+## Small output, bounded commands and limits
+
+These need a release newer than v0.2.2. An older binary may ignore an unknown flag,
+so confirm `arboveil --help` lists a guard before relying on it.
+
+- Add `--compact` (`-c`) for the same JSON on one line; with `exec`, put it before the command.
+- `--linked-only` refuses the main checkout; `--expect-env <VAR>` refuses unless
+  that variable holds the current worktree's absolute path. Never drop either to
+  get past its refusal.
+- `arboveil --cwd "<worktree_path>" exec --json --timeout 5m -- <command>` stops
+  the whole process tree at the limit. `--service <name>` uses that service's
+  directory and environment; `--no-hydrate` never installs, migrates or runs hooks
+  and fails with `NOT_HYDRATED`. Output is truncated unless `--full-output`.
+- Read less: `logs --summary`, `ls --summary`, and on `logs`, `trace` and `inbox`
+  `--since 5m` or `--grep <regexp>`; `logs` and `trace` take `--service`, `trace`
+  and `inbox` take `--path`, `trace` takes `--status 5xx`. Instead of polling, use
+  `--wait 30s` (at most 60s; `timed_out: true` means no match).
+- `gc --db --dry-run --json` lists unused database templates and abandoned builds.
+  Run `gc --db` only on request.
+- `max_active_previews` (top of `~/.arboveil/config.toml`, or
+  `ARBOVEIL_MAX_ACTIVE_PREVIEWS`) sleeps the least recently visited idle preview
+  past the limit. It is the user's machine setting; change it only when asked.
+- `[shared_services.<name>]` in `arboveil.toml` (`ready`, optional `start_cmd`)
+  is one backing stack for all worktrees. `start_cmd` is a project command: review
+  it like a hook. Arboveil never stops a shared service, and neither should you.
 
 ## Parallel preview or test reply
 

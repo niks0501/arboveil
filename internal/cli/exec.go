@@ -343,7 +343,9 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 	// already masked and capped, and a secret can read like part of a mask or a key.
 	enc := json.NewEncoder(r.Stdout)
 	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
+	if !r.Compact {
+		enc.SetIndent("", "  ")
+	}
 	if err := enc.Encode(payload); err != nil {
 		return err
 	}
