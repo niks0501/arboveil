@@ -144,6 +144,53 @@ func TestPreviewLimitNeverStopsABusyPreview(t *testing.T) {
 	wantStates(t, []string{"running", "sleeping"}, a, b)
 }
 
+// A start's settling pass can run after another preview was used.
+func TestPreviewLimitLateSettleKeepsTheLatestUsed(t *testing.T) {
+	d := limitedDaemon(t, "1")
+	a := upPreview(t, d, "a", "")
+	a.Lock()
+	p := a.preview
+	a.Unlock()
+	release, err := p.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := upPreview(t, d, "b", "")
+	wantStates(t, []string{"running", "running"}, a, b)
+	// Keep release from queuing its own pass, so only the late one can act.
+	d.settling.Lock()
+	d.overLimit.Store(false)
+	d.settling.Unlock()
+	release()
+	d.settlePreviews()
+	wantStates(t, []string{"running", "sleeping"}, a, b)
+}
+
+// A preview used while a pass works is no longer the one to sleep next.
+func TestPreviewLimitSettleReordersAfterUse(t *testing.T) {
+	d := limitedDaemon(t, "3")
+	a := upPreview(t, d, "a", "")
+	b := upPreview(t, d, "b", "")
+	c := upPreview(t, d, "c", "")
+	a.Lock()
+	first := a.preview
+	a.Unlock()
+	b.Lock()
+	second := b.preview
+	b.Unlock()
+	d.settling.Lock()
+	d.maxPreviews = 1
+	first.stopFn = func(key string) error {
+		second.mu.Lock()
+		second.touch()
+		second.mu.Unlock()
+		return d.supMgr.StopWorktree(key)
+	}
+	d.settling.Unlock()
+	d.settlePreviews()
+	wantStates(t, []string{"sleeping", "running", "sleeping"}, a, b, c)
+}
+
 func TestPreviewLimitLeavesAlwaysOnPreviews(t *testing.T) {
 	d := limitedDaemon(t, "1")
 	always := upPreview(t, d, "always", "0")
