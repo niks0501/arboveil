@@ -9579,6 +9579,38 @@
         "impact": "Runtime behavior is unchanged. The site gains the reviewed v0.3.0 guide data: commands, flags, settings, examples, limits, upgrade steps and release notes grouped by category, shown once v0.3.0 is published. The shared agent and troubleshooting text no longer calls the newer Redis limits and guide v4 unreleased, the guide, install and home pages say a package feed can lag behind a release, a release note can date or correct its example, the reference checks read the flags that helper functions parse, and the example check accepts the branched ls and logs schemas.",
         "example": "Inspect site/editions/v0.3.0.json before the release is published.",
         "guide": ""
+      },
+      {
+        "id": "late-fork-stop",
+        "category": "Fixed",
+        "title": "Stopping a command also ends a process forked at the last moment",
+        "impact": "On macOS and Linux, a process that a command or orphaned service starts just before it is killed no longer survives the stop, which could also report that the process group was not signalled.",
+        "example": "Stop a command whose shell ignores SIGTERM and keeps starting short-lived processes; none of them remain afterwards.",
+        "guide": "troubleshooting/"
+      },
+      {
+        "id": "release-review-lock-030",
+        "category": "Maintenance",
+        "title": "Record the unpublished v0.3.0 review lock",
+        "impact": "Runtime behavior is unchanged. The release review manifest gains an unpublished v0.3.0 entry for commit baa4d3f, with its 30 commits and pull requests, feature and flag checklists, an empty first-fix list, the renderer pin, artwork digests and the expected generated notes.",
+        "example": "Inspect site/automation/review.json under releases.v0.3.0 before the release is published.",
+        "guide": ""
+      },
+      {
+        "id": "preview-limit-late-check",
+        "category": "Fixed",
+        "title": "A delayed limit check no longer sleeps the preview you just used",
+        "impact": "With max_active_previews set, a check queued by one preview's start could run late and sleep another preview that had been used since. It now leaves the most recently used preview running. No limit is set by default.",
+        "example": "Set max_active_previews = 1, keep a request open on one preview, start a second, then finish the request; the first stays running and the second sleeps.",
+        "guide": "reference/"
+      },
+      {
+        "id": "edition-v0-3-0-refresh",
+        "category": "Documentation",
+        "title": "Add the late fixes to the v0.3.0 release notes",
+        "impact": "Runtime behavior is unchanged. The v0.3.0 release notes now also list the fix for a process forked while a command is being stopped, the fix for a delayed limit check sleeping the preview you just used, the release review lock and this refresh.",
+        "example": "Inspect notes.entries in site/editions/v0.3.0.json before the release is published.",
+        "guide": ""
       }
     ]
   }
