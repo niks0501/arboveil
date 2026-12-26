@@ -3782,7 +3782,7 @@
     },
     {
       "name": "doctor",
-      "usage": "doctor [--parallel]",
+      "usage": "arboveil doctor [--parallel]",
       "aliases": [],
       "flags": [
         {
@@ -4409,7 +4409,7 @@
           "name": "--harnesses",
           "value": "list",
           "default": "universal",
-          "effect": "Repeat or use commas. universal (agents, infinitary, codex, gemini, gemini-cli, antigravity) writes shared guidance. claude-skill (claude-code) writes guidance only. claude, pi and git add executable integrations. all selects universal plus those three.",
+          "effect": "Repeat or use commas. universal (agents, infinitary, codex, gemini, gemini-cli, antigravity, cursor, opencode) writes shared guidance. claude-skill (claude-code) writes guidance only. claude, pi and git add executable integrations. all selects universal plus those three.",
           "aliases": [],
           "inline": true
         },
@@ -4490,7 +4490,7 @@
           "name": "--targets",
           "value": "list",
           "default": "all",
-          "effect": "Repeat or separate names with commas: codex and gemini (gemini-cli) share one copy; claude (claude-code) and antigravity have separate copies.",
+          "effect": "Repeat or separate names with commas: codex, gemini (gemini-cli), cursor and opencode share one copy; claude (claude-code) and antigravity have separate copies.",
           "aliases": [
             "-targets"
           ],
@@ -4554,7 +4554,7 @@
           "name": "--targets",
           "value": "list",
           "default": "all",
-          "effect": "Repeat or separate names with commas: codex and gemini (gemini-cli) share one copy; claude (claude-code) and antigravity have separate copies.",
+          "effect": "Repeat or separate names with commas: codex, gemini (gemini-cli), cursor and opencode share one copy; claude (claude-code) and antigravity have separate copies.",
           "aliases": [
             "-targets"
           ],
@@ -4618,7 +4618,7 @@
           "name": "--targets",
           "value": "list",
           "default": "all",
-          "effect": "Repeat or separate names with commas: codex and gemini (gemini-cli) share one copy; claude (claude-code) and antigravity have separate copies.",
+          "effect": "Repeat or separate names with commas: codex, gemini (gemini-cli), cursor and opencode share one copy; claude (claude-code) and antigravity have separate copies.",
           "aliases": [
             "-targets"
           ],
@@ -4682,7 +4682,7 @@
           "name": "--targets",
           "value": "list",
           "default": "all",
-          "effect": "Repeat or separate names with commas: codex and gemini (gemini-cli) share one copy; claude (claude-code) and antigravity have separate copies.",
+          "effect": "Repeat or separate names with commas: codex, gemini (gemini-cli), cursor and opencode share one copy; claude (claude-code) and antigravity have separate copies.",
           "aliases": [
             "-targets"
           ],
@@ -4969,7 +4969,7 @@
       "name": "--linked-only",
       "value": "",
       "default": "false",
-      "effect": "Refuse to run in the main checkout (NOT_LINKED_WORKTREE).",
+      "effect": "Refuse to run in the main checkout (NOT_LINKED_WORKTREE). Not checked for help, version or skill.",
       "aliases": [],
       "inline": false
     },
@@ -4977,7 +4977,7 @@
       "name": "--expect-env",
       "value": "name",
       "default": "none",
-      "effect": "Refuse unless this environment variable holds the absolute path of the current worktree (EXPECT_ENV_MISMATCH).",
+      "effect": "Refuse unless this environment variable holds the absolute path of the current worktree (EXPECT_ENV_MISMATCH). Not checked for help, version or skill.",
       "aliases": [],
       "inline": true
     }
@@ -5454,7 +5454,7 @@
     ],
     "removedSettings": [],
     "behavior": {
-      "global": "New --compact, --linked-only and --expect-env flags apply to every command.",
+      "global": "New --compact, --linked-only and --expect-env global flags. The two checkout guards are not checked for help, version or skill, so they do not protect user-wide skill writes.",
       "inspect": "Reads Python, Rust, Go, Ruby and common JavaScript stacks without network access, and lists root Compose services and collisions.",
       "hydrate": "Probes shared services, copies chosen ignored files, isolates Redis per server, names sidecars per worktree and refuses server databases Arboveil did not create. Requests that depend on these rules refuse an older daemon.",
       "up": "Services get each other’s internal URLs, the allowed origins and forwarded headers, and hot reload paths reach their service. An optional limit can sleep the least recently visited idle preview.",
@@ -7051,7 +7051,7 @@
         "internal/daemon/redis.go",
         "README.md"
       ],
-      "impact": "A worktree gets only a key prefix when no database can be given, such as on a remote, TLS, unnamed or offline server, a cluster or a full server. A prefix isolates only apps that read it, and clean does not delete prefixed keys.",
+      "impact": "Under redis_mode auto, a worktree gets only a key prefix when no database can be given, such as on a remote, TLS, unnamed or offline server, a cluster or a full server. db refuses instead, and prefix always uses a key prefix. A prefix isolates only apps that read it, and clean does not delete prefixed keys.",
       "workaround": "Confirm the app reads REDIS_PREFIX or a queue prefix, or set redis_mode to db to refuse instead. Delete prefixed keys yourself when needed.",
       "followup": "Recheck which framework prefix variables are set.",
       "id": "redis-prefix-v0-3-0",
@@ -7082,7 +7082,7 @@
         "README.md"
       ],
       "impact": "A PostgreSQL, MySQL or MariaDB database that Arboveil has no record of creating stops setup with DB_NOT_OWNED and is left in place, including worktree databases made by earlier versions. A database another tool recreated loses the mark.",
-      "workaround": "Back up data you need from the old database, remove it yourself when you no longer need it, then hydrate again.",
+      "workaround": "Confirm the named database is this worktree’s old copy, never the source database or one you cannot identify. Back up what you need, remove it yourself once you no longer need it, then hydrate again.",
       "followup": "Recheck ownership records, marks and refusal paths.",
       "id": "database-ownership-v0-3-0",
       "version": "v0.3.0",
@@ -7108,7 +7108,7 @@
         "internal/cli/fleet.go"
       ],
       "impact": "gc --db removes only unused templates and staging databases Arboveil recorded creating. Databases with open sessions, ones from earlier versions and MySQL spares left by a stopped daemon are skipped or only reported.",
-      "workaround": "Run gc --db --dry-run first and read skipped. Remove anything else yourself after checking that it is unused.",
+      "workaround": "Run gc --db --dry-run first and read skipped. Remove anything else yourself only after confirming it is a disposable copy, not your source database, and that nothing uses it.",
       "followup": "Recheck what is recorded and what each engine can prove.",
       "id": "database-cleanup-v0-3-0",
       "version": "v0.3.0",
@@ -9218,11 +9218,11 @@
   ],
   "fixes": [],
   "retired": {
-    "redis-slots": "Replaced in v0.3.0: numbered databases are now shared across projects per Redis server, with a key prefix when none can be given. redis-isolation and redis-prefix describe the remaining limits."
+    "redis-slots": "Replaced in v0.3.0: numbered databases are now shared across projects per Redis server, with a key prefix under redis_mode auto when none can be given. redis-isolation and redis-prefix describe the remaining limits."
   },
   "notes": {
-    "summary": "Adds exec run controls, filtered and waiting reads, compact output, shared backing services, database branches with cleanup, per-server Redis isolation, copied ignored files, more stack detection and agent guide v4. Upgrading needs a daemon restart, and older server databases need a backup and removal.",
-    "upgrade": "Let running exec commands and previews finish, then update with the method you installed with and check `arboveil --version`. Stop an older daemon with `arboveil daemon stop`; this also stops running previews, and the next up starts them again. PostgreSQL, MySQL and MariaDB worktree databases made by earlier versions are no longer reused, so setup in those worktrees stops with DB_NOT_OWNED. Back up anything you need from the old database, remove it yourself, then hydrate again. Arboveil does not delete it for you. A Redis database stored by an earlier version is kept only if it is empty at the first hydrate; otherwise the worktree gets another database or a key prefix, and a prefix isolates only apps that read it. With --json, exec now keeps 32 KiB of each output stream unless you pass --full-output. An installed agent skill stays at its old guide until you run arboveil skill update --global. Package managers may offer 0.3.0 at different times, and their 0.3.0 installs are not yet checked.",
+    "summary": "Adds exec run controls, filtered and waiting reads, compact output, shared backing services, database branches with cleanup, per-server Redis isolation, copied ignored files, more stack detection and agent guide v4. Upgrading needs a daemon restart. Server database copies made by earlier versions are no longer reused: back one up, and remove it only after confirming it is a worktree copy you no longer need.",
+    "upgrade": "Let running exec commands and previews finish, then update with the method you installed with and check `arboveil --version`. Stop an older daemon with `arboveil daemon stop`; this also stops running previews, and the next up starts them again. PostgreSQL, MySQL and MariaDB worktree databases made by earlier versions are no longer reused, so setup in those worktrees stops with DB_NOT_OWNED. The error names a database but cannot say whose it is. Confirm it is that worktree’s old copy: never remove the source database your main checkout uses, or one you cannot identify. Back up what you need from it, remove it yourself once you no longer need it, then hydrate again. Arboveil does not delete it for you. A Redis database stored by an earlier version is kept only if it is empty at the first hydrate; otherwise the worktree gets another database. Under redis_mode auto it gets a key prefix when no database can be given, while db refuses instead. A prefix isolates only apps that read it. With --json, exec now keeps 32 KiB of each output stream unless you pass --full-output. An installed agent skill stays at its old guide until you run arboveil skill update --global. Package managers may offer 0.3.0 at different times, and their 0.3.0 installs are not yet checked.",
     "entries": [
       {
         "id": "release-review-lock-022",
@@ -9254,7 +9254,8 @@
         "title": "Point the Scoop and Homebrew channels at v0.2.2",
         "impact": "Runtime behavior is unchanged. The public Scoop and Homebrew manifests now name the v0.2.2 archives, and their checksums match the v0.2.2 SHA256SUMS. npm already answered 200 at 0.2.2 for all seven packages. Installs at 0.2.2 through Scoop or Homebrew are not yet tested.",
         "example": "Run scoop install arboveil or brew install niks0501/arboveil/arboveil, then arboveil --version. Confirm the output names 0.2.2 before relying on it.",
-        "guide": "install/"
+        "guide": "install/",
+        "note": "This check dates from the v0.2.2 release. A current install names a newer version."
       },
       {
         "id": "journey-search-reload-022",
@@ -9278,7 +9279,8 @@
         "title": "Check the v0.2.2 Scoop and Homebrew installs natively",
         "impact": "Install evidence for Scoop and Homebrew now names Arboveil 0.2.2 and the platforms that passed the native install check: Windows x64, Ubuntu x64 and macOS ARM64. Runtime behavior is unchanged.",
         "example": "Run arboveil --version after installing from Scoop or Homebrew and confirm it names 0.2.2.",
-        "guide": "install/"
+        "guide": "install/",
+        "note": "This check dates from the v0.2.2 release. A current install names a newer version."
       },
       {
         "id": "short-install-commands",
@@ -9286,7 +9288,8 @@
         "title": "Show only Scoop, Homebrew and npm on current install pages",
         "impact": "Runtime behavior and hosted installer files are unchanged. Current and latest stable website install pages now show only Scoop, Homebrew and npm commands without long PowerShell or POSIX shell bootstrap commands or manual archive sections. Older pinned edition pages retain their original direct-script and manual archive instructions.",
         "example": "Open /arboveil/docs/install/ or /arboveil/v0.2.2/docs/install/ and confirm only Scoop, Homebrew and npm appear.",
-        "guide": "install/"
+        "guide": "install/",
+        "note": "This check dates from when v0.2.2 was current. Once a newer release is current, the pinned v0.2.2 install page also shows the direct scripts and archives."
       },
       {
         "id": "arboveil-launch-page",
@@ -9550,7 +9553,8 @@
         "title": "Guide v4, compact exec output and copied-file schemas",
         "impact": "exec --compact now prints one line, the hydrate and wt new schemas accept blocked live keys in copied files, and the bundled agent guide v4 covers the newer limits and guards.",
         "example": "arboveil skill update --targets all",
-        "guide": "agents/"
+        "guide": "agents/",
+        "note": "As written, the command is refused because skill needs --global. Run `arboveil skill update --global --targets all`."
       },
       {
         "id": "archive-category-groups",
@@ -9561,10 +9565,18 @@
         "guide": ""
       },
       {
+        "id": "search-quoted-entry",
+        "category": "Fixed",
+        "title": "Search opens the release note that holds the searched words",
+        "impact": "On the website, searching for words from one release note now opens that note. Before, the last note on a release page also counted the text listed under it, so search could open that note instead. Arboveil CLI behavior is unchanged.",
+        "example": "Search the website for a sentence from one release note and open the first result.",
+        "guide": ""
+      },
+      {
         "id": "edition-v0-3-0",
         "category": "Documentation",
         "title": "Prepare the v0.3.0 guide and release notes",
-        "impact": "Runtime behavior is unchanged. The site gains the reviewed v0.3.0 guide data: commands, flags, settings, examples, limits, upgrade steps and release notes grouped by category, shown once v0.3.0 is published. The shared agent and troubleshooting text no longer calls the newer Redis limits and guide v4 unreleased, the reference checks read the flags that helper functions parse, and the example check accepts the branched ls and logs schemas. Searching for a release note sentence now opens the entry that quotes it.",
+        "impact": "Runtime behavior is unchanged. The site gains the reviewed v0.3.0 guide data: commands, flags, settings, examples, limits, upgrade steps and release notes grouped by category, shown once v0.3.0 is published. The shared agent and troubleshooting text no longer calls the newer Redis limits and guide v4 unreleased, the reference checks read the flags that helper functions parse, and the example check accepts the branched ls and logs schemas.",
         "example": "Inspect site/editions/v0.3.0.json before the release is published.",
         "guide": ""
       }

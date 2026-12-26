@@ -103,7 +103,7 @@ To preview the user-wide destinations without writing:
 
 <pre data-copy="Preview guide destinations">arboveil skill install --global --dry-run</pre>
 
-Claude Code uses `~/.claude/skills`. Codex and Gemini CLI share `~/.agents/skills`; changing one affects both. Antigravity App and CLI also read that directory but prefer `~/.gemini/config/skills`, which covers the IDE. Each copy lives under `arboveil/SKILL.md`.
+Claude Code uses `~/.claude/skills`. Codex and Gemini CLI share `~/.agents/skills`, as do Cursor and OpenCode in releases newer than v0.2.2; changing that copy affects each of them. Antigravity App and CLI also read that directory but prefer `~/.gemini/config/skills`, which covers the IDE. Each copy lives under `arboveil/SKILL.md`.
 
 Install only if you want these instructions for this user:
 

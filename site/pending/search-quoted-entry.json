@@ -1,0 +1,15 @@
+{
+  "id": "search-quoted-entry",
+  "category": "Fixed",
+  "title": "Search opens the release note that holds the searched words",
+  "impact": "On the website, searching for words from one release note now opens that note. Before, the last note on a release page also counted the text listed under it, so search could open that note instead. Arboveil CLI behavior is unchanged.",
+  "example": "Search the website for a sentence from one release note and open the first result.",
+  "guide": "",
+  "review": {
+    "limits": "Changes only where a website search result lands; no CLI behavior or limit changes.",
+    "guideExemption": "A website search fix; the guides and the shared limits register are unchanged."
+  },
+  "paths": [
+    "site/src/client.js"
+  ]
+}

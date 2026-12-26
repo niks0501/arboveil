@@ -54,7 +54,8 @@ function execOptions(body) {
   const names = [...block.matchAll(/^\t\tcase (".*?"):/gm)].flatMap(m => literals(m[1]));
   const valueless = literals(required(body, /if inline && \((.*)\) \{/, 'exec valueless flags'));
   required(body, /name, value, inline := strings\.(Cut)\(args\[i\], "="\)/, 'exec inline values');
-  return [...new Set([...options(body), ...names, ...names.filter(n => !valueless.includes(n)).map(n => `${n}=`)])];
+  // Only the switch accepts a flag; the parser also names flags it refuses a value for.
+  return [...names, ...names.filter(n => !valueless.includes(n)).map(n => `${n}=`)];
 }
 
 // A name outside takeFilters' own list goes back to the handler, not into the filter.

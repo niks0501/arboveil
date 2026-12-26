@@ -17,7 +17,7 @@ const diagrams = [
     'isolation',
     'why-arboveil',
     'Separate files are only the start',
-    'Two checkouts can share ports, cookies and test records. Use distinct hostnames, host-only cookies and separate browser profiles. Set database.mode explicitly; the default is none. In the sample each linked checkout copies the SQLite seed. Check database.path before writing. PostgreSQL templates and MySQL copies need permissions. Redis provides numbered slots, not separate servers. Check the injected storage path and avoid shared external buckets.',
+    'Two checkouts can share ports, cookies and test records. Use distinct hostnames, host-only cookies and separate browser profiles. Set database.mode explicitly; the default is none. In the sample each linked checkout copies the SQLite seed. Check database.path before writing. PostgreSQL templates and MySQL copies need permissions. Redis provides numbered databases, not separate servers. In releases newer than v0.2.2, redis_mode auto falls back to a key prefix only when no database can be given, db refuses instead, and a prefix isolates only apps that read it. Check the injected storage path and avoid shared external buckets.',
     'hydrate',
     'database-mode',
   ],

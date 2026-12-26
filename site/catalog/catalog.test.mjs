@@ -76,7 +76,7 @@ test('reject unmatched schema in the historical tag', () => {
 });
 
 // The v0.3.0 edition is reviewed against its product commit before any tag
-// exists, and the release task asks that its missing and stale entries fail.
+// exists. A missing or stale entry must fail.
 const candidate = '3259d20953df47573a384e9efed9a23014962911';
 const older = readRelease('v0.2.2', { 'v0.2.2': review.releases['v0.2.2'].sha });
 const next = readSource('v0.3.0', candidate);
@@ -112,6 +112,8 @@ for (const [name, mutate, error] of [
 
 for (const [name, oldText, newText, error] of [
   ['new exec flag', 'case "--full-output":\n\t\t\to.maxOutput = 0', 'case "--full-output", "--all-output":\n\t\t\to.maxOutput = 0', /exec flags: missing \[--all-output/],
+  // A rejection that names a flag does not make the parser accept it.
+  ['exec flag only rejected', 'case "--no-hydrate":\n\t\t\to.noHydrate = true\n\t\t', '', /exec flags: .*obsolete \[--no-hydrate/],
   ['unreadable exec parser', 'switch name {', 'switch flag := name; flag {', /exec flag switch/],
   ['unreadable read filters', '!slices.Contains([]string{', '!slices.Contains(filterNames(', /filter names/],
   ['changed filter list', 'takeFilters("inbox", args, "--since", "--grep", "--path", "--wait")', 'takeFilters("inbox", args, "--since", "--grep", "--wait")', /inbox flags: .*obsolete \[--path/],

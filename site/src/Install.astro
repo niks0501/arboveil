@@ -37,7 +37,7 @@ const methods = [
 {historical && <p>Direct installs don’t edit profiles. For future sessions add <code>%LOCALAPPDATA%\Arboveil\bin</code> to your Windows user PATH or <code>$HOME/.local/bin</code> to your shell profile’s PATH. For a custom install set <code>ARBOVEIL_INSTALL_DIR</code> to the same absolute directory for every operation and use that directory on PATH instead.</p>}
 <p>For a service or GUI, set PATH in its launcher or use the absolute executable. Restart the shell, agent or service. Check from that environment:</p>
 <div class="command"><strong>Verify version</strong><pre data-copy="Verify version">arboveil --version</pre></div>
-<p>Expect {stable.slice(1)} and your OS and CPU. Managers follow their feeds, not a pin. If different, refresh manager metadata and check <code>Get-Command arboveil -All</code> or <code>command -v arboveil</code> for another copy.</p>
+<p>Expect {stable.slice(1)} and your OS and CPU. Managers follow their feeds, not a pin, and a feed can offer a new release later than this page. If different, refresh manager metadata and check <code>Get-Command arboveil -All</code> or <code>command -v arboveil</code> for another copy.</p>
 <p><a href={docs + 'agents/'}>Enable or refresh the optional guide<Icon name="arrow" /></a> Updating the CLI does not update installed instructions.</p>
 <details><summary>Remove Arboveil safely</summary>
   <p>Revoke startup in each checkout and uninstall managed guides first. Stop running instances. Use only the original method. {historical ? 'For manual installs remove only the verified executable. Undo your own PATH edits; keep' : 'Keep'} project files and runtime data.</p>

@@ -205,6 +205,7 @@ const affected = {
                       Example, guide and sources<span class="sr"> for <Fragment set:html={mono(e.title)} /></span>
                     </summary>
                     <p class="example" set:html={mono(e.example)} />
+                    {e.note && <p set:html={mono(e.note)} />}
                     <div class="links" data-pagefind-ignore>
                       <a href={docs + e.guide}>
                         {stable} · {topics[e.guide]}

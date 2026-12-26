@@ -113,7 +113,8 @@ function compareReleases(delta, before, after) {
       for (const flag of a.flags) if (!flag.endsWith('=') && !b.flags.includes(flag)) set.add(`${group} ${flag}`);
     }
   }
-  // Global flags apply to every command, so their delta is declared under 'global'.
+  // Global flags are parsed ahead of every command, though not every command acts on each, so
+  // their delta is declared under 'global'.
   // A flag in both releases must also keep the same spellings.
   const base = flag => flag.replace(/=.*/, '');
   const [oldBases, newBases] = [before, after].map(release => release.flags.map(base));
