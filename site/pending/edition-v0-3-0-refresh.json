@@ -1,0 +1,15 @@
+{
+  "id": "edition-v0-3-0-refresh",
+  "category": "Documentation",
+  "title": "Add the late fixes to the v0.3.0 release notes",
+  "impact": "Runtime behavior is unchanged. The v0.3.0 release notes now also list the fix for a process forked while a command is being stopped, the fix for a delayed limit check sleeping the preview you just used, the release review lock and this refresh.",
+  "example": "Inspect notes.entries in site/editions/v0.3.0.json before the release is published.",
+  "guide": "",
+  "review": {
+    "limits": "The edition is not rendered until a published v0.3.0 release exists. Its examples were captured before the two late fixes and were not captured again.",
+    "guideExemption": "Only release note entries are added; guides, commands, settings and schemas are unchanged."
+  },
+  "paths": [
+    "site/editions/v0.3.0.json"
+  ]
+}
