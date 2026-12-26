@@ -319,6 +319,26 @@ try {
           release.prerelease ? 'Prerelease' : release.version === stable ? 'Latest stable' : 'Historical',
         ),
       );
+      // Readers see what was fixed: a v0.3.0 first fix is marked on its own note only, though its
+      // commit can also carry notes for added features.
+      if (release.version === 'v0.3.0')
+        assert.deepEqual(
+          await page.evaluate(() =>
+            [...document.querySelectorAll('article[id^="v0.3.0-"]')]
+              .filter((a) => [...a.querySelectorAll(':scope > p > a')].some((l) => l.textContent.trim() === 'Fixed in v0.3.0'))
+              .map((a) => a.id.slice('v0.3.0-'.length))
+              .sort(),
+          ),
+          [
+            'commented-live-keys',
+            'exec-keeps-preview-awake',
+            'orphaned-services',
+            'plain-mail-settings',
+            'repeated-live-keys',
+            'windows-daemon-git-interrupted',
+            'writable-generated-dependencies',
+          ],
+        );
     }
     await open('docs/reference/#trace');
     if (width < 940) await el('#menu').click();

@@ -32,8 +32,10 @@ const groups = (release) =>
       entries: release.entries.filter((e) => e.category === category),
     }));
 const fixFor = (l) => fixes.find((f) => f.key === l.key);
+// One commit can carry several release entries; a fix that names its entry belongs to that one only.
+const fixesEntry = (f, e) => e.commits.includes(f.commit) && (!f.entry || f.entry === e.id);
 const fixedEntry = (l) =>
-  releases.find((r) => r.version === l.fixed)?.entries.find((e) => e.commits.includes(fixFor(l)?.commit));
+  releases.find((r) => r.version === l.fixed)?.entries.find((e) => fixesEntry(fixFor(l), e));
 const affected = {
   'agent-skills': 'skill status',
   'trusted-startup': 'integrate',
@@ -183,7 +185,7 @@ const affected = {
           <div data-group>
             <h3 id={g.id}>{g.category}</h3>
             {g.entries.map((e) => {
-              const fix = fixes.find((f) => e.commits.includes(f.commit)),
+              const fix = fixes.find((f) => fixesEntry(f, e)),
                 warning = limits.find((l) => l.key === fix?.key);
               const cmd = r.version === stable && commands.find((c) => c.name === affected[e.id]);
               return (

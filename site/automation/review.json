@@ -1,5 +1,5 @@
 {
-  "renderer": "676d49885e1aec5bd5be7a5bace277c7b5675952",
+  "renderer": "00afc649ba8c4a8c56f9d92e2781d23d813e00e3",
   "baseline": "6e923af1cb6cc50c689052a89671721225b59e9e",
   "releases": {
     "v0.1.0": {
@@ -1199,7 +1199,7 @@
         "clean --merged",
         "clean --dry-run"
       ],
-      "fix": [],
+      "fix": ["orphaned-services", "shared-generated-packages", "repeated-live-keys", "commented-live-keys", "windows-daemon-git", "exec-preview-sleep", "mail-tls-settings"],
       "renderer": "676d49885e1aec5bd5be7a5bace277c7b5675952",
       "artwork": {
         "docs/assets/arboveil-logo.png": "2f906e330e27906f627e123741460da624178d58dcf8a205f5609cda10365b7b",
@@ -1251,18 +1251,18 @@
     }
   },
   "channels": {
-    "version": "v0.2.2",
-    "scoop": "5e8170b6f9afadbefc129dfa91ed5235437648c5d9f5a762d5abc63c8e805daf",
-    "homebrew": "be562d92f4ca0bb6679d671728d6955114bd0290c49c4c57297857d1f5a058f9",
+    "version": "v0.3.0",
+    "scoop": "493f84301ec6a021d720a7bc46c0152d3c41e5fee4e1282a4638be4711114761",
+    "homebrew": "e0a1971e00f60edf6e167f7b751903dbfee47eef8348240669182affcfdf6f1e",
     "npm": [200, 200, 200, 200, 200, 200, 200]
   },
   "errata": [
     {
       "version": "v0.2.2",
       "path": "editions/v0.2.2.json",
-      "blob": "835cae0bce619486e43e35ce6720e3449a90f0de",
-      "reason": "The v0.2.2 tag shipped its edition with an empty fixes list. Record the three first fixes named in the review lock and retire their v0.2.1 limits. Name 0.2.2 for the public Scoop and Homebrew feeds and for the npm packages and disposable npm install, which the tagged limits still gave as 0.2.1.",
-      "evidence": "Commits 3bd9d84, a9fa4fc and 542f082 in the v0.2.1..v0.2.2 range, the paths each changed, their reviewed pending notes, and Documentation run 50963279087. The reviewed v0.2.2 channel digests: the public Scoop manifest and Homebrew formula name 0.2.2 and hash to the reviewed digests, and the launcher and six platform packages answer 200 at 0.2.2, on December 22, 2026. The disposable Windows x64 npm install that printed 0.2.2 after Release run 50963033024."
+      "blob": "b47da8090f9a46144ae80e486225263be461a3de",
+      "reason": "The v0.2.2 tag shipped its edition with an empty fixes list. Record the three first fixes named in the review lock and retire their v0.2.1 limits. Name 0.2.2 for the public Scoop and Homebrew feeds and for the npm packages and disposable npm install, which the tagged limits still gave as 0.2.1. Add the seven Known issue limits that v0.3.0 first fixed.",
+      "evidence": "Commits 3bd9d84, a9fa4fc and 542f082 in the v0.2.1..v0.2.2 range, the paths each changed, their reviewed pending notes, and Documentation run 50963279087. The reviewed v0.2.2 channel digests: the public Scoop manifest and Homebrew formula name 0.2.2 and hash to the reviewed digests, and the launcher and six platform packages answer 200 at 0.2.2, on December 22, 2026. The disposable Windows x64 npm install that printed 0.2.2 after Release run 50963033024. The known issues follow the v0.2.2..v0.3.0 diffs of commits 59f4459, 29c94c5, 33f25b6, 7c14076, bfe3ffa, 836fe57 and e39a935, their regression tests and reviewed pending notes. Released 0.2.2 and 0.3.0 Windows x64 binaries reproduced the repeated key, commented key, TLS mail and exec sleep cases; the other three rest on source and tests."
     },
     {
       "version": "v0.2.1",
@@ -1281,9 +1281,9 @@
     {
       "version": "v0.3.0",
       "path": "editions/v0.3.0.json",
-      "blob": "210cffeb7ba80139c0e118312290ee27f743ad5e",
-      "reason": "Add the published SHA256SUMS text so the edition builds offline, and date the npm install checks in the upgrade advice and npm limit now that 0.3.0 is published. No release note entry changes.",
-      "evidence": "Release run 51952478325 published v0.3.0; the six downloaded archives and six sidecars matched SHA256SUMS on December 26, 2026. A disposable Windows x64 npm install printed arboveil 0.3.0 on December 26, 2026; the v0.2.2 npm check is dated December 22, 2026."
+      "blob": "91d8a5366ddca4bd33005f870d692e61af38d2c1",
+      "reason": "Add the published SHA256SUMS text so the edition builds offline, and date the npm install checks in the upgrade advice and npm limit now that 0.3.0 is published. No release note entry changes. Record the seven first fixes, retire their v0.2.2 limits, and report the public manifests and npm packages at 0.3.0.",
+      "evidence": "Release run 51952478325 published v0.3.0; the six downloaded archives and six sidecars matched SHA256SUMS on December 26, 2026. A disposable Windows x64 npm install printed arboveil 0.3.0 on December 26, 2026; the v0.2.2 npm check is dated December 22, 2026. The same fix commits. On December 26, 2026 the public Scoop and Homebrew manifests named 0.3.0 and matched the v0.3.0 SHA256SUMS, and the launcher and six platform packages answered 200."
     }
   ]
 }

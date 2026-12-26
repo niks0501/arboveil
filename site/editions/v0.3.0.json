@@ -6529,9 +6529,9 @@
         "docs/packaging/README.md",
         ".github/workflows/release.yml"
       ],
-      "impact": "Scoop and Homebrew installs and upgrades were last checked at 0.2.2. When this edition was written their manifests still named 0.2.2, and 0.3.0 was not yet installed through either manager.",
-      "workaround": "Keep your install method and check arboveil --version. If a manager does not offer 0.3.0 yet, use the verified GitHub archive. Hashes are not signatures.",
-      "followup": "Refresh both manifests to 0.3.0, then install and upgrade through each manager.",
+      "impact": "On December 26, 2026 the public Scoop and Homebrew manifests named 0.3.0 and matched its SHA256SUMS. Installs and upgrades at 0.3.0 through either manager were not yet checked.",
+      "workaround": "Keep your install method and check arboveil --version. Hashes are not signatures; a matching checksum does not prove an install.",
+      "followup": "Install and upgrade through each manager, and recheck both manifests at every refresh.",
       "id": "older-feeds-v0-3-0",
       "version": "v0.3.0",
       "checked": "2026-12-26",
@@ -6553,8 +6553,8 @@
         ".github/workflows/release.yml",
         "npm/scripts/build-packages.mjs"
       ],
-      "impact": "After publication, a disposable npm install on Windows x64 printed arboveil 0.3.0 on December 26, 2026. The earlier check, on December 22, 2026, printed 0.2.2. Other platforms and permanent PATH remain unverified.",
-      "workaround": "Check arboveil --version after installing or updating. Use the verified GitHub archive if npm does not offer 0.3.0 yet.",
+      "impact": "The launcher and all six platform packages answered 200 at 0.3.0 on December 26, 2026. A disposable npm install on Windows x64 printed arboveil 0.3.0 that day. Other platforms and permanent PATH remain unverified.",
+      "workaround": "Check arboveil --version after installing or updating. Use the verified GitHub archive if a platform package fails.",
       "followup": "Install the launcher on each remaining platform and check arboveil --version before claiming it works there.",
       "id": "npm-v0-3-0",
       "version": "v0.3.0",
@@ -9216,9 +9216,94 @@
       ]
     }
   ],
-  "fixes": [],
+  "fixes": [
+    {
+      "key": "orphaned-services",
+      "commit": "59f44596e1eb4db305ab71996498cb3fe366de21",
+      "evidence": [
+        "internal/daemon/daemon.go",
+        "internal/daemon/internal/state/orphans_test.go"
+      ],
+      "version": "v0.3.0",
+      "developmentOnly": false,
+      "entry": "orphaned-services"
+    },
+    {
+      "key": "shared-generated-packages",
+      "commit": "29c94c580f34ae148fc7125df82362a4b0a90fc4",
+      "evidence": [
+        "internal/deps/deps.go",
+        "internal/deps/mutable_test.go"
+      ],
+      "version": "v0.3.0",
+      "developmentOnly": false,
+      "entry": "writable-generated-dependencies"
+    },
+    {
+      "key": "repeated-live-keys",
+      "commit": "33f25b60f22984aee0de6c5b90220f3f8d02f1a5",
+      "evidence": [
+        "internal/envfile/envfile.go",
+        "internal/envfile/envfile_test.go"
+      ],
+      "version": "v0.3.0",
+      "developmentOnly": false,
+      "entry": "repeated-live-keys"
+    },
+    {
+      "key": "commented-live-keys",
+      "commit": "7c14076d2d250d45880dc28ce5ca38a718de0d7c",
+      "evidence": [
+        "internal/envfile/envfile.go",
+        "internal/envfile/envfile_test.go"
+      ],
+      "version": "v0.3.0",
+      "developmentOnly": false,
+      "entry": "commented-live-keys"
+    },
+    {
+      "key": "windows-daemon-git",
+      "commit": "bfe3ffa25902bd59d71ff5ee50b6fab737f68e9f",
+      "evidence": [
+        "internal/daemon/detach_windows.go",
+        "internal/daemon/detach_windows_test.go"
+      ],
+      "version": "v0.3.0",
+      "developmentOnly": false,
+      "entry": "windows-daemon-git-interrupted"
+    },
+    {
+      "key": "exec-preview-sleep",
+      "commit": "836fe579d591b22c7070d18c57c1325144cf451c",
+      "evidence": [
+        "internal/daemon/preview.go",
+        "internal/daemon/preview_sleep_test.go"
+      ],
+      "version": "v0.3.0",
+      "developmentOnly": false,
+      "entry": "exec-keeps-preview-awake"
+    },
+    {
+      "key": "mail-tls-settings",
+      "commit": "e39a9353530cc2eb1d1519ee029568bff72972db",
+      "evidence": [
+        "internal/envfile/envfile.go",
+        "internal/envfile/mail_test.go"
+      ],
+      "version": "v0.3.0",
+      "developmentOnly": false,
+      "entry": "plain-mail-settings"
+    }
+  ],
   "retired": {
-    "redis-slots": "Replaced in v0.3.0: numbered databases are now shared across projects per Redis server, with a key prefix under redis_mode auto when none can be given. redis-isolation and redis-prefix describe the remaining limits."
+    "redis-slots": "Replaced in v0.3.0: numbered databases are now shared across projects per Redis server, with a key prefix under redis_mode auto when none can be given. redis-isolation and redis-prefix describe the remaining limits.",
+    "orphaned-services": "Fixed in v0.3.0: A new daemon stops the recorded services a killed daemon left running, after verifying their identity.",
+    "shared-generated-packages": "Fixed in v0.3.0: .prisma, @prisma/client and [deps] mutable_entries are copied per worktree. Run hydrate --fresh-deps in existing worktrees.",
+    "repeated-live-keys": "Fixed in v0.3.0: Every line of a repeated key is blanked the next time the worktree env files are written.",
+    "commented-live-keys": "Fixed in v0.3.0: Recognized live keys are removed from those lines the next time the worktree env files are isolated.",
+    "windows-daemon-git": "Fixed in v0.3.0: The daemon now has a windowless console that its child commands inherit. Restart an older daemon with daemon stop.",
+    "exec-preview-sleep": "Fixed in v0.3.0: A preview now stays awake while one of its exec commands runs.",
+    "mail-tls-settings": "Fixed in v0.3.0: TLS mail settings that are switched on are switched off in worktree env files. The sink still offers no TLS."
   },
   "notes": {
     "summary": "Adds exec run controls, filtered and waiting reads, compact output, shared backing services, database branches with cleanup, per-server Redis isolation, copied ignored files, more stack detection and agent guide v4. Upgrading needs a daemon restart. Server database copies made by earlier versions are no longer reused: back one up, and remove it only after confirming it is a worktree copy you no longer need.",

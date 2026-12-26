@@ -6247,6 +6247,202 @@
       "reviewed": "$RELEASE_COMMIT",
       "fixed": null,
       "fixEvidence": []
+    },
+    {
+      "key": "orphaned-services",
+      "topic": "Runtime",
+      "status": "Known issue",
+      "guides": [
+        "troubleshooting/"
+      ],
+      "commands": [
+        "hydrate",
+        "up",
+        "daemon start"
+      ],
+      "evidence": [
+        "internal/daemon/daemon.go",
+        "internal/supervisor/supervisor.go"
+      ],
+      "impact": "On macOS and Linux, services that outlived a killed daemon kept running and could keep holding ports and memory.",
+      "workaround": "Check for leftover service processes after a daemon dies. Verify each one belongs to the worktree before stopping it.",
+      "followup": "A new daemon stops the recorded services a killed daemon left running, after verifying their identity.",
+      "id": "orphaned-services-v0-2-2",
+      "version": "v0.2.2",
+      "checked": "2026-12-26",
+      "reviewed": "$RELEASE_COMMIT",
+      "fixed": "v0.3.0",
+      "fixEvidence": [
+        "internal/daemon/daemon.go",
+        "internal/daemon/internal/state/orphans_test.go"
+      ]
+    },
+    {
+      "key": "shared-generated-packages",
+      "topic": "Dependencies",
+      "status": "Known issue",
+      "guides": [
+        "guides/",
+        "troubleshooting/"
+      ],
+      "commands": [
+        "hydrate"
+      ],
+      "evidence": [
+        "internal/deps/deps.go"
+      ],
+      "impact": "Pooled node_modules shared generated packages such as .prisma between worktrees, so generating in one could change another.",
+      "workaround": "Set deps.strategy to fresh for projects that generate into node_modules, or generate again in the worktree before running it.",
+      "followup": ".prisma, @prisma/client and [deps] mutable_entries are copied per worktree. Run hydrate --fresh-deps in existing worktrees.",
+      "id": "shared-generated-packages-v0-2-2",
+      "version": "v0.2.2",
+      "checked": "2026-12-26",
+      "reviewed": "$RELEASE_COMMIT",
+      "fixed": "v0.3.0",
+      "fixEvidence": [
+        "internal/deps/deps.go",
+        "internal/deps/mutable_test.go"
+      ]
+    },
+    {
+      "key": "repeated-live-keys",
+      "topic": "Isolation",
+      "status": "Known issue",
+      "guides": [
+        "guides/",
+        "reference/"
+      ],
+      "commands": [
+        "hydrate"
+      ],
+      "evidence": [
+        "internal/envfile/envfile.go"
+      ],
+      "impact": "With block_live_keys on, a key that appeared more than once in an env file was blanked only on its last line, so an earlier live key could remain in the worktree copy.",
+      "workaround": "Keep one line per key, then review the worktree env files and remove any live key by hand.",
+      "followup": "Every line of a repeated key is blanked the next time the worktree env files are written.",
+      "id": "repeated-live-keys-v0-2-2",
+      "version": "v0.2.2",
+      "checked": "2026-12-26",
+      "reviewed": "$RELEASE_COMMIT",
+      "fixed": "v0.3.0",
+      "fixEvidence": [
+        "internal/envfile/envfile.go",
+        "internal/envfile/envfile_test.go"
+      ]
+    },
+    {
+      "key": "commented-live-keys",
+      "topic": "Isolation",
+      "status": "Known issue",
+      "guides": [
+        "guides/",
+        "reference/"
+      ],
+      "commands": [
+        "hydrate"
+      ],
+      "evidence": [
+        "internal/envfile/envfile.go"
+      ],
+      "impact": "With block_live_keys on, live keys in env file comments and other lines that set no value were copied into worktrees.",
+      "workaround": "Remove live keys from comments in the main env file, then review the worktree copy.",
+      "followup": "Recognized live keys are removed from those lines the next time the worktree env files are isolated.",
+      "id": "commented-live-keys-v0-2-2",
+      "version": "v0.2.2",
+      "checked": "2026-12-26",
+      "reviewed": "$RELEASE_COMMIT",
+      "fixed": "v0.3.0",
+      "fixEvidence": [
+        "internal/envfile/envfile.go",
+        "internal/envfile/envfile_test.go"
+      ]
+    },
+    {
+      "key": "windows-daemon-git",
+      "topic": "Worktrees",
+      "status": "Known issue",
+      "guides": [
+        "troubleshooting/"
+      ],
+      "commands": [
+        "hydrate",
+        "wt new"
+      ],
+      "evidence": [
+        "internal/daemon/detach_windows.go"
+      ],
+      "impact": "On Windows, commands the background daemon ran could end at random with exit status 0xc000013a.",
+      "workaround": "Inspect the worktree and lease before retrying a failed wt new or hydrate.",
+      "followup": "The daemon now has a windowless console that its child commands inherit. Restart an older daemon with daemon stop.",
+      "id": "windows-daemon-git-v0-2-2",
+      "version": "v0.2.2",
+      "checked": "2026-12-26",
+      "reviewed": "$RELEASE_COMMIT",
+      "fixed": "v0.3.0",
+      "fixEvidence": [
+        "internal/daemon/detach_windows.go",
+        "internal/daemon/detach_windows_test.go"
+      ]
+    },
+    {
+      "key": "exec-preview-sleep",
+      "topic": "Runtime",
+      "status": "Known issue",
+      "guides": [
+        "guides/",
+        "reference/"
+      ],
+      "commands": [
+        "exec",
+        "up"
+      ],
+      "evidence": [
+        "internal/daemon/preview.go",
+        "internal/cli/runtime.go"
+      ],
+      "impact": "A preview could be put to sleep for being idle while an arboveil exec command was still running, taking its services away from a long test run.",
+      "workaround": "Set idle_sleep = \"0\" for long runs and apply it with up --restart, or keep traffic on the routed origin.",
+      "followup": "A preview now stays awake while one of its exec commands runs.",
+      "id": "exec-preview-sleep-v0-2-2",
+      "version": "v0.2.2",
+      "checked": "2026-12-26",
+      "reviewed": "$RELEASE_COMMIT",
+      "fixed": "v0.3.0",
+      "fixEvidence": [
+        "internal/daemon/preview.go",
+        "internal/daemon/preview_sleep_test.go"
+      ]
+    },
+    {
+      "key": "mail-tls-settings",
+      "topic": "Isolation",
+      "status": "Known issue",
+      "guides": [
+        "guides/",
+        "reference/"
+      ],
+      "commands": [
+        "hydrate",
+        "exec",
+        "inbox"
+      ],
+      "evidence": [
+        "internal/envfile/envfile.go",
+        "internal/sink/sink.go"
+      ],
+      "impact": "With guard.mail_sink, an app with TLS mail settings switched on could not send to the local sink, which speaks plain SMTP.",
+      "workaround": "Switch the TLS mail settings off in the worktree env file and confirm the message reaches the inbox.",
+      "followup": "TLS mail settings that are switched on are switched off in worktree env files. The sink still offers no TLS.",
+      "id": "mail-tls-settings-v0-2-2",
+      "version": "v0.2.2",
+      "checked": "2026-12-26",
+      "reviewed": "$RELEASE_COMMIT",
+      "fixed": "v0.3.0",
+      "fixEvidence": [
+        "internal/envfile/envfile.go",
+        "internal/envfile/mail_test.go"
+      ]
     }
   ],
   "reviews": [
@@ -6747,7 +6943,8 @@
         "warm-spare",
         "readiness",
         "host-collision",
-        "bypass-result"
+        "bypass-result",
+        "windows-daemon-git"
       ]
     },
     {
@@ -6791,7 +6988,13 @@
         "host-collision",
         "tool-drift",
         "startup",
-        "bypass-result"
+        "bypass-result",
+        "orphaned-services",
+        "shared-generated-packages",
+        "repeated-live-keys",
+        "commented-live-keys",
+        "windows-daemon-git",
+        "mail-tls-settings"
       ]
     },
     {
@@ -6822,7 +7025,9 @@
         "host-collision",
         "tool-drift",
         "bypass-result",
-        "safety-stops"
+        "safety-stops",
+        "orphaned-services",
+        "exec-preview-sleep"
       ]
     },
     {
@@ -6850,7 +7055,9 @@
         "database-mode",
         "child-command",
         "bypass-result",
-        "safety-stops"
+        "safety-stops",
+        "exec-preview-sleep",
+        "mail-tls-settings"
       ]
     },
     {
@@ -6920,7 +7127,8 @@
         "external-traffic",
         "inbox-window",
         "daemon-scope",
-        "redaction"
+        "redaction",
+        "mail-tls-settings"
       ]
     },
     {
@@ -6978,7 +7186,8 @@
       "keys": [
         "local-http",
         "proxy-port",
-        "daemon-scope"
+        "daemon-scope",
+        "orphaned-services"
       ]
     },
     {
@@ -7171,7 +7380,10 @@
         "trusted-code",
         "env-policy",
         "external-traffic",
-        "storage"
+        "storage",
+        "repeated-live-keys",
+        "commented-live-keys",
+        "mail-tls-settings"
       ]
     },
     {
@@ -7210,7 +7422,8 @@
         "native-clone",
         "pooled-links",
         "warm-stamps",
-        "pool-eviction"
+        "pool-eviction",
+        "shared-generated-packages"
       ]
     },
     {
@@ -7222,7 +7435,9 @@
         "readiness",
         "idle-sleep",
         "wake",
-        "daemon-scope"
+        "daemon-scope",
+        "orphaned-services",
+        "exec-preview-sleep"
       ]
     },
     {
@@ -7232,7 +7447,8 @@
       "name": "worktree safety",
       "keys": [
         "git-snapshot",
-        "cleanup"
+        "cleanup",
+        "windows-daemon-git"
       ]
     },
     {

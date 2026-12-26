@@ -1,0 +1,16 @@
+{
+  "id": "fix-link-per-entry",
+  "category": "Fixed",
+  "title": "Mark a fix only on the release note that describes it",
+  "impact": "On the website, when one commit carries several release notes, the fixed marker now appears only on the note for the fix. Arboveil CLI behavior is unchanged.",
+  "example": "On the v0.3.0 page, the writable generated packages note is marked as fixed and the notes added beside it are not.",
+  "guide": "",
+  "review": {
+    "limits": "A fix record that names no entry still marks every note from its commit, as earlier releases do.",
+    "guideExemption": "Changes only which release note shows a fix marker."
+  },
+  "paths": [
+    "site/src/Archive.astro",
+    "site/journeys.mjs"
+  ]
+}
