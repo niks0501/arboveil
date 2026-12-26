@@ -1,0 +1,13 @@
+{
+  "id": "release-review-lock-030",
+  "category": "Maintenance",
+  "title": "Record the unpublished v0.3.0 review lock",
+  "impact": "Runtime behavior is unchanged. The release review manifest gains an unpublished v0.3.0 entry for commit baa4d3f, with its 30 commits and pull requests, feature and flag checklists, an empty first-fix list, the renderer pin, artwork digests and the expected generated notes.",
+  "example": "Inspect site/automation/review.json under releases.v0.3.0 before the release is published.",
+  "guide": "",
+  "review": {
+    "limits": "The lock is skipped until a GitHub release exists. Its publication date and checksum digests are added after the release, and first fixes are recorded then too. No tag is created by this change.",
+    "guideExemption": "Changes only the reviewed release manifest for site maintenance; the CLI, published guides and installers are unchanged."
+  },
+  "paths": ["site/automation/review.json"]
+}

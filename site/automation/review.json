@@ -653,6 +653,574 @@
         "* fix(daemon): compare environment and dependency contents before warm reuse by @niks0501 in https://github.com/niks0501/arboveil/pull/60",
         "* Add the reviewed v0.2.2 documentation edition by @niks0501 in https://github.com/niks0501/arboveil/pull/61"
       ]
+    },
+    "v0.3.0": {
+      "sha": "baa4d3ffd2186e32d690ef73e3b9f48dac7455ec",
+      "previous": "v0.2.2",
+      "commits": [
+        {
+          "sha": "7ed3754df8684282aaf7e9ccb3da87f57d9a0260",
+          "pr": 62,
+          "changes": [{ "id": "release-review-lock-022" }]
+        },
+        {
+          "sha": "e9943e1d5547c71557144d0608217298e82086e9",
+          "pr": 63,
+          "changes": [{ "id": "edition-v0-2-2-fixes" }]
+        },
+        {
+          "sha": "39662b47b5abc6e45e159b05be9c8f78fd5959b8",
+          "pr": 64,
+          "changes": [{ "id": "release-record-022" }]
+        },
+        {
+          "sha": "4c261bef5406d9cdcf74e5776a92cf2065485df0",
+          "pr": 65,
+          "changes": [
+            {
+              "id": "channel-refresh-022",
+              "paths": [
+                "site/automation/review.json",
+                "site/limits/register.mjs",
+                "docs/packaging/scoop/arboveil.json",
+                "docs/packaging/homebrew/arboveil.rb",
+                "site/pending/channel-refresh-022.json"
+              ]
+            },
+            {
+              "id": "journey-search-reload-022",
+              "paths": [
+                "site/journeys.mjs",
+                "site/pending/journey-search-reload-022.json"
+              ]
+            }
+          ]
+        },
+        {
+          "sha": "8c7b45c01ca20607670fd8ea0c128cedb168e72e",
+          "pr": 67,
+          "changes": [{ "id": "edition-v0-2-2-channels" }]
+        },
+        {
+          "sha": "9b776fc6bccadd36fb72112a07f3d00b31b8a5c9",
+          "pr": 66,
+          "changes": [{ "id": "native-packages-022" }]
+        },
+        {
+          "sha": "34767cbf279297d6465a50005b644898f55a97f5",
+          "pr": 68,
+          "changes": [{ "id": "short-install-commands" }]
+        },
+        {
+          "sha": "2260aa2650a4e206bc2ba9663e5f1fe2d7afbc11",
+          "pr": 69,
+          "changes": [{ "id": "arboveil-launch-page" }]
+        },
+        {
+          "sha": "029a7dd8792f641fc81cde37eb784f6783ca774b",
+          "pr": 70,
+          "changes": [{ "id": "arboveil-docs-look" }]
+        },
+        {
+          "sha": "dbf326603f0ee539480ff790451ad3d64c3349e8",
+          "pr": 72,
+          "changes": [{ "id": "arboveil-design-rules" }]
+        },
+        {
+          "sha": "4dde5ef108c35abe8052f81bf01d4649516ff578",
+          "pr": 71,
+          "changes": [{ "id": "redis-isolation-per-server" }]
+        },
+        {
+          "sha": "84c0e4e5cacf7233ca330aa715ace9e1106768e5",
+          "pr": 73,
+          "changes": [{ "id": "site-dependency-advisories" }]
+        },
+        {
+          "sha": "59f44596e1eb4db305ab71996498cb3fe366de21",
+          "pr": 74,
+          "changes": [
+            {
+              "id": "exec-process-trees",
+              "paths": [
+                "README.md",
+                "docs/schemas/exec.schema.json",
+                "internal/aperr/errors.go",
+                "internal/cli/",
+                "internal/redact/",
+                "internal/db/db.go",
+                "internal/db/standby.go",
+                "internal/db/standby_test.go",
+                "internal/deps/deps.go",
+                "internal/daemon/",
+                "internal/supervisor/",
+                "internal/fileinput/snapshot.go",
+                "site/pending/exec-process-trees.json"
+              ]
+            },
+            {
+              "id": "orphaned-services",
+              "paths": [
+                "internal/daemon/daemon.go",
+                "internal/daemon/detach_unix.go",
+                "internal/daemon/internal/state/",
+                "internal/supervisor/",
+                "site/pending/orphaned-services.json"
+              ]
+            }
+          ]
+        },
+        {
+          "sha": "81b77db27f57e21e74732c114699febc7abb6841",
+          "pr": 76,
+          "changes": [{ "id": "proxy-hmr-internal-urls-cors" }]
+        },
+        {
+          "sha": "50f914ccfb9ce54a34f7a2a3732b053c0211de54",
+          "pr": 75,
+          "changes": [{ "id": "database-branches-and-cleanup" }]
+        },
+        {
+          "sha": "78d149dde4b032a07e19dad90ebaabd28fe183f8",
+          "pr": 77,
+          "changes": [{ "id": "launch-video-overlay" }]
+        },
+        {
+          "sha": "fa96f89c5c9418a2706f19b63d28d4da6da24c95",
+          "pr": 78,
+          "changes": [
+            {
+              "id": "lazy-mail-sink",
+              "paths": [
+                "README.md",
+                "internal/cli/",
+                "internal/daemon/",
+                "internal/envfile/",
+                "internal/sink/",
+                "site/pending/lazy-mail-sink.json"
+              ]
+            },
+            {
+              "id": "preview-limit",
+              "paths": [
+                "README.md",
+                "internal/config/",
+                "internal/daemon/",
+                "site/pending/preview-limit.json"
+              ]
+            }
+          ]
+        },
+        {
+          "sha": "29c94c580f34ae148fc7125df82362a4b0a90fc4",
+          "pr": 79,
+          "changes": [
+            {
+              "id": "copy-ignored-files",
+              "paths": [
+                "internal/envfile/",
+                "internal/fileinput/",
+                "internal/onboarding/files.go",
+                "internal/onboarding/links_unix.go",
+                "internal/onboarding/links_windows.go",
+                "internal/config/",
+                "internal/daemon/hydrate.go",
+                "internal/cli/runtime.go",
+                "internal/cli/wt.go",
+                "internal/cli/doctor.go",
+                "internal/cli/doctor_copy.go",
+                "docs/schemas/hydrate.schema.json",
+                "docs/schemas/init.schema.json",
+                "docs/schemas/up.schema.json",
+                "docs/schemas/wt-new.schema.json",
+                "site/pending/copy-ignored-files.json"
+              ]
+            },
+            {
+              "id": "cursor-opencode-targets",
+              "paths": [
+                "internal/onboarding/integrate.go",
+                "internal/onboarding/skill.go",
+                "internal/cli/skill.go",
+                "site/pending/cursor-opencode-targets.json"
+              ]
+            },
+            {
+              "id": "parallel-worktree-guards",
+              "paths": [
+                "README.md",
+                "docs/integrations/t3.json",
+                "docs/schemas/clean.schema.json",
+                "site/src/agents.md",
+                "site/verify.mjs",
+                "site/automation/review.json",
+                "internal/aperr/",
+                "internal/gitwt/",
+                "internal/cli/clean.go",
+                "internal/cli/clean_merged.go",
+                "internal/cli/cli.go",
+                "internal/cli/guards_e2e_test.go",
+                "internal/cli/schemas_test.go",
+                "site/pending/parallel-worktree-guards.json"
+              ]
+            },
+            {
+              "id": "polyglot-init",
+              "paths": [
+                "internal/onboarding/detect.go",
+                "internal/onboarding/detect_test.go",
+                "internal/onboarding/onboarding.go",
+                "site/pending/polyglot-init.json"
+              ]
+            },
+            {
+              "id": "writable-generated-dependencies",
+              "paths": [
+                "internal/deps/",
+                "site/pending/writable-generated-dependencies.json"
+              ]
+            }
+          ]
+        },
+        {
+          "sha": "bb5e5f69322d6cc7238284d132cd32d515e4ed27",
+          "pr": 80,
+          "changes": [{ "id": "cors-origin-mismatch-hint" }]
+        },
+        {
+          "sha": "33f25b60f22984aee0de6c5b90220f3f8d02f1a5",
+          "pr": 82,
+          "changes": [{ "id": "repeated-live-keys" }]
+        },
+        {
+          "sha": "0cf964705427d56af86cd316537ea44e9af269fc",
+          "pr": 81,
+          "changes": [
+            {
+              "id": "compact-json-summaries",
+              "paths": [
+                "README.md",
+                "internal/redact/",
+                "internal/cli/cli.go",
+                "internal/cli/exec.go",
+                "internal/cli/compact_flag_test.go",
+                "docs/schemas/logs.schema.json",
+                "docs/schemas/ls.schema.json",
+                "site/pending/compact-json-summaries.json"
+              ]
+            },
+            {
+              "id": "filtered-waiting-reads",
+              "paths": [
+                "internal/cli/observe.go",
+                "internal/cli/observe_e2e_test.go",
+                "internal/cli/sleep_test.go",
+                "internal/daemon/",
+                "internal/notify/",
+                "internal/proxy/proxy.go",
+                "internal/sink/",
+                "docs/schemas/inbox.schema.json",
+                "docs/schemas/logs.schema.json",
+                "docs/schemas/trace.schema.json",
+                "site/pending/filtered-waiting-reads.json"
+              ]
+            },
+            {
+              "id": "fleet-page-triage",
+              "paths": [
+                "internal/proxy/fleet.go",
+                "internal/proxy/fleet.html",
+                "internal/daemon/fleetpage.go",
+                "internal/supervisor/supervisor.go",
+                "internal/supervisor/job_unix.go",
+                "internal/supervisor/memory_darwin.go",
+                "internal/supervisor/memory_linux.go",
+                "internal/supervisor/memory_windows.go",
+                "site/pending/fleet-page-triage.json"
+              ]
+            },
+            {
+              "id": "post-mortem-logs",
+              "paths": [
+                "internal/supervisor/supervisor.go",
+                "internal/supervisor/postmortem_test.go",
+                "docs/schemas/logs.schema.json",
+                "site/pending/post-mortem-logs.json"
+              ]
+            },
+            {
+              "id": "sibling-overlaps",
+              "paths": [
+                "internal/gitwt/",
+                "internal/daemon/fleet.go",
+                "internal/cli/fleet.go",
+                "internal/cli/doctor.go",
+                "internal/cli/doctor_migrations.go",
+                "docs/schemas/ls.schema.json",
+                "site/pending/sibling-overlaps.json"
+              ]
+            }
+          ]
+        },
+        {
+          "sha": "7c14076d2d250d45880dc28ce5ca38a718de0d7c",
+          "pr": 83,
+          "changes": [{ "id": "commented-live-keys" }]
+        },
+        {
+          "sha": "bfe3ffa25902bd59d71ff5ee50b6fab737f68e9f",
+          "pr": 84,
+          "changes": [{ "id": "windows-daemon-git-interrupted" }]
+        },
+        {
+          "sha": "c3ef4a089d2d32187756c9f1a15e5f4d62638636",
+          "pr": 86,
+          "changes": [{ "id": "exec-internal-urls" }]
+        },
+        {
+          "sha": "7e599a102b2410b73a66fcb44d086cb67e47a5af",
+          "pr": 85,
+          "changes": [
+            {
+              "id": "compose-stack-lints",
+              "paths": [
+                "internal/onboarding/compose.go",
+                "internal/onboarding/compose_test.go",
+                "internal/onboarding/onboarding.go",
+                "internal/config/compose.go",
+                "internal/cli/doctor_parallel.go",
+                "internal/cli/onboarding.go",
+                "internal/cli/compose_test.go",
+                "testdata/fixtures/compose-stack/",
+                "docs/schemas/inspect.schema.json",
+                "docs/schemas/doctor.schema.json",
+                "README.md",
+                "site/pending/compose-stack-lints.json"
+              ]
+            },
+            {
+              "id": "shared-services",
+              "paths": [
+                "internal/config/config.go",
+                "internal/config/shared_test.go",
+                "internal/daemon/",
+                "internal/aperr/",
+                "internal/cli/runtime.go",
+                "docs/schemas/hydrate.schema.json",
+                "site/pending/shared-services.json"
+              ]
+            },
+            {
+              "id": "sidecar-isolation",
+              "paths": [
+                "internal/envfile/",
+                "site/pending/sidecar-isolation.json"
+              ]
+            }
+          ]
+        },
+        {
+          "sha": "836fe579d591b22c7070d18c57c1325144cf451c",
+          "pr": 87,
+          "changes": [{ "id": "exec-keeps-preview-awake" }]
+        },
+        {
+          "sha": "e39a9353530cc2eb1d1519ee029568bff72972db",
+          "pr": 88,
+          "changes": [{ "id": "plain-mail-settings" }]
+        },
+        {
+          "sha": "3259d20953df47573a384e9efed9a23014962911",
+          "pr": 89,
+          "changes": [{ "id": "guide-v4-contracts" }]
+        },
+        {
+          "sha": "c7116642d1d1cf9f0e33f91d3c0d227bc13fdb01",
+          "pr": 90,
+          "changes": [{ "id": "archive-category-groups" }]
+        },
+        {
+          "sha": "baa4d3ffd2186e32d690ef73e3b9f48dac7455ec",
+          "pr": 91,
+          "changes": [
+            {
+              "id": "edition-v0-3-0",
+              "paths": [
+                "site/README.md",
+                "site/automation/review.json",
+                "site/catalog/",
+                "site/design/journey.mjs",
+                "site/editions/v0.3.0.json",
+                "site/examples/check.mjs",
+                "site/journeys.mjs",
+                "site/limits/check.mjs",
+                "site/src/Archive.astro",
+                "site/src/Guides.astro",
+                "site/src/Home.astro",
+                "site/src/Install.astro",
+                "site/src/agents.md",
+                "site/src/troubleshooting.md",
+                "site/pending/edition-v0-3-0.json"
+              ]
+            },
+            {
+              "id": "search-quoted-entry",
+              "paths": [
+                "site/src/client.js",
+                "site/pending/search-quoted-entry.json"
+              ]
+            }
+          ]
+        }
+      ],
+      "feature": [
+        "archive selection",
+        "global flags and JSON",
+        "project setup",
+        "routing and DNS",
+        "environment and side effects",
+        "database provisioning",
+        "capacity and retention",
+        "dependency reuse",
+        "service lifecycle",
+        "worktree safety",
+        "project integrations",
+        "public channels",
+        "routing and diagnostics",
+        "skill and host coverage",
+        "tool compatibility",
+        "trusted startup",
+        "bypass and fallback",
+        "parallel preview review",
+        "database ownership and cleanup",
+        "Redis isolation",
+        "shared and sidecar services",
+        "exec run controls"
+      ],
+      "flag": [
+        "global --help",
+        "global --version",
+        "global --json",
+        "global --cwd",
+        "global --config",
+        "global --home",
+        "init --from-json",
+        "init --defaults",
+        "integrate --harnesses",
+        "wt new --base",
+        "wt new --path",
+        "wt new --up",
+        "wt new --no-hydrate",
+        "wt rm --force",
+        "hydrate --fresh-deps",
+        "up --fresh-deps",
+        "up --restart",
+        "up --timeout",
+        "exec --",
+        "logs --tail",
+        "logs --stderr",
+        "trace --errors",
+        "trace --limit",
+        "inbox --clear",
+        "ls --all",
+        "ls --refresh",
+        "gc --deps",
+        "gc --keep",
+        "daemon --foreground",
+        "daemon --idle-timeout",
+        "daemon --proxy-port",
+        "integrate --startup",
+        "integrate --remove-startup",
+        "integrate --help",
+        "skill --global",
+        "skill --user-home",
+        "skill --dry-run",
+        "skill --targets",
+        "skill --help",
+        "bypass --project",
+        "bypass --global",
+        "bypass --reason",
+        "hook --fail-open",
+        "hook --strict",
+        "doctor --parallel",
+        "service command --port",
+        "global --compact",
+        "global --linked-only",
+        "global --expect-env",
+        "exec --timeout",
+        "exec --service",
+        "exec --port",
+        "exec --no-hydrate",
+        "exec --max-output-bytes",
+        "exec --full-output",
+        "logs --summary",
+        "logs --since",
+        "logs --grep",
+        "logs --service",
+        "logs --wait",
+        "trace --since",
+        "trace --grep",
+        "trace --service",
+        "trace --path",
+        "trace --status",
+        "trace --wait",
+        "inbox --since",
+        "inbox --grep",
+        "inbox --path",
+        "inbox --wait",
+        "gc --db",
+        "gc --keep-templates",
+        "gc --dry-run",
+        "ls --summary",
+        "ls --overlaps",
+        "clean --merged",
+        "clean --dry-run"
+      ],
+      "fix": [],
+      "renderer": "676d49885e1aec5bd5be7a5bace277c7b5675952",
+      "artwork": {
+        "docs/assets/arboveil-logo.png": "2f906e330e27906f627e123741460da624178d58dcf8a205f5609cda10365b7b",
+        "docs/diagrams/architecture-dark.svg": "d7c202d216b99e05435b08cbdd2a923da024d717f0d5629ed105109720757a4d",
+        "docs/diagrams/architecture-light.svg": "a552e1ea84fb61d593a00e921df2871f4aba24aa3a91ef2ceb1165cf56b4e59e",
+        "docs/diagrams/dependency-engine-dark.svg": "0a6822d3ba4c18d09041091e8f5a60e8909fe3f7e56e936a96879f43494f186b",
+        "docs/diagrams/dependency-engine-light.svg": "fb72adcf4b00a2fa1373b22279764f25d3a54f101b995e5adc4c4909b3f22279",
+        "docs/diagrams/lifecycle-dark.svg": "680aa184705038b9d3963fc5ff98bdeb1aeac8f414cc9c235551cd2bcd9ee1d9",
+        "docs/diagrams/lifecycle-light.svg": "bb8895ffbc61bbc34dcfa2804d197c480baa9b1211c10019b5a03cb4782467e5",
+        "docs/diagrams/why-arboveil-dark.svg": "bb47d0a1444c05b465f4077b406b64d2a74c1ef7eab99cab09f728b8d0e33292",
+        "docs/diagrams/why-arboveil-light.svg": "e10f48ee43f976f57b3f12dfb31f294bca7ab7e362783310ed3580dff0e67b58"
+      },
+      "generatedNotes": [
+        "* chore(release): record the v0.2.2 review lock by @niks0501 in https://github.com/niks0501/arboveil/pull/62",
+        "* fix(site): record the v0.2.2 fixes, checklists and checksums by @niks0501 in https://github.com/niks0501/arboveil/pull/63",
+        "* chore(release): record the published v0.2.2 digests by @niks0501 in https://github.com/niks0501/arboveil/pull/64",
+        "* chore(site): point the Scoop and Homebrew channels at v0.2.2 by @niks0501 in https://github.com/niks0501/arboveil/pull/65",
+        "* fix(site): name 0.2.2 for the feeds and npm in the v0.2.2 limits by @niks0501 in https://github.com/niks0501/arboveil/pull/67",
+        "* Check the v0.2.2 native installs and record the evidence by @niks0501 in https://github.com/niks0501/arboveil/pull/66",
+        "* docs(site): show only Scoop, Homebrew and npm on current install pages by @niks0501 in https://github.com/niks0501/arboveil/pull/68",
+        "* feat(site): rebuild the home page as a launch page and add DESIGN.md by @niks0501 in https://github.com/niks0501/arboveil/pull/69",
+        "* feat(site): give every documentation page the website design by @niks0501 in https://github.com/niks0501/arboveil/pull/70",
+        "* feat(site): make every page follow DESIGN.md by @niks0501 in https://github.com/niks0501/arboveil/pull/72",
+        "* feat(redis): isolate Redis per server and drop the 15-worktree cap by @niks0501 in https://github.com/niks0501/arboveil/pull/71",
+        "* docs(site): record why the build's npm advisories are not reachable by @niks0501 in https://github.com/niks0501/arboveil/pull/73",
+        "* feat(exec): stop process trees, bound JSON output and reap orphaned services by @niks0501 in https://github.com/niks0501/arboveil/pull/74",
+        "* feat(proxy): route framework hot reload, inject internal URLs and hint CORS refusals by @niks0501 in https://github.com/niks0501/arboveil/pull/76",
+        "* Migrate each branch's database and remove unused ones by @niks0501 in https://github.com/niks0501/arboveil/pull/75",
+        "* feat(site): add launch video link and player overlay to home page by @niks0501 in https://github.com/niks0501/arboveil/pull/77",
+        "* feat(preview): cap running previews and open the mail sink only while in use by @niks0501 in https://github.com/niks0501/arboveil/pull/78",
+        "* feat: onboard polyglot repositories and guard parallel worktrees by @niks0501 in https://github.com/niks0501/arboveil/pull/79",
+        "* fix(proxy): hint when a preflight allows a different origin by @niks0501 in https://github.com/niks0501/arboveil/pull/80",
+        "* fix(env): blank live keys on every line of a repeated key by @niks0501 in https://github.com/niks0501/arboveil/pull/82",
+        "* feat(cli): add compact JSON, crash logs, --wait and fleet triage by @niks0501 in https://github.com/niks0501/arboveil/pull/81",
+        "* fix(env): remove live keys from env file comments by @niks0501 in https://github.com/niks0501/arboveil/pull/83",
+        "* fix(daemon): give the Windows daemon a console its children inherit by @niks0501 in https://github.com/niks0501/arboveil/pull/84",
+        "* feat(exec): give commands the internal URLs of running services by @niks0501 in https://github.com/niks0501/arboveil/pull/86",
+        "* feat(compose): lint Compose stacks and share backing services by @niks0501 in https://github.com/niks0501/arboveil/pull/85",
+        "* fix(exec): keep the preview awake while a command runs by @niks0501 in https://github.com/niks0501/arboveil/pull/87",
+        "* fix(env): switch off TLS mail settings in worktrees using the mail sink by @niks0501 in https://github.com/niks0501/arboveil/pull/88",
+        "* fix(cli): sync v0.3 output schemas, compact exec and agent guide by @niks0501 in https://github.com/niks0501/arboveil/pull/89",
+        "* docs(site): group release notes by category within each version by @niks0501 in https://github.com/niks0501/arboveil/pull/90",
+        "* docs(site): prepare the v0.3.0 guide and release notes by @niks0501 in https://github.com/niks0501/arboveil/pull/91"
+      ]
     }
   },
   "channels": {
