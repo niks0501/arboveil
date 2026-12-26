@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { fixesEntry } from '../src/fixes.mjs';
 
 export function githubLinks(coverage, guides) {
   const valid = new Set();
@@ -49,7 +50,7 @@ export function warnings($, file, { limits, reviews, fixes, releases, stable: la
         const fix = fixes.find((f) => f.key === l.key);
         const entry = releases
           .find((r) => r.version === fix.version)
-          .entries.find((e) => e.commits.includes(fix.commit));
+          .entries.find((e) => fixesEntry(fix, e));
         assert(entry, `Missing fix: ${l.id}`);
         linked(article, `${root}whats-new/${fix.version}/#${fix.version}-${entry.id}`, l.id);
       }

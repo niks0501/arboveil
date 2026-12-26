@@ -2,6 +2,7 @@
 import { commitment } from '../limits/index.mjs';
 import { mono } from './names.mjs';
 import { repo, stable as latest, releases, limits, fixes, pins, slug, topics, guides, base } from './model.mjs';
+import { fixesEntry } from './fixes.mjs';
 const { stable, edition } = Astro.props;
 const { commands } = edition;
 const { topic, docs } = Astro.props;
@@ -32,8 +33,6 @@ const groups = (release) =>
       entries: release.entries.filter((e) => e.category === category),
     }));
 const fixFor = (l) => fixes.find((f) => f.key === l.key);
-// One commit can carry several release entries; a fix that names its entry belongs to that one only.
-const fixesEntry = (f, e) => e.commits.includes(f.commit) && (!f.entry || f.entry === e.id);
 const fixedEntry = (l) =>
   releases.find((r) => r.version === l.fixed)?.entries.find((e) => fixesEntry(fixFor(l), e));
 const affected = {

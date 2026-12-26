@@ -10,6 +10,8 @@
     "guideExemption": "Changes only which release note shows a fix marker."
   },
   "paths": [
+    "site/src/fixes.mjs",
+    "site/automation/links.mjs",
     "site/src/Archive.astro",
     "site/journeys.mjs"
   ]
