@@ -1,0 +1,13 @@
+{
+  "id": "direct-upgrade-pair",
+  "category": "Testing",
+  "title": "Check direct upgrades against the latest published stable release",
+  "impact": "The native probe now selects both versions from reviewed releases instead of relying on manual edits. The CLI and shipped installers are unchanged.",
+  "example": "The probe keeps testing v0.2.1 to v0.2.2 while v0.3.0 awaits publication, then tests v0.2.2 to v0.3.0.",
+  "guide": "install/",
+  "review": {
+    "limits": "The probe requires a published stable predecessor and both reviewed checksums. It does not replace live download verification or select package manager versions.",
+    "guideExemption": "Only the contributor probe and its maintenance instructions change."
+  },
+  "paths": ["site/installers/native.mjs", "site/installers/upgrade.mjs", "site/installers/upgrade.test.mjs", "site/README.md"]
+}
