@@ -7,7 +7,7 @@ node catalog/check.mjs
 node --test catalog/catalog.test.mjs
 ```
 
-Import `commands`, `globalFlags`, `settings`, `errorSchema`, `pins` and `delta` from `./catalog/index.mjs` for rendering. This is plain data; importing it does not start Git. Run `checkCatalog()` from `./catalog/check.mjs` at build time or run the first command above.
+Importing the plain [catalog data](../automation/site-api.test.mjs) does not start Git. Run `checkCatalog()` at build time or run the first command above.
 
 ## Unreleased doctor option
 

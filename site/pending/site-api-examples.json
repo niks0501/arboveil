@@ -1,0 +1,18 @@
+{
+  "id": "site-api-examples",
+  "category": "Testing",
+  "title": "Check site API examples against the reviewed releases",
+  "impact": "The site tests now exercise the catalog, history and limits examples that the maintainer guides link to. CLI and published site behavior are unchanged.",
+  "example": "Removing the redaction source from the trace warnings now fails the site tests.",
+  "guide": "reference/",
+  "review": {
+    "limits": "The examples cover the original two snapshots, not later editions or live publication status.",
+    "guideExemption": "Only maintainer documentation and tests change."
+  },
+  "paths": [
+    "site/automation/site-api.test.mjs",
+    "site/catalog/README.md",
+    "site/history/README.md",
+    "site/limits/README.md"
+  ]
+}

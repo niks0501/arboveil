@@ -23,7 +23,7 @@ Verify [warm input comparisons](../../internal/daemon/content_test.go) and [daem
 
 ## Data API
 
-Import `{ limits, pins, reviews, fixes, hostChecks, commitment }` from `./limits/index.mjs`. The import performs no I/O. Treat the exported arrays as read-only. Text is plain text, not HTML.
+Importing the limits data performs no I/O. Treat the exported arrays as read-only. Text is plain text, not HTML.
 
 - Filter `limits` by `version` (a single `v`-prefixed tag), then `topic` or `status`. `key` identifies the same warning across snapshots. Use `impact`, `workaround` and `followup` together. `commitment` is the reader-facing review policy.
 - `status` describes the affected release, **not** the latest release; keep status values distinct. `fixed` is the first verified release tag or `null`, not a roadmap. A historical issue with a fix is not a current defect.
@@ -33,15 +33,7 @@ Import `{ limits, pins, reviews, fixes, hostChecks, commitment }` from `./limits
 - Join `fixes` to What’s new by `commit`. `developmentOnly` on the Codex correction means the adapter changed before its first release: link the current scope warning, not a v0.1.0 defect.
 - `hostChecks` summarizes earlier live-client observations by host `version`, `os`, `arch`, `scenario` and development `build`. Display only with the development-only qualification. These are not runs on either release. Tagged tests and workflows document implementation and test scope; they are not evidence of live client loading. Channel observations are also dated separately: the tagged packaging files document mechanisms, not current publication. Recheck live feeds before launch and at refresh; unknown never means available.
 
-```js
-import { limits, pins } from './limits/index.mjs'
-import { validateLimits } from './limits/check.mjs'
-
-validateLimits({ versions: ['v0.1.0', 'v0.2.0'] })
-const warnings = limits.filter(row => row.version === 'v0.2.0' && row.commands.includes('trace'))
-const resolved = limits.filter(row => row.fixed === 'v0.2.0')
-const sources = warnings.flatMap(row => row.evidence.map(path => `${pins[row.version]}:${path}`))
-```
+[Trace warnings and fixes example](../automation/site-api.test.mjs)
 
 ## Release review
 

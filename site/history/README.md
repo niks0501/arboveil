@@ -11,13 +11,7 @@ Write the JSON report to a build artifact location, not the source tree. Publish
 
 ## Site API
 
-```js
-import { releases } from './history/index.mjs';
-import { checkHistory } from './history/check.mjs';
-
-const { latestStable, releases: coverage } = checkHistory();
-const current = releases.find(r => r.version === latestStable);
-```
+[Stable release example](../automation/site-api.test.mjs)
 
 `releases` is plain data in newest publication order, **not** a default-version selector.
 
