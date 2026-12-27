@@ -1,0 +1,13 @@
+{
+  "id": "design-packaging-prose",
+  "category": "Documentation",
+  "title": "Shorten the colour rules and npm packaging instructions",
+  "impact": "The design guide and npm documentation omit repeated implementation details. Runtime behaviour is unchanged.",
+  "example": "arboveil --version",
+  "guide": "install/",
+  "review": {
+    "limits": "The print exception and supported npm platforms are unchanged.",
+    "guideExemption": "The published guide and installation commands are unchanged."
+  },
+  "paths": ["DESIGN.md", "docs/packaging/README.md", "npm/arboveil/README.md"]
+}

@@ -408,7 +408,5 @@ all" opens the rest. Each step ends with what to check.
 
 ## Keeping this true
 
-`npm test` in `site/` compares this file with `site/src/style.css`. It fails
-when a colour differs between the two, when a colour is missing from either, or
-when any other file under `site/src` contains a colour value of its own. Print
-styles are the one exception.
+In `site/src`, use this palette through the colour tokens in `style.css`.
+Only print styles may use colours directly.
