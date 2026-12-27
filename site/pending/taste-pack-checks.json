@@ -1,0 +1,13 @@
+{
+  "id": "taste-pack-checks",
+  "category": "Maintenance",
+  "title": "Check the project’s Taste design skill during documentation tests",
+  "impact": "The documentation test suite now checks local references, command examples, story sections, navigation and localized rates in the compact Taste pack. Arboveil runtime behavior is unchanged.",
+  "example": "Run node --test site/design/taste.test.mjs from the repository root after installing the site dependencies.",
+  "guide": "",
+  "review": {
+    "limits": "Checks local files and generated output, not external links, visual quality or browser interaction. The section minimum applies to default public stories, not dashboards or custom notes.",
+    "guideExemption": "Only maintenance tests change. The pinned skill and published guides are unchanged."
+  },
+  "paths": ["site/design/taste.test.mjs"]
+}
