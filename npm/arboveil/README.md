@@ -8,8 +8,6 @@ Install it globally with npm (Node 18 or newer):
 npm install -g @niks0501/arboveil
 ```
 
-The installed command is `arboveil`:
-
 ```sh
 arboveil --version
 ```
