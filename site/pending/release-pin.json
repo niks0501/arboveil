@@ -1,0 +1,13 @@
+{
+  "id": "release-pin",
+  "category": "Maintenance",
+  "title": "Build and publish only the reviewed release commit",
+  "impact": "Tag pushes and manual releases now check the requested tag against the review on main. All six archives use the same commit. Missing or changed evidence stops publication, including npm and documentation. CLI behavior is unchanged.",
+  "example": "A manual retry for v0.3.0 rejects the earlier review that omitted two late fixes.",
+  "guide": "install/",
+  "review": {
+    "limits": "The workflow checks the tag and review again before publication. It cannot prevent later tag changes or change workflows in older tags. The two original releases use the historical inventory on main.",
+    "guideExemption": "The workflow and maintainer instructions change, not the CLI or published guides. The release procedure still requires separate human review on main."
+  },
+  "paths": [".github/workflows/release.yml", "site/README.md", "site/automation/github.mjs", "site/automation/release-pin.test.mjs"]
+}

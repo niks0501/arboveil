@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 
 const repository = 'niks0501/arboveil';
 const api = `https://api.github.com/repos/${repository}`;
 export const hash = (text) => createHash('sha256').update(text).digest('hex');
 
-// No dependencies or checkout of a release ref in either privileged job.
+// The sparse documentation checkouts contain this module alone.
 async function request(path, body) {
   const headers = { Accept: 'application/vnd.github+json' };
   if (process.env.GH_TOKEN) headers.Authorization = `Bearer ${process.env.GH_TOKEN}`;
@@ -37,7 +38,7 @@ function validate(tag, commit) {
     ),
     'Expected vX.Y.Z or a prerelease',
   );
-  assert(/^[0-9a-f]{40}$/.test(commit), 'Expected the published checkout commit');
+  assert.match(commit, /^[0-9a-f]{40}$/, `${tag}: expected a full release commit`);
 }
 
 async function resolve(tag, commit) {
@@ -46,11 +47,40 @@ async function resolve(tag, commit) {
   assert.equal(ref.sha, commit, `${tag}: moved tag or mismatched published checkout`);
 }
 
-export async function dispatch(tag, commit, send = request) {
+function checkPush(tag, commit) {
   if (process.env.GITHUB_EVENT_NAME === 'push') {
     assert.equal(process.env.GITHUB_REF, `refs/tags/${tag}`);
-    assert.equal(process.env.GITHUB_SHA, commit, 'Published checkout differs from tag push');
+    assert.equal(process.env.GITHUB_SHA, commit, 'Release commit differs from tag push');
   }
+}
+
+function reviewedCommit(tag) {
+  const { releases } = JSON.parse(readFileSync('site/automation/review.json', 'utf8'));
+  const lock = releases[tag];
+  assert(lock && typeof lock === 'object' && !Array.isArray(lock), `${tag}: missing main review`);
+  let { sha } = lock;
+  // Only the two releases predating the review manifest keep their pins in history.
+  if (sha === undefined && ['v0.1.0', 'v0.2.0'].includes(tag)) {
+    const history = JSON.parse(readFileSync('site/history/sources.json', 'utf8'));
+    const matches = history.filter((row) => row.version === tag);
+    assert.equal(matches.length, 1, `${tag}: expected one historical release pin`);
+    sha = matches[0].sha;
+  }
+  validate(tag, sha);
+  checkPush(tag, sha);
+  // Even a fully qualified fetch can fall back to a branch named refs/tags/<tag>.
+  // Restrict the advertisement to tags and match whole refs, including the peeled form.
+  const ref = `refs/tags/${tag}`;
+  const rows = execFileSync('git', ['ls-remote', '--tags', 'origin', ref, `${ref}^{}`], { encoding: 'utf8' });
+  const refs = new Map(rows.trim().split('\n').map((line) => line.split('\t').reverse()));
+  assert(refs.has(ref), `${tag}: missing remote tag`);
+  const commit = refs.get(`${ref}^{}`) ?? refs.get(ref);
+  assert.equal(commit, sha, `${tag}: resolved ${commit}, main reviewed ${sha}`);
+  return commit;
+}
+
+export async function dispatch(tag, commit, send = request) {
+  checkPush(tag, commit);
   await resolve(tag, commit);
   const release = await request(`/releases/tags/${tag}`);
   assert(
@@ -129,7 +159,12 @@ if (import.meta.main) {
   const { TAG, COMMIT, GITHUB_SHA, GITHUB_OUTPUT, STAMP } = process.env;
   const [mode, path] = process.argv.slice(2);
   assert.equal(process.env.GITHUB_REPOSITORY, repository);
-  if (mode === 'draft') writeFileSync(path, JSON.stringify((await collect(GITHUB_SHA)).data));
+  if (mode === 'pin' || mode === 'confirm') {
+    const commit = reviewedCommit(TAG);
+    if (mode === 'pin') appendFileSync(GITHUB_OUTPUT, `commit=${commit}\n`);
+    else assert.equal(process.env.BUILT, commit, `${TAG}: review changed since build`);
+    console.log(`${mode} ${TAG}: main approved ${commit}`);
+  } else if (mode === 'draft') writeFileSync(path, JSON.stringify((await collect(GITHUB_SHA)).data));
   else if (mode === 'dispatch') await dispatch(TAG, COMMIT);
   else {
     const { data, stamp } = await snapshot(TAG, COMMIT, GITHUB_SHA);

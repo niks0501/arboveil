@@ -14,8 +14,39 @@ on:
 permissions:
   contents: write
 
+env:
+  TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+
 jobs:
+  review:
+    name: Verify release against main
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.pin.outputs.commit }}
+    steps:
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.16.0
+          package-manager-cache: false
+      - &main-review
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          path: review
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /site/automation/github.mjs
+            /site/automation/review.json
+            /site/history/sources.json
+      - id: pin
+        working-directory: review
+        run: node site/automation/github.mjs pin
+
   build:
+    needs: review
     name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
     runs-on: ubuntu-latest
     strategy:
@@ -43,7 +74,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ needs.review.outputs.commit }}
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -54,7 +85,6 @@ jobs:
           CGO_ENABLED: "0"
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
-          TAG: ${{ inputs.tag || github.ref_name }}
           ARCHIVE: ${{ matrix.archive }}
         run: |
           set -euo pipefail
@@ -83,23 +113,26 @@ jobs:
 
   publish:
     name: Publish GitHub release
-    needs: build
+    needs: [review, build]
     outputs:
-      commit: ${{ steps.product.outputs.commit }}
+      commit: ${{ needs.review.outputs.commit }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-        id: product
-        with:
-          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/download-artifact@v7
         with:
           path: dist
           merge-multiple: true
+      - *node
+      - *main-review
+      - name: Recheck the tag and main review against the built commit
+        working-directory: review
+        env:
+          BUILT: ${{ needs.review.outputs.commit }}
+        run: node site/automation/github.mjs confirm
       - name: Create checksums and release
         env:
+          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
           cd dist
@@ -146,8 +179,6 @@ jobs:
           merge-multiple: true
       - name: Build npm packages from release archives
         if: steps.gate.outputs.enabled == 'true'
-        env:
-          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
           node npm/scripts/build-packages.mjs --version "${TAG#v}" --archives dist --out npm-out
@@ -194,13 +225,9 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: /site/automation/github.mjs
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24.16.0
-          package-manager-cache: false
+      - *node
       - name: Verify publication and dispatch separately from npm
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag || github.ref_name }}
           COMMIT: ${{ needs.publish.outputs.commit }}
         run: node site/automation/github.mjs dispatch
