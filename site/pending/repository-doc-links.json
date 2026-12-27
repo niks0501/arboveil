@@ -1,0 +1,13 @@
+{
+  "id": "repository-doc-links",
+  "category": "Documentation",
+  "title": "Keep repository links to earlier guides working",
+  "impact": "The release limits now link to the parallel reply instructions in guide v3. Documentation tests check local paths and Markdown headings without changing CLI behavior.",
+  "example": "Follow parallel replies in the release limits to the archived v3 guide instead of the current README.",
+  "guide": "agents/",
+  "review": {
+    "limits": "The check does not verify external URLs or whether a linked section gives the right advice.",
+    "guideExemption": "Only the repository review instructions and their link check change, not the published guides."
+  },
+  "paths": ["site/automation/doc-links.test.mjs", "site/limits/README.md"]
+}

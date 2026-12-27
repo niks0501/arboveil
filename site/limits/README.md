@@ -11,7 +11,7 @@ The caller owns discovery of published versions, external checks, rendered links
 
 ## Unreleased parallel checks
 
-For guide v3, review [parallel replies](../../README.md#parallel-check-replies-guide-v3) separately from host discovery. A file install cannot verify client behavior. Check shadowing, edited v2 refusal and explicit upgrades. A running preview and clean checkout do not prove the served build. Keep v0.2.0 examples on v2.
+For guide v3, review [parallel replies](../../internal/onboarding/testdata/skill_v3.md#parallel-preview-or-test-reply) separately from host discovery. A file install cannot verify client behavior. Check shadowing, edited v2 refusal and explicit upgrades. A running preview and clean checkout do not prove the served build. Keep v0.2.0 examples on v2.
 
 For the first edition shipping `doctor --parallel`, map the command and flag to the [static review limits](../../README.md#troubleshooting-parallel-previews). A warning may reflect intentional sharing. Lexical paths cannot detect symlinks or junctions, and scripts can choose ports at runtime. Verify the actual service and target in each checkout. Missing `parallel_config` does not mean a clean result.
 
