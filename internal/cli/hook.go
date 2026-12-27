@@ -101,7 +101,7 @@ func (r *Runner) cmdHook(ctx context.Context, args []string) (retErr error) {
 			health.RecordFailure(r.HomeDir, repoRoot, harness, ae.Code, cleanMsg, arbVer, gitVer, r.Masker)
 		}
 		// Safety guards (fallback_safe: false) never fail open, even when --fail-open is enabled.
-		if !hookShouldFailOpen(ae.Code, failOpen) {
+		if !HookShouldFailOpen(ae.Code, failOpen) {
 			return ae
 		}
 		r.emitHookFallback(event, nativeHost, ae.Code, cleanMsg, true)
@@ -231,7 +231,7 @@ func (r *Runner) cmdHook(ctx context.Context, args []string) (retErr error) {
 	return nil
 }
 
-func hookShouldFailOpen(code string, failOpen bool) bool {
+func HookShouldFailOpen(code string, failOpen bool) bool {
 	return failOpen && aperr.Classify(code).FallbackSafe
 }
 

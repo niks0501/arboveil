@@ -369,3 +369,30 @@ func TestIsolateRemovesLiveKeysFromComments(t *testing.T) {
 		})
 	}
 }
+
+// Intent: regression - an empty assignment followed by whitespace and an inline
+// comment (e.g. "A= # ") must round-trip losslessly, report an empty value, keep
+// the comment when Set updates the key, and scrub live keys inside that comment.
+func TestParseEmptyValueWithInlineCommentAndTrailingSpace(t *testing.T) {
+	for _, raw := range []string{"A= # ", "A= # note\n", "A =  # note\r\n", "B=val   \n"} {
+		doc := Parse(raw)
+		if got := doc.Render(); got != raw {
+			t.Fatalf("Parse(%q).Render() = %q", raw, got)
+		}
+	}
+
+	doc := Parse("A= # keep this note\n")
+	if v, ok := doc.Get("A"); !ok || v != "" {
+		t.Fatalf("Get(A) = (%q, %v), want (\"\", true)", v, ok)
+	}
+	doc.Set("A", "filled")
+	if got := doc.Render(); got != "A=filled # keep this note\n" {
+		t.Fatalf("Render after Set = %q, want %q", got, "A=filled # keep this note\n")
+	}
+
+	// Unspaced '#' immediately after '=' remains part of the value.
+	docHash := Parse("COLOR=#ff00aa\n")
+	if v, ok := docHash.Get("COLOR"); !ok || v != "#ff00aa" {
+		t.Fatalf("Get(COLOR) = (%q, %v), want (\"#ff00aa\", true)", v, ok)
+	}
+}

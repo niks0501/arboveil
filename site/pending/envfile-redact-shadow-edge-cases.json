@@ -1,0 +1,20 @@
+{
+  "id": "envfile-redact-shadow-edge-cases",
+  "category": "Fixed",
+  "title": "Fix .env empty-value comments, encoded '=' query secrets, and long ShadowName truncation",
+  "impact": "Empty .env assignments followed by whitespace and '#' now keep an empty value and round-trip losslessly, request URI query redaction blocks percent- or plus-encoded secrets ending with '=', and ShadowName keeps the _av__sh_ ownership marker when truncating long base prefixes so Drop and gc still recognize shadow databases.",
+  "example": "Parsing 'A= # note' now returns an empty value for A and preserves ' # note' on Set; ScrubRequestURI redacts 'sec_  %26 %26==1' for registered secret 'sec_  & &='; ShadowName keeps '_av__sh_' within 63 characters even for 54+ character base names.",
+  "guide": "limits/",
+  "review": {
+    "limits": "Only single-level percent/plus decoding in request URI query keys and Arboveil-managed _av_ database identifiers are covered; arbitrary user-defined shadow names outside _av_ remain untouched by Drop and gc.",
+    "guideExemption": "Fixes three internal edge cases to match the documented lossless .env, secret redaction, and database ownership guarantees; user-facing commands and guides are unchanged."
+  },
+  "paths": [
+    "internal/envfile/envfile.go",
+    "internal/envfile/envfile_test.go",
+    "internal/envfile/dburl.go",
+    "internal/envfile/dburl_test.go",
+    "internal/redact/redact.go",
+    "internal/redact/redact_test.go"
+  ]
+}

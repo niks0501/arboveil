@@ -111,7 +111,18 @@ func parseLineBlock(rawLines []string, start int, eol string) (envLine, int) {
 	sep := keyPart[len(key):] + "=" + afterEq[:valLeadLen]
 	valPart := afterEq[valLeadLen:]
 
-	val, quote, comment, closed := parseValueAndComment(valPart)
+	var val string
+	var quote byte
+	var comment string
+	closed := true
+	// Whitespace after '=' followed by '#' starts an inline comment on an empty value,
+	// not a value starting with '#'; keep the whitespace on the comment so Set preserves separation.
+	if valLeadLen > 0 && strings.HasPrefix(valPart, "#") {
+		sep = keyPart[len(key):] + "="
+		comment = afterEq
+	} else {
+		val, quote, comment, closed = parseValueAndComment(valPart)
+	}
 	endIdx := start
 
 	// Accumulate continuation lines for multi-line quoted values until the matching unescaped closing quote.
@@ -189,7 +200,8 @@ func parseValueAndComment(s string) (val string, quote byte, comment string, clo
 			return s[:j], 0, s[j:], true
 		}
 	}
-	return strings.TrimRight(s, " \t"), 0, "", true
+	trimmed := strings.TrimRight(s, " \t")
+	return trimmed, 0, s[len(trimmed):], true
 }
 
 // Get returns the value for key if present.

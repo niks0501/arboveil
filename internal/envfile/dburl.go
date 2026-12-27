@@ -142,7 +142,21 @@ func ShadowName(db string) string {
 	name := strings.Replace(db, "_av_", "_av__sh_", 1)
 	if len(name) > 63 {
 		h := sha256.Sum256([]byte(name))
-		name = name[:54] + "_" + hex.EncodeToString(h[:4])
+		hashSuffix := hex.EncodeToString(h[:4])
+		// Truncating raw name[:54] drops _av__sh_ when the base prefix is 54+ chars;
+		// shrink the prefix first so Drop and GC still recognize the _av_ marker.
+		if before, after, ok := strings.Cut(name, "_av__sh_"); ok {
+			const marker = "_av__sh_"
+			if len(before) > 20 {
+				before = strings.TrimRight(before[:20], "_")
+			}
+			maxAfter := 63 - len(before) - len(marker) - 1 - len(hashSuffix)
+			if len(after) > maxAfter {
+				after = strings.TrimRight(after[:maxAfter], "_")
+			}
+			return before + marker + after + "_" + hashSuffix
+		}
+		name = name[:54] + "_" + hashSuffix
 	}
 	return name
 }

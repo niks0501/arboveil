@@ -24,6 +24,9 @@ func TestSelectTargetFrameworkAndConfiguredHMRPaths(t *testing.T) {
 		"ws":    {Name: "ws", HMRPaths: []string{"/live/websocket"}},
 	}}
 	for path, want := range map[string]string{
+		"/@vite/client":                         "next",
+		"/__vite_ping":                          "next",
+		"/@react-refresh":                       "next",
 		"/_next/webpack-hmr":                    "next",
 		"/_next/hmr":                            "next",
 		"/sockjs-node/info":                     "next",
@@ -44,6 +47,13 @@ func TestSelectTargetFrameworkAndConfiguredHMRPaths(t *testing.T) {
 			}
 		}
 	}
+	for range 20 {
+		ws := httptest.NewRequest("GET", "/socket", nil)
+		ws.Header.Set("Upgrade", "websocket")
+		if got, ok := selectTarget(wr, "", ws); !ok || got.Name != "next" {
+			t.Fatalf("websocket upgrade went to %q ok=%v, want \"next\"", got.Name, ok)
+		}
+	}
 	// Phoenix's LiveView socket, with nothing claiming it.
 	phoenix := &WorktreeRoutes{Services: map[string]ServiceTarget{
 		"api":    {Name: "api", Route: "/"},
@@ -54,6 +64,9 @@ func TestSelectTargetFrameworkAndConfiguredHMRPaths(t *testing.T) {
 	}
 	if got, _ := selectTarget(wr, "api", httptest.NewRequest("GET", "/live/websocket", nil)); got.Name != "api" {
 		t.Fatalf("a service subdomain went to %q", got.Name)
+	}
+	if got, ok := selectTarget(wr, "vite", httptest.NewRequest("GET", "/@vite/client", nil)); !ok || got.Name != "vite" {
+		t.Fatalf("explicit vite subdomain went to %q ok=%v, want \"vite\"", got.Name, ok)
 	}
 }
 

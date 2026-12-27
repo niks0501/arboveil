@@ -104,3 +104,20 @@ func TestIsolatedDatabaseVars(t *testing.T) {
 		t.Fatalf("mysql mode rewrote PostgreSQL variables: %v", mysql)
 	}
 }
+
+// Intent: regression - when a valid <=63-char database name has a 54+ char base
+// before _av_, ShadowName must stay <=63 chars, distinct, and retain the
+// _av__sh_ ownership marker so Drop and GC still recognize it.
+func TestShadowNamePreservesMarkerWhenBaseIsLong(t *testing.T) {
+	db := "db_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_0_av_wt"
+	got := ShadowName(db)
+	if got == db {
+		t.Fatalf("ShadowName(%q) collided with input", db)
+	}
+	if len(got) > 63 {
+		t.Fatalf("len(ShadowName(%q)) = %d > 63 (%q)", db, len(got), got)
+	}
+	if !strings.Contains(got, "_av__sh_") {
+		t.Fatalf("ShadowName(%q) = %q lost _av__sh_ marker", db, got)
+	}
+}
