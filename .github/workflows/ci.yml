@@ -71,6 +71,8 @@ jobs:
           --health-interval=5s --health-timeout=5s --health-retries=20
     steps:
       - uses: actions/checkout@v5
+      - name: Check Impeccable skill pack
+        run: node --test .agents/checks/impeccable.test.mjs
       - name: Install database clients
         # The MySQL standby tests call the mariadb binary; the image preinstalls only MySQL 8's client.
         run: sudo apt-get update && sudo apt-get install -y mariadb-client postgresql-client
