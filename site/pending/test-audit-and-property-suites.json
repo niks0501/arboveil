@@ -1,0 +1,32 @@
+{
+  "id": "test-audit-and-property-suites",
+  "category": "Testing",
+  "title": "Trim duplicate unit tests and add rapid property suites for high-risk parsers",
+  "impact": "Merged or deleted six redundant or prose-bound unit tests while preserving all unique assertions and the four skill safety anchors, and added five deterministic in-memory property-based test suites using pgregory.net/rapid (100 checks each, excluded from the release binary).",
+  "example": "Run CGO_ENABLED=0 go test -count=1 -run '^TestProp' ./internal/cli ./internal/envfile ./internal/redact ./internal/db to execute all five property suites deterministically.",
+  "guide": "",
+  "review": {
+    "limits": "Property suites exercise pure in-memory parsing, redaction, URL/DSN rewriting, SQL identifier sanitization, and MySQL DDL rebinding at a 100-check PR budget; set RAPID_SEED=0 and RAPID_CHECKS for deeper local exploration.",
+    "guideExemption": "Only test suites, a test-only dependency in go.mod, and exporting HookShouldFailOpen for internal tests change; CLI behavior and published guides are unchanged."
+  },
+  "paths": [
+    "go.mod",
+    "go.sum",
+    "internal/cli/hook.go",
+    "internal/cli/hook_guard_test.go",
+    "internal/cli/resilience_test.go",
+    "internal/cli/version_test.go",
+    "internal/cli/capture_prop_test.go",
+    "internal/daemon/internal/state/boundary_test.go",
+    "internal/db/clone_prop_test.go",
+    "internal/db/db_prop_test.go",
+    "internal/envfile/dburl_prop_test.go",
+    "internal/envfile/envfile_prop_test.go",
+    "internal/onboarding/onboarding_test.go",
+    "internal/onboarding/skill_test.go",
+    "internal/proxy/hmr_cors_test.go",
+    "internal/proxy/select_test.go",
+    "internal/redact/redact_prop_test.go",
+    "internal/testprop/testprop.go"
+  ]
+}
