@@ -1,0 +1,13 @@
+{
+  "id": "package-copies",
+  "category": "Testing",
+  "title": "Check the committed Scoop and Homebrew copies against reviewed feed hashes",
+  "impact": "Site tests now flag a package copy that differs from the reviewed feed, even if only its formatting changed. Runtime behavior is unchanged.",
+  "example": "Committing an older Homebrew formula without changing the reviewed hash fails the test and names the formula.",
+  "guide": "install/",
+  "review": {
+    "limits": "This offline check does not verify live feeds, installation or whether packages target the latest release.",
+    "guideExemption": "Only the test suite changes, not installation instructions."
+  },
+  "paths": ["site/automation/package-copies.test.mjs"]
+}
