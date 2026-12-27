@@ -1,0 +1,13 @@
+{
+  "id": "readme-promise-links",
+  "category": "Testing",
+  "title": "Check the tests linked from the README promises",
+  "impact": "Contributors now see a failing Go test when a representative test moves or changes name without a matching README update. Runtime behavior is unchanged.",
+  "example": "go test -count=1 -run '^TestREADMEPromiseLinks$' .",
+  "guide": "reference/",
+  "review": {
+    "limits": "Checks declarations in the linked files, not whether the tests prove each promise or run on every platform.",
+    "guideExemption": "Only contributor checks change. No command, configuration or user guide changes."
+  },
+  "paths": ["readme_test.go"]
+}
