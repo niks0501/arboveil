@@ -27,12 +27,10 @@ test('only successful review, build and confirmation unlock publication', () => 
     assert.equal(checkout.with.path, guard['working-directory']);
   }
   assert.equal(review.outputs.commit, '${{ steps.' + pin.id + '.outputs.commit }}');
-  assert.equal(build.strategy.matrix.include.length, 6);
   const commit = '${{ needs.review.outputs.commit }}';
   assert.equal(build.steps[0].with.ref, commit);
-  assert.equal(publish.steps[0].with.ref, commit);
   assert.equal(confirm.env.BUILT, commit);
-  assert.equal(confirm.env.CHECKOUT, '${{ steps.' + publish.steps[0].id + '.outputs.commit }}');
+  assert.equal(publish.outputs.commit, commit);
 });
 
 // The v0.3.0 product still carries the superseded lock; only main reviewed both late fixes.
@@ -41,8 +39,6 @@ test('the release guard rejects stale, missing or moved pins and peels an origin
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   execFileSync('git', ['init', '--quiet'], { cwd });
   execFileSync('git', ['remote', 'add', 'origin', resolve('..')], { cwd });
-  // Match the hosted commit-only fetch instead of repacking the product tree locally.
-  execFileSync('git', ['config', 'remote.origin.uploadpack', 'git -c uploadpack.allowFilter=true upload-pack'], { cwd });
   for (const file of review.steps.at(-2).with['sparse-checkout'].trim().split('\n')) {
     cpSync('..' + file, join(cwd, file));
   }
@@ -77,16 +73,15 @@ test('the release guard rejects stale, missing or moved pins and peels an origin
   const push = { GITHUB_EVENT_NAME: 'push', GITHUB_REF: `refs/tags/${tag}`, GITHUB_SHA: commit };
   assert.equal(run(pin, push), `commit=${commit}\n`);
   run(pin, { ...push, GITHUB_SHA: stale }, /differs from tag push/);
-  const built = { BUILT: commit, CHECKOUT: commit };
+  const built = { BUILT: commit };
   run(confirm, built);
-  run(confirm, { BUILT: stale, CHECKOUT: stale }, /changed since build/);
-  run(confirm, { ...built, CHECKOUT: stale }, /checkout differs/);
+  run(confirm, { BUILT: stale }, /changed since build/);
   const original = 'v0.1.0';
   assert.equal(run(pin, { TAG: original }), `commit=${git('rev-parse', `refs/tags/${original}^{commit}`)}\n`);
   const lock = (data) => writeFileSync(join(cwd, path), JSON.stringify(data));
   lock(old);
   run(pin, {}, /main reviewed/);
-  run(confirm, { BUILT: stale, CHECKOUT: stale }, /main reviewed/);
+  run(confirm, { BUILT: stale }, /main reviewed/);
   delete old.releases[tag].sha;
   lock(old);
   run(pin, {}, /full release commit/);

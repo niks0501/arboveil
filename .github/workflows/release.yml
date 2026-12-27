@@ -115,14 +115,9 @@ jobs:
     name: Publish GitHub release
     needs: [review, build]
     outputs:
-      commit: ${{ steps.product.outputs.commit }}
+      commit: ${{ needs.review.outputs.commit }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-        id: product
-        with:
-          ref: ${{ needs.review.outputs.commit }}
-          path: product
       - uses: actions/download-artifact@v7
         with:
           path: dist
@@ -133,7 +128,6 @@ jobs:
         working-directory: review
         env:
           BUILT: ${{ needs.review.outputs.commit }}
-          CHECKOUT: ${{ steps.product.outputs.commit }}
         run: node site/automation/github.mjs confirm
       - name: Create checksums and release
         env:

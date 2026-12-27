@@ -70,15 +70,12 @@ function reviewedCommit(tag) {
   checkPush(tag, sha);
   // Even a fully qualified fetch can fall back to a branch named refs/tags/<tag>.
   // Restrict the advertisement to tags and match whole refs, including the peeled form.
-  const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
   const ref = `refs/tags/${tag}`;
-  const rows = git('ls-remote', '--tags', 'origin', ref, `${ref}^{}`).split('\n');
-  const refs = new Map(rows.map((line) => line.split('\t').reverse()));
+  const rows = execFileSync('git', ['ls-remote', '--tags', 'origin', ref, `${ref}^{}`], { encoding: 'utf8' });
+  const refs = new Map(rows.trim().split('\n').map((line) => line.split('\t').reverse()));
   assert(refs.has(ref), `${tag}: missing remote tag`);
   const commit = refs.get(`${ref}^{}`) ?? refs.get(ref);
   assert.equal(commit, sha, `${tag}: resolved ${commit}, main reviewed ${sha}`);
-  git('fetch', '--quiet', '--no-tags', '--depth=1', '--filter=tree:0', 'origin', commit);
-  assert.equal(git('cat-file', '-t', 'FETCH_HEAD'), 'commit', `${tag}: not a commit`);
   return commit;
 }
 
@@ -165,10 +162,7 @@ if (import.meta.main) {
   if (mode === 'pin' || mode === 'confirm') {
     const commit = reviewedCommit(TAG);
     if (mode === 'pin') appendFileSync(GITHUB_OUTPUT, `commit=${commit}\n`);
-    else {
-      assert.equal(process.env.BUILT, commit, `${TAG}: review changed since build`);
-      assert.equal(process.env.CHECKOUT, commit, `${TAG}: publication checkout differs from review`);
-    }
+    else assert.equal(process.env.BUILT, commit, `${TAG}: review changed since build`);
     console.log(`${mode} ${TAG}: main approved ${commit}`);
   } else if (mode === 'draft') writeFileSync(path, JSON.stringify((await collect(GITHUB_SHA)).data));
   else if (mode === 'dispatch') await dispatch(TAG, COMMIT);
