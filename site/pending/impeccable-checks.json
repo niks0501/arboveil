@@ -1,0 +1,13 @@
+{
+  "id": "impeccable-checks",
+  "category": "Testing",
+  "title": "Check the bundled Impeccable guides and launcher offline",
+  "impact": "Contributors can run the same checks as Linux CI for broken references, geometry, command arguments, navigation and locale examples. Arboveil runtime behavior is unchanged.",
+  "example": "Routing the polish command to the harden guide fails the check even though both guides exist.",
+  "guide": "agents/",
+  "review": {
+    "limits": "The checks exercise the shell launcher without downloading the native engine. They do not evaluate design quality or agent behavior.",
+    "guideExemption": "Only contributor tests and CI change. The bundled skill and user commands stay the same."
+  },
+  "paths": [".agents/checks/impeccable.test.mjs", ".github/workflows/ci.yml"]
+}
