@@ -9,9 +9,8 @@ These skills are installed in the repository only, for frontend design and docum
 
 ## Notes on behavior
 
-- **Impeccable launcher and on-demand engine:** No engine binary is committed. When invoked, `impeccable/scripts/impeccable` (mode `100755`) or `impeccable/scripts/impeccable.cmd` checks `$IMPECCABLE_BIN`, a sibling binary, `~/.impeccable/bin/impeccable`, the version-pinned cache, and `PATH` before downloading the pinned `0.1.51` engine on demand. Downloaded and cached binaries are verified against `impeccable/scripts/engine-checksums.txt`. The launcher does not install hooks automatically.
+- **Impeccable launcher and on-demand engine:** No engine binary is committed. When invoked, `impeccable/scripts/impeccable` or `impeccable/scripts/impeccable.cmd` checks `$IMPECCABLE_BIN`, a sibling binary, `~/.impeccable/bin/impeccable`, the version-pinned cache, and `PATH` before downloading the pinned `0.1.51` engine on demand. Downloaded and cached binaries are verified against `impeccable/scripts/engine-checksums.txt`. The launcher does not install hooks automatically.
 - **Taste compact package:** This is the compact `design-taste-frontend-2.6.0.zip` release asset, not the full repository kit. It contains no hooks, plugins, or global configuration changes.
-- **Discovery:** Both top-level `SKILL.md` files (`impeccable/SKILL.md` with `name: impeccable` and `design-taste-frontend/SKILL.md` with `name: design-taste-frontend`) live under `.agents/skills/` for project-scoped agent discovery.
 
 ## Updating
 
@@ -20,5 +19,4 @@ These skills are installed in the repository only, for frontend design and docum
    - For **Taste**: download the target compact `design-taste-frontend-<version>.zip` release asset, verify its published SHA-256 checksum, and inspect `SKILL.md`, `references/`, `scripts/`, `subskills/`, and font `OFL.txt` licenses.
 2. Confirm there are no symlinks, scratch paths, hooks, plugin manifests, or unexpected global writes.
 3. Replace only the target skill directory under `.agents/skills/`.
-4. Preserve the executable bit (`100755`) on `.agents/skills/impeccable/scripts/impeccable` in Git (`git update-index --chmod=+x .agents/skills/impeccable/scripts/impeccable`).
-5. Update this table, add a pending note in `site/pending/`, and re-run the repository gates and notes check.
+4. Update this table, add a pending note in `site/pending/`, and re-run the repository gates and notes check.
