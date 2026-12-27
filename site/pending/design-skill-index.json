@@ -1,0 +1,13 @@
+{
+  "id": "design-skill-index",
+  "category": "Testing",
+  "title": "Check project design skill discovery and launcher permissions",
+  "impact": "The documentation tests now catch missing or misnamed project skills and a lost executable bit on the Impeccable launcher. They replace manual reminders without changing the CLI or either vendored skill.",
+  "example": "Run node --test design/skills.test.mjs from site/ after a skill update.",
+  "guide": "",
+  "review": {
+    "limits": "The checks read the vendor table, top-level skill metadata and Git index. They do not run the skills or verify upstream releases.",
+    "guideExemption": "Only repository maintenance and tests change. The embedded onboarding skill and published guides are unchanged."
+  },
+  "paths": [".agents/skills/README.md", "site/design/skills.test.mjs", "site/package.json", "site/package-lock.json"]
+}
