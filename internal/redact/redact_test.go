@@ -162,3 +162,44 @@ func TestScrubCutOfARepeatingSecretStaysSmall(t *testing.T) {
 		t.Fatalf("%v allocations", allocations)
 	}
 }
+
+// Intent: regression - a registered secret ending with '=' whose prefix is
+// percent- or plus-encoded in a query key must never leak across the '='
+// delimiter in ScrubRequestURI or ScrubRequestURIString.
+func TestScrubRequestURIRedactsEncodedSecretSpanningEquals(t *testing.T) {
+	m := NewMasker()
+	m.Add("sec_  & &=")
+	m.Add("my secret=")
+
+	cases := []struct {
+		name      string
+		rawQuery  string
+		forbidden []string
+	}{
+		{
+			name:      "percent-encoded ampersands before equals",
+			rawQuery:  "sec_  %26 %26==1&ok=2",
+			forbidden: []string{"sec_  & &=", "sec_  %26 %26="},
+		},
+		{
+			name:      "plus-encoded space before equals",
+			rawQuery:  "my+secret==1&ok=2",
+			forbidden: []string{"my secret=", "my+secret="},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			u := &url.URL{Path: "/api/items", RawQuery: tc.rawQuery}
+			got := m.ScrubRequestURI(u)
+			decoded := unescapePercent(got, true)
+			for _, bad := range tc.forbidden {
+				if strings.Contains(got, bad) || strings.Contains(decoded, bad) {
+					t.Fatalf("ScrubRequestURI leaked %q in %q (decoded %q)", bad, got, decoded)
+				}
+			}
+			if again := m.ScrubRequestURIString(got); again != got {
+				t.Fatalf("ScrubRequestURIString not idempotent: %q vs %q", got, again)
+			}
+		})
+	}
+}

@@ -380,10 +380,17 @@ func (m *Masker) scrubRawQuery(raw string) string {
 		part := scrubbed[i:j]
 		if part != "" {
 			if key, val, hasEq := strings.Cut(part, "="); hasEq {
-				b.WriteString(m.scrubURLPart(key, true))
-				b.WriteByte('=')
-				if val != "" {
+				cleanKey := m.scrubURLPart(key, true)
+				// A percent- or plus-encoded secret spanning the '=' delimiter would miss
+				// both raw Scrub(raw) and scrubURLPart(key); redact the whole segment.
+				if m.scrubURLPart(key+"=", true) != cleanKey+"=" {
 					b.WriteString("[REDACTED]")
+				} else {
+					b.WriteString(cleanKey)
+					b.WriteByte('=')
+					if val != "" {
+						b.WriteString("[REDACTED]")
+					}
 				}
 			} else {
 				b.WriteString("[REDACTED]")

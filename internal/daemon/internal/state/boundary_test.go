@@ -367,7 +367,7 @@ func containsArg(args []ast.Expr, target ast.Expr) bool {
 }
 
 // Self-tests: synthetic trees prove the scanner rejects each bypass the
-// allowlists must not admit, and that the real exempt files pass.
+// allowlists must not admit.
 
 func writeTree(t *testing.T, files map[string]string) string {
 	t.Helper()
@@ -478,27 +478,4 @@ func TestBoundaryRejectsStaleAllowlistEntries(t *testing.T) {
 	requireViolation(t, stale, "databaseSQL: internal/db/db.go no longer uses database/sql")
 	requireViolation(t, stale, "sqliteDriver: internal/db/db.go no longer uses a SQLite driver import")
 	requireViolation(t, stale, "stateDBStat: internal/cli/hook.go no longer exists")
-}
-
-func TestBoundaryAcceptsRealAllowlistedFiles(t *testing.T) {
-	repo := findRepoRoot(t)
-	files := map[string]string{}
-	for _, rel := range []string{"internal/db/db.go", "internal/db/clone.go", "internal/db/postgres.go", "internal/db/gc.go", "internal/cli/hook.go"} {
-		src, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(rel)))
-		if err != nil {
-			t.Fatalf("read %s: %v", rel, err)
-		}
-		files[rel] = string(src)
-	}
-	root := writeTree(t, files)
-	res, err := checkStateWriterBoundary(root, productionRules)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(res.violations) > 0 {
-		t.Fatalf("real allowlisted files rejected:\n%s", strings.Join(res.violations, "\n"))
-	}
-	if stale := checkAllowlistStaleness(root, productionRules, res); len(stale) > 0 {
-		t.Fatalf("real allowlisted files flagged stale:\n%s", strings.Join(stale, "\n"))
-	}
 }

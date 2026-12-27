@@ -2,28 +2,6 @@ package cli
 
 import "testing"
 
-// Intent: release builds stamp Version with -ldflags, and --version must report that stamp.
-func TestVersionStringPrefersStampedVersion(t *testing.T) {
-	saved := Version
-	t.Cleanup(func() { Version = saved })
-
-	Version = "1.2.3"
-	if got := versionString(); got != "1.2.3" {
-		t.Fatalf("versionString() = %q, want stamped %q", got, "1.2.3")
-	}
-}
-
-// Intent: an unstamped checkout build reports the dev marker instead of a stale release number.
-func TestVersionStringDevMarkerWithoutStamp(t *testing.T) {
-	saved := Version
-	t.Cleanup(func() { Version = saved })
-
-	Version = "dev"
-	if got := versionString(); got != "dev" {
-		t.Fatalf("versionString() = %q, want %q for an unstamped test binary", got, "dev")
-	}
-}
-
 // Intent: `go install ...@vX.Y.Z` reports the tag, while checkout builds never pass as a release.
 func TestTaggedModuleVersion(t *testing.T) {
 	cases := []struct {

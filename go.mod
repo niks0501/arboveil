@@ -9,6 +9,7 @@ require (
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	golang.org/x/sys v0.51.0
 	modernc.org/sqlite v1.64.0
+	pgregory.net/rapid v1.3.0
 )
 
 require (

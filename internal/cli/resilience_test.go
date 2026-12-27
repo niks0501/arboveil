@@ -387,6 +387,8 @@ func TestFallbackClassification(t *testing.T) {
 		"WORKTREE_GIT_CHECK_FAILED",
 		"DEP_UNLINK_FAILED",
 		"DEP_UNSAFE_TARGET",
+		"MIGRATION_STILL_RUNNING",
+		"SERVICE_STOP_FAILED",
 		"DB_NOT_OWNED",
 		"SHADOW_DB_NOT_OWNED",
 		"SHADOW_DB_UNVERIFIED",
@@ -400,6 +402,9 @@ func TestFallbackClassification(t *testing.T) {
 		}
 		if cls.RecommendedMode != "stop" {
 			t.Errorf("%s must recommend stop, got %q", code, cls.RecommendedMode)
+		}
+		if cli.HookShouldFailOpen(code, true) || cli.HookShouldFailOpen(code, false) {
+			t.Errorf("HookShouldFailOpen(%q, true/false) must be false for safety guards", code)
 		}
 	}
 
@@ -427,6 +432,12 @@ func TestFallbackClassification(t *testing.T) {
 		}
 		if cls.RecommendedMode != "harness_default" {
 			t.Errorf("%s must recommend harness_default, got %q", code, cls.RecommendedMode)
+		}
+		if !cli.HookShouldFailOpen(code, true) {
+			t.Errorf("HookShouldFailOpen(%q, true) = false, want true", code)
+		}
+		if cli.HookShouldFailOpen(code, false) {
+			t.Errorf("HookShouldFailOpen(%q, false) = true, want false when failOpen=false", code)
 		}
 	}
 

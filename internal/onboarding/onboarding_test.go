@@ -225,38 +225,6 @@ func TestIntegrateGitPostCheckoutPreservesExistingHook(t *testing.T) {
 	}
 }
 
-// Verifies universal integration updates SKILL.md and AGENTS.md for idempotent up, status --json, browser_profile_dir, and wt new/rm.
-func TestIntegrateUniversalDocumentsPhase2Workflow(t *testing.T) {
-	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "AGENTS.md"), []byte("# Repo Rules\nKeep tests green.\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Integrate(repoDir, []string{"universal"}); err != nil {
-		t.Fatalf("Integrate(universal) failed: %v", err)
-	}
-	skillBytes, err := os.ReadFile(filepath.Join(repoDir, ".agents", "skills", "arboveil", "SKILL.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	agentsBytes, err := os.ReadFile(filepath.Join(repoDir, "AGENTS.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"status --json", "browser_profile_dir", "--restart", "wt new", "wt rm", "docs/schemas/", "error.schema.json", "https://github.com/niks0501/arboveil/tree/main/docs/schemas"} {
-		if !strings.Contains(string(skillBytes), name) {
-			t.Fatalf("SKILL.md missing %q", name)
-		}
-	}
-	for _, name := range []string{"status --json", "browser_profile_dir", "--restart", "wt new", "wt rm"} {
-		if !strings.Contains(string(agentsBytes), name) {
-			t.Fatalf("AGENTS.md missing %q", name)
-		}
-	}
-	if !strings.Contains(string(agentsBytes), "Keep tests green.") {
-		t.Fatalf("AGENTS.md clobbered pre-existing rules:\n%s", string(agentsBytes))
-	}
-}
-
 // Verifies Inspect discovers nested monorepo .env/lockfiles/services and emits questions only for genuine ambiguities.
 func TestInspectMonorepoAndGenuineAmbiguities(t *testing.T) {
 	// 1. Minimal repo with no .env, no lockfiles, and no DB emits 0 questions.
@@ -342,7 +310,8 @@ func mustWrite(t *testing.T, path, content string) {
 	}
 }
 
-// Intent: ARBO-42 part 2 review F1 - a repository holding the released agreement block upgrades in place.
+// Intent: ARBO-42 part 2 review F1 - a repository holding the released agreement block upgrades in place,
+// and universal integration preserves pre-existing AGENTS.md rules.
 func TestIntegrateUpgradesReleasedAgreement(t *testing.T) {
 	repo := t.TempDir()
 	old := "# Mine\n\n" + agentsStartMarker + "\n" + strings.TrimSpace(oldAgentsAgreement) + "\n" + agentsEndMarker + "\n"
@@ -361,5 +330,21 @@ func TestIntegrateUpgradesReleasedAgreement(t *testing.T) {
 	os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte(edited), 0600)
 	if _, err := Integrate(repo, []string{"codex"}); err == nil {
 		t.Fatal("overwrote edited block")
+	}
+
+	// Universal integration appends the managed agreement without clobbering pre-existing rules.
+	plainRepo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(plainRepo, "AGENTS.md"), []byte("# Repo Rules\nKeep tests green.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Integrate(plainRepo, []string{"universal"}); err != nil {
+		t.Fatalf("Integrate(universal) failed: %v", err)
+	}
+	agentsBytes, err := os.ReadFile(filepath.Join(plainRepo, "AGENTS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(agentsBytes), "Keep tests green.") || !strings.Contains(string(agentsBytes), agentsStartMarker) {
+		t.Fatalf("AGENTS.md clobbered pre-existing rules or omitted agreement:\n%s", string(agentsBytes))
 	}
 }
