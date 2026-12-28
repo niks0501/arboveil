@@ -110,15 +110,16 @@ export function verifyAssets(release, version) {
 }
 
 async function channels(version, archives, latest) {
-  const read = async (url) => fetch(url, { redirect: 'error', signal: AbortSignal.timeout(20000) });
-  const base = 'https://raw.githubusercontent.com/niks0501/';
+  const read = async (url, headers) =>
+    fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(20000) });
+  const base = 'https://api.github.com/repos/niks0501/';
   const manifest = async (path) => {
-    const response = await read(base + path);
+    const response = await read(base + path, { Accept: 'application/vnd.github.raw+json' });
     assert(response.ok, `${path}: channel unknown (${response.status})`);
     return response.text();
   };
-  const scoop = await manifest('scoop-arboveil/HEAD/arboveil.json');
-  const brew = await manifest('homebrew-arboveil/HEAD/Formula/arboveil.rb');
+  const scoop = await manifest('scoop-arboveil/contents/arboveil.json');
+  const brew = await manifest('homebrew-arboveil/contents/Formula/arboveil.rb');
   const packages = [
     '@niks0501/arboveil',
     ...['win32', 'linux', 'darwin'].flatMap((os) => ['x64', 'arm64'].map((cpu) => `@niks0501/arboveil-${os}-${cpu}`)),
