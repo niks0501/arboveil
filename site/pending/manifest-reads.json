@@ -1,0 +1,13 @@
+{
+  "id": "manifest-reads",
+  "category": "Maintenance",
+  "title": "Read live package manifests through the GitHub Contents API",
+  "impact": "Documentation builds no longer depend on the raw file host for Scoop and Homebrew verification. Installation and runtime behavior are unchanged.",
+  "example": "The draft build checks the live Scoop manifest against its reviewed hash even when the raw file host returns HTTP 503.",
+  "guide": "install/",
+  "review": {
+    "limits": "An unavailable API or a manifest that differs from the review still stops the build.",
+    "guideExemption": "Only the build reads manifests this way, not package managers."
+  },
+  "paths": ["site/automation/verify.mjs"]
+}
