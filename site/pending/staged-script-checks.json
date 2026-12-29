@@ -1,0 +1,20 @@
+{
+  "id": "staged-script-checks",
+  "category": "Testing",
+  "title": "Check staged bytes and parsed scripts in repository verification",
+  "impact": "Repository verification and local post-edit hooks now check both working copies and staged index blobs for size limits, syntax, Oxlint rules, forbidden directives, and empty catch blocks without modifying the index. Directive and empty-catch checks now use Oxc and Astro parsers, keeping both narrow theme-storage exceptions and discovering all scripts/*.test.mjs files.",
+  "example": "Run npm ci --ignore-scripts once, then run node scripts/check.mjs from the repository root.",
+  "guide": "",
+  "review": {
+    "limits": "Checks staged and working copies of tracked, staged, and untracked files against the comparison base; does not run tsc or lint Astro HTML markup.",
+    "guideExemption": "Only repository verification, root dev dependencies, and verifier tests change. Published guides and CLI behavior are unchanged."
+  },
+  "paths": [
+    "package-lock.json",
+    "package.json",
+    "scripts/check.mjs",
+    "scripts/script-policy.mjs",
+    "scripts/script-policy.test.mjs",
+    "scripts/snapshots.test.mjs"
+  ]
+}
