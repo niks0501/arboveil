@@ -47,6 +47,8 @@ Review this again when Cheerio or Astro is updated, when `npm audit` reports som
 
 Add one `pending/<id>.json` per independent change, using the examples in [pending](pending/). State user impact (or that runtime behavior is unchanged), use separate IDs for distinct effects in one file, and do not include secrets or embargoed details.
 
+From the repository root, `node scripts/check.mjs` checks notes and reviewed content offline. It compares the whole branch plus working changes against the merge base with `origin/main` (or local `main`), and checks a distinct staged proposal separately. Set `ARBOVEIL_CHECK_BASE` to the full base commit SHA for a different target. The check uses temporary Git objects, not a generated approval or an update to the index. Post-edit hooks do not require notes.
+
 After committing, run `npm run notes -- <full-base-sha> [full-head-sha]` on each proposed change. Use the actual base and head, not an automatically generated test merge. On a direct push check each change, not only the net result of a batch. A path match alone cannot prove semantic coverage. Review the affected contracts, examples, release impact and limitations, then map the entries to actual integrated commits and PRs in the release inventory. Pending files never appear as published notes. Include earlier changes that predate this convention: the packaging correction after v0.2.0 belongs in a later range, not in that tag.
 
 ## Build and preview

@@ -3,62 +3,12 @@ import { execFileSync } from 'node:child_process';
 import { load } from 'cheerio';
 import review from './review.json' with { type: 'json' };
 import { hash } from './github.mjs';
+import { verifyContent, verifyFeeds } from './content.mjs';
+export { verifyFile } from './content.mjs';
 
 const git = (...args) =>
   execFileSync('git', ['--no-replace-objects', ...args], { encoding: 'utf8' }).trimEnd();
 const download = 'https://github.com/niks0501/arboveil/releases/download/';
-
-function verifyContent(coverage) {
-  // The original tags predate the renderer. Later editions must use their own tagged inputs.
-  const expected = new Map();
-  for (const { version, sha } of coverage.releases) {
-    if (['v0.1.0', 'v0.2.0'].includes(version)) expected.set('history/' + version + '.json', review.baseline);
-    else expected.set('editions/' + version + '.json', sha);
-  }
-  for (const path of [
-    'history/index.mjs',
-    'history/sources.json',
-    'examples',
-    'catalog/commands.mjs',
-    'catalog/index.mjs',
-    'catalog/settings.mjs',
-    'limits/register.mjs',
-    'limits/index.mjs',
-  ]) {
-    if (path !== 'examples') expected.set(path, review.baseline);
-    else
-      for (const file of ['index.mjs', 'sample.mjs', 'lab.json', 'examples.json'])
-        expected.set('examples/' + file, review.baseline);
-  }
-  assert.equal(
-    git('rev-parse', 'HEAD:site/src'),
-    review.renderer,
-    'Renderer changed: review all editions before promotion',
-  );
-  const corrections = new Map();
-  for (const { version, path, reason, evidence, blob } of review.errata) {
-    assert(
-      expected.has(path) && !corrections.has(path) && reason?.trim() && evidence?.trim(),
-      `Review erratum: ${path}`,
-    );
-    const match = path.match(/^.*(v[0-9][^/]+)[.]json$/);
-    assert.equal(version, match?.[1] ?? 'v0.2.0', `Wrong erratum edition: ${path}`);
-    corrections.set(path, blob);
-  }
-  for (const [path, source] of expected) {
-    if (path.startsWith('editions/') && !corrections.has(path)) continue;
-    verifyFile(path, source, corrections.get(path));
-  }
-}
-
-export function verifyFile(path, source, correction) {
-  const wanted = correction ?? git('rev-parse', '--verify', `${source}:site/${path}`);
-  assert.equal(
-    git('hash-object', `--path=${path}`, path),
-    wanted,
-    `${path}: not the reviewed edition; record a sourced erratum`,
-  );
-}
 
 export function verifyAssets(release, version) {
   const lock = review.releases[version];
@@ -132,7 +82,7 @@ async function channels(version, archives, latest) {
       ),
     ),
   );
-  const current = { version, scoop: hash(scoop), homebrew: hash(brew), npm };
+  const current = { version, ...verifyFeeds(review, { scoop, homebrew: brew }), npm };
   console.log('Public channel readings:', current);
   if (JSON.stringify(npm) !== JSON.stringify(review.channels.npm))
     console.warn('::warning::Registry status changed or unavailable; review npm separately.');
@@ -160,7 +110,7 @@ async function channels(version, archives, latest) {
 }
 
 export async function verifyPublication(coverage, github) {
-  verifyContent(coverage);
+  verifyContent(coverage.releases, review, git('rev-parse', 'HEAD:site/src'));
   let archives;
   for (const { version, sha } of coverage.releases) {
     assert.equal(github.pins[version], sha, `${version}: remote tag moved`);
