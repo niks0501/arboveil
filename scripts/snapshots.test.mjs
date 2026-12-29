@@ -148,7 +148,7 @@ test('reviewed CI edits use the merge parent or push base without bypassing stag
     const base = evaluate(expression, { event_name: 'push', event: { before } });
     assert.equal(base, before);
     const options = { cwd, encoding: 'utf8', shell: true };
-    const run = allow => spawnSync(step.run, { ...options, env: { ...env, ARBOVEIL_CHECK_BASE: base, ALLOW_TEST_EDITS: allow } });
+    const run = allow => spawnSync(step.run, { ...options, env: { ...env, GITHUB_ACTIONS: 'true', ARBOVEIL_CHECK_BASE: base, ALLOW_TEST_EDITS: allow } });
     rejected(run(''), /Existing tests changed: scripts\/script-policy\.test\.mjs/);
     rejected(run(step.env.ALLOW_TEST_EDITS), /style\.css: .* lines exceeds/);
   }
@@ -159,7 +159,7 @@ test('the final verifier discovers additional script test files', t => {
   copy('scripts/script-policy.test.mjs', 'scripts/handlers.test.mjs');
   copy('.agents/checks/impeccable.test.mjs');
   symlinkSync(join(root, '.agents/skills'), path('.agents/skills'), 'junction');
-  const result = spawnSync(process.execPath, ['scripts/check.mjs'], { cwd, env, encoding: 'utf8' });
+  const result = spawnSync(process.execPath, ['scripts/check.mjs'], { cwd, env: { ...env, GITHUB_ACTIONS: 'true' }, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /empty catches in interpolation and after regex slashes/);
 });
