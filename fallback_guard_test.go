@@ -101,7 +101,14 @@ func TestLocalErrorPolicies(t *testing.T) {
 		inspect(pkg, files, files, true)
 	}
 	for pkg, files := range foreign {
-		inspect(pkg, append(files, packages[pkg]...), files, false)
+		for i, target := range files {
+			ordered := make([]*ast.File, 0, len(files)+len(packages[pkg]))
+			ordered = append(ordered, target)
+			ordered = append(ordered, files[:i]...)
+			ordered = append(ordered, files[i+1:]...)
+			ordered = append(ordered, packages[pkg]...)
+			inspect(pkg, ordered, []*ast.File{target}, false)
+		}
 	}
 }
 
@@ -234,5 +241,27 @@ func TestPolicyDiagnostics(t *testing.T) {
 		if (tc.want == "") != (len(got) == 0) || !strings.Contains(strings.Join(got, "; "), tc.want) {
 			t.Errorf("%s: want %q, got %v", tc.body, tc.want, got)
 		}
+	}
+	// Two inactive platform files declaring the same function must each have
+	// their own body inspected so a redeclaration does not skip the second file.
+	first, err := parser.ParseFile(fset, "setup_darwin.go", `package example;import "`+errorPackage+`";func helper(){_=aperr.New("INTERNAL_ERROR","","")}`, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := parser.ParseFile(fset, "setup_windows.go", `package example;import "`+errorPackage+`";func helper(){_=aperr.New("UNDECLARED_WIN_CODE","","")}`, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreignFiles := []*ast.File{first, second}
+	var collided []string
+	for i, target := range foreignFiles {
+		ordered := []*ast.File{target, foreignFiles[1-i]}
+		info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}}
+		cfg := types.Config{Importer: deps, Error: func(error) {}}
+		_, _ = cfg.Check("example", fset, ordered, info)
+		checkPolicies(target, info, func(_ ast.Node, why string) { collided = append(collided, why) })
+	}
+	if !strings.Contains(strings.Join(collided, "; "), "UNDECLARED_WIN_CODE") {
+		t.Errorf("colliding foreign files skipped undeclared code: got %v", collided)
 	}
 }

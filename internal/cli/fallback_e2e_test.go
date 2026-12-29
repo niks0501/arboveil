@@ -12,6 +12,7 @@ import (
 	"github.com/niks0501/arboveil/internal/envfile"
 	"github.com/niks0501/arboveil/internal/gitwt"
 	"github.com/niks0501/arboveil/internal/health"
+	"github.com/niks0501/arboveil/internal/onboarding"
 )
 
 // A refused operation used to tell automation it was safe to bypass the refusal.
@@ -103,6 +104,25 @@ strategy="none"
 			if f.Code != "REDIS_SLOTS_EXHAUSTED" || f.Category != "safety_guard" || strings.Contains(f.Message, secret) {
 				t.Fatal("lost or unredacted Redis refusal")
 			}
+		}
+		wt, err := gitwt.Detect(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := onboarding.ManageStartup(wt, home, "install", "claude"); err != nil {
+			t.Fatal(err)
+		}
+		payload := fmt.Sprintf(`{"hook_event_name":"SessionStart","source":"startup","cwd":%q,"session_id":"s-refusal"}`, dir)
+		exit, out, stderr := runCLIWithInput(t, bin, dir, home, payload, nil, "hook", "session-start", "claude", "--fail-open")
+		if strings.Contains(out+stderr, secret) {
+			t.Fatal("native startup hook exposed a credential")
+		}
+		if exit != 1 || strings.TrimSpace(out) != "" || !strings.Contains(stderr, "error [REDIS_SLOTS_EXHAUSTED]:") {
+			t.Fatalf("native startup hook lost REDIS_SLOTS_EXHAUSTED stop: exit %d: %q %q", exit, out, stderr)
+		}
+		h = health.LoadHealth(home)
+		if len(h.Breakers) != 0 {
+			t.Fatalf("native startup safety refusal opened breaker: %+v", h.Breakers)
 		}
 	})
 	t.Run("shadow and changed lease", func(t *testing.T) {

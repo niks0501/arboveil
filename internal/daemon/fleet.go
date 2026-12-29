@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -360,7 +359,7 @@ func (d *Daemon) drop(ctx context.Context, wt state.WorktreeRecord) (kept bool, 
 		Project: wt.Project, MainRepoPath: wt.MainRepoPath,
 	}, wt.WorktreePath)
 	if e != nil {
-		return false, fmt.Errorf("cannot verify original database target for %s: %w", wt.Slug, e)
+		return false, aperr.Wrap(e, "LEASE_CHANGED", fmt.Sprintf("cannot verify original database target for %s", wt.Slug), "restore its original database settings")
 	}
 	o.Slug = wt.Slug
 	if e := d.own(&o, src.Files, src.ConfigPath); e != nil {
@@ -368,7 +367,7 @@ func (d *Daemon) drop(ctx context.Context, wt state.WorktreeRecord) (kept bool, 
 	}
 	e = d.restoreLease(&o, wt)
 	if _, path, _ := db.ResolveTarget(o); e != nil || path != wt.DBPath {
-		return false, errors.Join(fmt.Errorf("cannot verify original database target for %s; restore its connection settings", wt.Slug), e)
+		return false, aperr.Wrap(e, "LEASE_CHANGED", fmt.Sprintf("cannot verify original database target for %s", wt.Slug), "restore its connection settings")
 	}
 	o.Kept = func(name string) { kept = kept || name == wt.DBName }
 	e = db.Drop(ctx, o, wt.DBName, wt.DBPath)

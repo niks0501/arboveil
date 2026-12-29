@@ -618,7 +618,7 @@ func (r *Runner) nativeStartup(ctx context.Context, host string, p hookPayload) 
 		_, err = daemon.Hydrate(ctx, home, wt, cfg, path, daemon.HydrateOptions{Detach: true})
 	}
 	if err != nil {
-		return aperr.New("STARTUP_FAILED", "startup hydration failed; check the worktree explicitly", "arboveil doctor")
+		return aperr.Wrap(err, "STARTUP_FAILED", "startup hydration failed; check the worktree explicitly", "arboveil doctor")
 	}
 	emitQuiet()
 	return nil

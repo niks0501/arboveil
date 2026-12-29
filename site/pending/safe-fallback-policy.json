@@ -24,6 +24,7 @@
     "internal/daemon/fleet.go",
     "internal/daemon/mysql.go",
     "internal/db/db.go",
+    "internal/envfile/mail.go",
     "internal/proxy/proxy.go",
     "internal/supervisor/supervisor.go"
   ]
