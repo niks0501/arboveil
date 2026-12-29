@@ -1,0 +1,21 @@
+{
+  "id": "host-approval-and-upgrades",
+  "category": "Fixed",
+  "title": "Protect startup approvals and preserve local text during integration upgrades",
+  "impact": "Startup setup refuses a runtime home inside a checkout even through an alias to a missing directory. A blocked linked Codex directory no longer leaves hooks and approvals behind. Inspection and integration recognize only complete managed blocks and upgrades preserve line endings outside them.",
+  "example": "Run arboveil inspect --json before arboveil integrate --harnesses codex,git in a checkout with a released agreement and post-checkout hook.",
+  "guide": "agents/",
+  "review": {
+    "limits": "Configuration and local approval do not verify that a host trusts or loads its hooks.",
+    "guideExemption": "The documented private-home, preflight and managed-file guarantees already apply. No host setup commands or approval steps change."
+  },
+  "paths": [
+    "internal/onboarding/integrate.go",
+    "internal/onboarding/startup.go",
+    "internal/onboarding/destination_test.go",
+    "internal/onboarding/testdata/agents_v0.1.0.txt",
+    "internal/onboarding/testdata/git_v0.1.0.txt",
+    "internal/cli/host_compat_test.go",
+    "internal/cli/startup_compat_test.go"
+  ]
+}
