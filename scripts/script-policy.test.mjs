@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checkJS } from './check.mjs';
 
-// The two missed handlers in the verifier audit are executable despite the surrounding literals.
 test('empty catches in interpolation and after regex slashes report the catch line', () => {
   assert.throws(() => checkJS('message.js', [
     'const label = `status: ${(() => {',

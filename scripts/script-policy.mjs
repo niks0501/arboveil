@@ -27,13 +27,15 @@ function syntax(path, text) {
   if (error) {
     // A bare script pasted after a document is invalid Astro. If the suffix
     // parses on its own, diagnose its policy violations before the syntax error.
+    // @astrojs/compiler-binding reports label.start as a UTF-8 byte offset,
+    // while AST end offsets are UTF-16 code units.
     const end = program.body.findLast(node => node.closingElement)?.end;
-    if (end && error.labels[0]?.start >= end) {
+    if (end && error.labels[0]?.start >= Buffer.byteLength(text.slice(0, end))) {
       const suffix = text.slice(end);
       const parsed = parseSync('suffix.ts', suffix);
       if (!parsed.errors.length) checkTree(path, text, parsed.program, parsed.comments, end);
     }
-    fail(path, text, error.labels[0]?.start ?? 0, error.text);
+    throw new Error(`${path}:${error.labels[0]?.line ?? 1}: ${error.text}`);
   }
   return { program, comments: program.comments };
 }
