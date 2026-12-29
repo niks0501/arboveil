@@ -101,14 +101,24 @@ func TestLocalErrorPolicies(t *testing.T) {
 		inspect(pkg, files, files, true)
 	}
 	for pkg, files := range foreign {
-		for i, target := range files {
-			ordered := make([]*ast.File, 0, len(files)+len(packages[pkg]))
-			ordered = append(ordered, target)
-			ordered = append(ordered, files[:i]...)
-			ordered = append(ordered, files[i+1:]...)
-			ordered = append(ordered, packages[pkg]...)
-			inspect(pkg, ordered, []*ast.File{target}, false)
-		}
+		checkForeignPolicies(pkg, fset, deps, files, packages[pkg], func(n ast.Node, why string) { t.Errorf("%s: %s", fset.Position(n.Pos()), why) })
+	}
+}
+
+func checkForeignPolicies(pkg string, fset *token.FileSet, deps types.Importer, foreign, active []*ast.File, fail func(ast.Node, string)) {
+	// Inactive implementations can redeclare host symbols and use foreign
+	// syscalls. Check each file first in its own pass so a sibling
+	// redeclaration cannot skip its bodies; native CI compiles each target.
+	for i, target := range foreign {
+		ordered := make([]*ast.File, 0, len(foreign)+len(active))
+		ordered = append(ordered, target)
+		ordered = append(ordered, foreign[:i]...)
+		ordered = append(ordered, foreign[i+1:]...)
+		ordered = append(ordered, active...)
+		info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}}
+		cfg := types.Config{Importer: deps, Error: func(error) {}}
+		_, _ = cfg.Check(pkg, fset, ordered, info)
+		checkPolicies(target, info, fail)
 	}
 }
 
@@ -254,13 +264,7 @@ func TestPolicyDiagnostics(t *testing.T) {
 	}
 	foreignFiles := []*ast.File{first, second}
 	var collided []string
-	for i, target := range foreignFiles {
-		ordered := []*ast.File{target, foreignFiles[1-i]}
-		info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}}
-		cfg := types.Config{Importer: deps, Error: func(error) {}}
-		_, _ = cfg.Check("example", fset, ordered, info)
-		checkPolicies(target, info, func(_ ast.Node, why string) { collided = append(collided, why) })
-	}
+	checkForeignPolicies("example", fset, deps, foreignFiles, nil, func(_ ast.Node, why string) { collided = append(collided, why) })
 	if !strings.Contains(strings.Join(collided, "; "), "UNDECLARED_WIN_CODE") {
 		t.Errorf("colliding foreign files skipped undeclared code: got %v", collided)
 	}

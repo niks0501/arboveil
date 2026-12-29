@@ -7,6 +7,7 @@ import (
 
 	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/config"
+	"github.com/niks0501/arboveil/internal/db"
 	"github.com/niks0501/arboveil/internal/envfile"
 	"github.com/niks0501/arboveil/internal/gitwt"
 )
@@ -43,11 +44,20 @@ func TestDropAndMailRefusalCodes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec.DBName = "shop_billing"
+	// Resolve the matching database name so restoreLease passes and drop hits
+	// the DBPath mismatch check directly instead of restoreLease.
+	name, _, _ := db.ResolveTarget(db.Options{
+		Config:       config.DatabaseConfig{Mode: "sqlite-backup"},
+		Project:      rec.Project,
+		Slug:         rec.Slug,
+		MainRepoRoot: rec.MainRepoPath,
+		WorktreeRoot: rec.WorktreePath,
+	})
+	rec.DBName = name
 	rec.DBMode = "sqlite-backup"
-	rec.DBPath = filepath.Join(wt.WorktreePath, "missing.sqlite")
+	rec.DBPath = filepath.Join(wt.WorktreePath, "other.sqlite")
 	if _, err := d.drop(t.Context(), *rec); aperr.From(err).Code != "LEASE_CHANGED" {
-		t.Fatalf("want LEASE_CHANGED from unverifiable drop, got %v", err)
+		t.Fatalf("want LEASE_CHANGED from mismatched drop DBPath, got %v", err)
 	}
 
 	mainEnv := filepath.Join(wt.MainRepoPath, ".env")
