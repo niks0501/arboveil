@@ -9,6 +9,10 @@
     "lint": "oxlint --deny-warnings -c .oxlintrc.json"
   },
   "devDependencies": {
-    "oxlint": "1.100.0"
+    "@actions/expressions": "0.3.62",
+    "@astrojs/compiler-binding": "0.6.0",
+    "oxc-parser": "0.165.1",
+    "oxlint": "1.100.0",
+    "yaml": "2.9.1"
   }
 }
