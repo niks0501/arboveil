@@ -1,0 +1,9 @@
+<!-- arboveil:start -->
+## Worktree Runtime Isolation (arboveil)
+
+- Run `arboveil up --json` inside any git worktree to hydrate and start isolated services; `up` is idempotent (`"reused": true` when healthy—pass `--restart` only after non-HMR code changes).
+- Use `arboveil status --json` to fetch the current Verification Manifest (`origin`, `services`, `database`, `recent_5xx`, `inbox_unread`, and `browser_profile_dir`) in one call without restarting services.
+- Visit the `*.localhost` URL and pass `browser_profile_dir` as the browser user-data directory; close the browser before `arboveil clean --json` or `arboveil wt rm`.
+- Diagnose HTTP 5xx failures via `arboveil status --json` or `arboveil trace --errors --json`, and inspect captured emails/webhooks via `arboveil inbox --json`.
+- Use `arboveil wt new <branch>` and `arboveil wt rm <branch> [--force]` to create or safely remove worktrees, and never delete dependency directories manually with recursive traversal on Windows—use `arboveil clean --json`.
+<!-- arboveil:end -->

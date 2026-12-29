@@ -105,7 +105,7 @@ func Integrate(repo string, harnesses []string) (*IntegrateResult, error) {
 				c.after = c.before
 			}
 		case "AGENTS.md":
-			c.after, err = markedUpgrade(c.before, agentsStartMarker, agentsEndMarker, agentsWorkingAgreement, oldAgentsAgreement)
+			c.after, err = agreement.upgrade(c.before)
 		case settings:
 			c.after, err = mergeClaude(c.before)
 		case extension:
@@ -121,7 +121,7 @@ func Integrate(repo string, harnesses []string) (*IntegrateResult, error) {
 			if base == nil {
 				base = []byte("#!/bin/sh\n")
 			}
-			c.after, err = markedUpgrade(base, gitStartMarker, gitEndMarker, gitBody, oldGitBody)
+			c.after, err = checkoutHook.upgrade(base)
 			c.mode |= 0111
 		}
 		if err != nil {
@@ -138,37 +138,51 @@ func Integrate(repo string, harnesses []string) (*IntegrateResult, error) {
 	return res, nil
 }
 
-func markedUpgrade(before []byte, start, end, body string, staleBodies ...string) ([]byte, error) {
-	block := start + "\n" + strings.TrimSpace(body) + "\n" + end
-	text := string(before)
-	normalized := strings.ReplaceAll(text, "\r\n", "\n")
-	if strings.Contains(text, start) || strings.Contains(text, end) {
-		if strings.Count(text, start) != 1 || strings.Count(text, end) != 1 {
-			return nil, aperr.New("INTEGRATION_CONFLICT", "modified or incomplete block: "+start, "review existing instructions before integrating")
-		}
-		if strings.Contains(normalized, block) {
-			return before, nil
-		}
-		for _, old := range staleBodies {
-			oldBlock := start + "\n" + strings.TrimSpace(old) + "\n" + end
-			if strings.Contains(normalized, oldBlock) {
-				return []byte(strings.Replace(normalized, oldBlock, block, 1)), nil
-			}
-		}
-		return nil, aperr.New("INTEGRATION_CONFLICT", "modified or incomplete block: "+start, "review existing instructions before integrating")
-	}
-	return marked(before, start, end, body)
+type managedBlock struct {
+	start, end, current, released string
 }
 
-func marked(before []byte, start, end, body string) ([]byte, error) {
-	block := start + "\n" + strings.TrimSpace(body) + "\n" + end
-	text := string(before)
-	normalized := strings.ReplaceAll(text, "\r\n", "\n")
-	if strings.Contains(text, start) || strings.Contains(text, end) {
-		if strings.Count(text, start) != 1 || strings.Count(text, end) != 1 || !strings.Contains(normalized, block) {
-			return nil, aperr.New("INTEGRATION_CONFLICT", "modified or incomplete block: "+start, "review existing instructions before integrating")
+var (
+	agreement    = managedBlock{agentsStartMarker, agentsEndMarker, agentsWorkingAgreement, oldAgentsAgreement}
+	checkoutHook = managedBlock{gitStartMarker, gitEndMarker, gitBody, oldGitBody}
+)
+
+func (b managedBlock) render(body string) string {
+	return b.start + "\n" + strings.TrimSpace(body) + "\n" + b.end
+}
+
+// Markers must occupy whole lines. Normalize only for comparison: the prefix
+// and suffix can contain user commands whose bytes we do not own.
+func (b managedBlock) match(text string) (string, error) {
+	prefix, rest, start := strings.Cut(text, b.start)
+	body, suffix, end := strings.Cut(rest, b.end)
+	if !start && !strings.Contains(text, b.end) {
+		return "", nil
+	}
+	if start && end && strings.Count(text, b.start) == 1 && strings.Count(text, b.end) == 1 &&
+		(prefix == "" || strings.HasSuffix(prefix, "\n")) &&
+		(suffix == "" || strings.HasPrefix(suffix, "\n") || strings.HasPrefix(suffix, "\r\n")) {
+		raw := b.start + body + b.end
+		normalized := strings.ReplaceAll(raw, "\r\n", "\n")
+		if normalized == b.render(b.current) || normalized == b.render(b.released) {
+			return raw, nil
 		}
-		return before, nil
+	}
+	return "", aperr.New("INTEGRATION_CONFLICT", "modified or incomplete block: "+b.start, "review existing instructions before integrating")
+}
+
+func (b managedBlock) upgrade(before []byte) ([]byte, error) {
+	text := string(before)
+	raw, err := b.match(text)
+	if err != nil {
+		return nil, err
+	}
+	block := b.render(b.current)
+	if raw != "" {
+		if strings.ReplaceAll(raw, "\r\n", "\n") == block {
+			return before, nil
+		}
+		return []byte(strings.Replace(text, raw, block, 1)), nil
 	}
 	if text != "" {
 		if !strings.HasSuffix(text, "\n") {
@@ -294,10 +308,8 @@ func detectIntegrations(repo string) ([]string, map[string]string) {
 		}
 	}
 	read := func(path string) []byte { c, _ := readChange(root, path); return c.before }
-	if b := read("AGENTS.md"); bytes.Contains(b, []byte(agentsStartMarker)) {
-		if _, err := markedUpgrade(b, agentsStartMarker, agentsEndMarker, agentsWorkingAgreement, oldAgentsAgreement); err == nil {
-			found = append(found, "agents-md")
-		}
+	if block, _ := agreement.match(string(read("AGENTS.md"))); block != "" {
+		found = append(found, "agents-md")
 	}
 	var cfg struct {
 		Hooks map[string][]any `json:"hooks"`
@@ -320,10 +332,8 @@ func detectIntegrations(repo string) ([]string, map[string]string) {
 		found = append(found, "pi")
 	}
 	if path, err := gitPath(repo); err == nil {
-		if b := read(path); bytes.Contains(b, []byte(gitStartMarker)) {
-			if _, err := markedUpgrade(b, gitStartMarker, gitEndMarker, gitBody, oldGitBody); err == nil {
-				found = append(found, "git")
-			}
+		if block, _ := checkoutHook.match(string(read(path))); block != "" {
+			found = append(found, "git")
 		}
 	}
 	return found, states

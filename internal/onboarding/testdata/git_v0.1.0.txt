@@ -1,0 +1,5 @@
+# arboveil:start
+if command -v arboveil >/dev/null 2>&1; then
+  arboveil hook post-checkout "$@"
+fi
+# arboveil:end

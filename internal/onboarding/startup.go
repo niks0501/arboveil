@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -274,9 +275,26 @@ func sameCheckoutRoot(wt *gitwt.Info) bool {
 	return wt.MainRepoPath == "" || gitwt.PathEqual(wt.WorktreePath, wt.MainRepoPath)
 }
 
+// NormalizePath cannot resolve aliases below a missing leaf. Resolve the
+// existing ancestor before deciding whether a new home is outside the repo.
+func startupHome(home string) string {
+	home = gitwt.NormalizePath(home)
+	parent := home
+	for {
+		if _, err := os.Stat(parent); !os.IsNotExist(err) || parent == filepath.Dir(parent) {
+			break
+		}
+		parent = filepath.Dir(parent)
+	}
+	if parent == home {
+		return home
+	}
+	return filepath.Join(gitwt.NormalizePath(parent), strings.TrimPrefix(home, parent))
+}
+
 func privateHome(wt *gitwt.Info, home string) bool {
 	for _, repo := range []string{wt.WorktreePath, wt.MainRepoPath} {
-		rel, err := filepath.Rel(repo, gitwt.NormalizePath(home))
+		rel, err := filepath.Rel(repo, home)
 		if err == nil && filepath.IsLocal(rel) {
 			return false
 		}
@@ -411,7 +429,7 @@ func ManageStartup(wt *gitwt.Info, home, action, selection string) (*IntegrateRe
 	if action != "install" && action != "remove" {
 		return nil, invalid
 	}
-	home = gitwt.NormalizePath(home)
+	home = startupHome(home)
 	if !privateHome(wt, home) {
 		return nil, aperr.New("INTEGRATION_CONFLICT", "startup approval requires a private runtime home outside the checkout", "set ARBOVEIL_HOME outside the project")
 	}
@@ -510,6 +528,24 @@ func ManageStartup(wt *gitwt.Info, home, action, selection string) (*IntegrateRe
 	if len(selected) > 0 {
 		return nil, invalid
 	}
+	// Codex loads the main hook only when the linked checkout has a real
+	// .codex directory. Establish that before writing any hook or approval.
+	if action == "install" && slices.Contains(res.Harnesses, "codex") && !sameCheckoutRoot(wt) {
+		r, err := scopeFor(Startup{Scope: "worktree"})
+		if err != nil {
+			return nil, err
+		}
+		info, err := r.Lstat(".codex")
+		if os.IsNotExist(err) {
+			if err := r.Mkdir(".codex", 0755); err != nil {
+				return nil, err
+			}
+		} else if err != nil {
+			return nil, err
+		} else if !info.IsDir() {
+			return nil, aperr.New("INTEGRATION_CONFLICT", "unsafe linked checkout .codex directory", "review the linked checkout .codex path")
+		}
+	}
 	if user == nil && len(receipts) > 0 {
 		if err = os.MkdirAll(filepath.Clean(home), 0700); err != nil {
 			return nil, err
@@ -531,22 +567,6 @@ func ManageStartup(wt *gitwt.Info, home, action, selection string) (*IntegrateRe
 	for _, a := range receipts {
 		if err = a.apply(user); err != nil {
 			return nil, err
-		}
-	}
-	// Codex 0.177.3 only loads main/.codex/hooks.json for a linked worktree when
-	// the linked worktree itself contains a .codex directory.
-	if action == "install" && !sameCheckoutRoot(wt) {
-		for _, h := range res.Harnesses {
-			if h == "codex" {
-				r, err := scopeFor(Startup{Host: "codex", Scope: "worktree"})
-				if err != nil {
-					return nil, err
-				}
-				if err := r.MkdirAll(".codex", 0755); err != nil {
-					return nil, err
-				}
-				break
-			}
 		}
 	}
 	return res, nil
