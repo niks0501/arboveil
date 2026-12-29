@@ -41,8 +41,8 @@ type checkItem struct {
 }
 
 func (r *Runner) cmdDoctor(ctx context.Context, args []string) error {
-	attachClass := func(item *checkItem, code string) {
-		cls := aperr.Classify(code)
+	attachClass := func(item *checkItem, code aperr.Code) {
+		cls := aperr.Classify(string(code))
 		item.Category = cls.Category
 		item.FallbackSafe = boolPtr(cls.FallbackSafe)
 		item.RecommendedMode = cls.RecommendedMode

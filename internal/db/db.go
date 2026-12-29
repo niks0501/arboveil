@@ -63,7 +63,7 @@ func shadowTaken(name string) error {
 	return taken("SHADOW_DB_NOT_OWNED", name)
 }
 
-func taken(code, name string) error {
+func taken(code aperr.Code, name string) error {
 	return aperr.New(code,
 		fmt.Sprintf("database %s already exists and arboveil has no record of creating it", name),
 		"rename or drop that database yourself, then run the command again")

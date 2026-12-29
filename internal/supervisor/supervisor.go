@@ -380,7 +380,7 @@ func (m *Manager) startStack(ctx context.Context, opts StartOptions, order []str
 			// something may still run.
 			if err := m.StopWorktree(opts.WorktreeKey); err != nil {
 				stop := aperr.From(err)
-				return nil, false, aperr.Wrap(errors.Join(err, first), stop.Code, stop.Reason+"; after "+aperr.From(first).Reason, stop.FixCommand)
+				return nil, false, aperr.Wrap(errors.Join(err, first), aperr.Code(stop.Code), stop.Reason+"; after "+aperr.From(first).Reason, stop.FixCommand)
 			}
 			// The stop released the ports of launched services. Releasing those
 			// again could free one another worktree has since reserved.

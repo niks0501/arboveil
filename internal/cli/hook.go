@@ -104,7 +104,7 @@ func (r *Runner) cmdHook(ctx context.Context, args []string) (retErr error) {
 		if !HookShouldFailOpen(ae.Code, failOpen) {
 			return ae
 		}
-		r.emitHookFallback(event, nativeHost, ae.Code, cleanMsg, true)
+		r.emitHookFallback(event, nativeHost, aperr.Code(ae.Code), cleanMsg, true)
 		return nil
 	}
 
@@ -176,7 +176,7 @@ func (r *Runner) cmdHook(ctx context.Context, args []string) (retErr error) {
 		if reason == "" {
 			reason = "hook stdin JSON did not match expected schema"
 		}
-		code := "HOOK_PAYLOAD_INVALID"
+		var code aperr.Code = "HOOK_PAYLOAD_INVALID"
 		if payload.Drift {
 			code = "HOOK_PAYLOAD_DRIFT"
 		}
@@ -253,7 +253,7 @@ func (r *Runner) runWithHookTimeout(ctx context.Context, fn func() error) error 
 	}
 }
 
-func (r *Runner) emitHookFallback(event, nativeHost, code, reason string, warnStderr bool) {
+func (r *Runner) emitHookFallback(event, nativeHost string, code aperr.Code, reason string, warnStderr bool) {
 	cleanReason := r.Masker.Scrub(reason)
 	if len(cleanReason) > 240 {
 		cleanReason = cleanReason[:240] + "..."

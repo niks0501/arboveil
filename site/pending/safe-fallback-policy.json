@@ -1,0 +1,30 @@
+{
+  "id": "safe-fallback-policy",
+  "category": "Fixed",
+  "title": "Classify every local error code and stop unsafe fallback advice",
+  "impact": "WORKTREE_IS_MAIN, SLUG_COLLISION, and REDIS_SLOTS_EXHAUSTED now report safety_guard with fallback_safe false and recommended_mode stop, and fail-open hooks stop on safety refusals without opening the breaker. Ownership refusals now survive tooling wrappers and joined errors, stale cleanup and lease checks emit LEASE_CHANGED, database resets without hydration emit DB_RESET_NEEDS_HYDRATE, and JSON encoding errors redact the underlying error message. Local Go error producers use typed aperr.Code values checked against aperr.Classify by a static repository test.",
+  "example": "Running arboveil wt rm main --force --json, colliding on a worktree host slug during hydrate, or running a fail-open hook with exhausted Redis slots exits non-zero with fallback_safe false and recommended_mode stop.",
+  "guide": "",
+  "review": {
+    "limits": "Unknown codes received from a different daemon version continue to classify as unknown with harness_default fallback because Error.Code remains a string on the wire.",
+    "guideExemption": "Existing CLI commands, flags, configuration keys, and explicit force semantics are unchanged; only error classifications, redaction, and local static checks changed."
+  },
+  "paths": [
+    "fallback_guard_test.go",
+    "internal/aperr/errors.go",
+    "internal/aperr/fallback_test.go",
+    "internal/cli/cli.go",
+    "internal/cli/doctor.go",
+    "internal/cli/exec.go",
+    "internal/cli/fallback_e2e_test.go",
+    "internal/cli/hook.go",
+    "internal/daemon/client.go",
+    "internal/daemon/daemon.go",
+    "internal/daemon/fallback_test.go",
+    "internal/daemon/fleet.go",
+    "internal/daemon/mysql.go",
+    "internal/db/db.go",
+    "internal/proxy/proxy.go",
+    "internal/supervisor/supervisor.go"
+  ]
+}

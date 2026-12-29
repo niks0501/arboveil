@@ -355,7 +355,8 @@ func (r *Runner) emitJSON(v any) {
 	}
 	b, err := marshal(v)
 	if err != nil {
-		fmt.Fprintf(r.Stdout, "{\"ok\":false,\"code\":\"JSON_ENCODE_ERROR\",\"reason\":%q}\n", err.Error())
+		const code aperr.Code = "JSON_ENCODE_ERROR"
+		fmt.Fprintf(r.Stdout, "{\"ok\":false,\"code\":%q,\"reason\":%q}\n", code, r.Masker.Scrub(err.Error()))
 		return
 	}
 	fmt.Fprintln(r.Stdout, string(b))
