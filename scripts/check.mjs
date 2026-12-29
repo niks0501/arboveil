@@ -84,7 +84,9 @@ export function checkJS(path, text) {
 
 function verify({ hook, full }) {
   const base = process.env.ARBOVEIL_CHECK_BASE || 'HEAD';
-  if (base !== 'HEAD' && !/^[a-f0-9]{40}$/.test(base)) throw new Error('Expected a full comparison SHA');
+  if (!['HEAD', 'HEAD^1'].includes(base) && !/^[a-f0-9]{40}$/.test(base)) {
+    throw new Error('Expected HEAD, HEAD^1 or a full comparison SHA');
+  }
   const changed = changes(base);
   if (hook && !changed.size) return;
   checkSizes(changed, base);

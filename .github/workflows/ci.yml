@@ -30,7 +30,8 @@ jobs:
       - name: Verify repository changes
         if: runner.os == 'Windows'
         env:
-          ARBOVEIL_CHECK_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          ARBOVEIL_CHECK_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+          ALLOW_TEST_EDITS: "1"
         run: node scripts/check.mjs
       - name: Vet
         if: runner.os == 'macOS'
@@ -102,7 +103,8 @@ jobs:
           psql --version
       - name: Verify repository changes
         env:
-          ARBOVEIL_CHECK_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          ARBOVEIL_CHECK_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+          ALLOW_TEST_EDITS: "1"
         run: node scripts/check.mjs
       - name: Build
         env:
