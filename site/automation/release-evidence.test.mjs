@@ -259,7 +259,7 @@ test('untagged proposed lock validates end-to-end and candidate CLI rejects chan
   t.after(() => rmSync(clone, { recursive: true, force: true }));
   execFileSync('git', ['clone', '--quiet', '--local', '--shared', resolve('..'), clone]);
   symlinkSync(resolve('node_modules'), join(clone, 'site', 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
-  for (const file of ['candidate.mjs', 'contracts.mjs', 'editions.mjs', 'github.mjs', 'native.json', 'native.mjs', 'verify.mjs']) {
+  for (const file of ['candidate.mjs', 'content.mjs', 'contracts.mjs', 'editions.mjs', 'github.mjs', 'native.json', 'native.mjs', 'verify.mjs']) {
     cpSync(join('automation', file), join(clone, 'site', 'automation', file));
   }
   for (const file of ['check.mjs', 'git.mjs']) {
