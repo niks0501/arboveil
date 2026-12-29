@@ -14,6 +14,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -22,7 +27,13 @@ jobs:
           go version
           git --version
           node --version
+      - name: Verify repository changes
+        if: runner.os == 'Windows'
+        env:
+          ARBOVEIL_CHECK_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: node scripts/check.mjs
       - name: Vet
+        if: runner.os == 'macOS'
         env:
           CGO_ENABLED: "0"
         run: go vet ./...
@@ -71,8 +82,11 @@ jobs:
           --health-interval=5s --health-timeout=5s --health-retries=20
     steps:
       - uses: actions/checkout@v5
-      - name: Check Impeccable skill pack
-        run: node --test .agents/checks/impeccable.test.mjs
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
       - name: Install database clients
         # The MySQL standby tests call the mariadb binary; the image preinstalls only MySQL 8's client.
         run: sudo apt-get update && sudo apt-get install -y mariadb-client postgresql-client
@@ -86,10 +100,10 @@ jobs:
           node --version
           mariadb --version
           psql --version
-      - name: Vet
+      - name: Verify repository changes
         env:
-          CGO_ENABLED: "0"
-        run: go vet ./...
+          ARBOVEIL_CHECK_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: node scripts/check.mjs
       - name: Build
         env:
           CGO_ENABLED: "0"

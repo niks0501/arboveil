@@ -1,0 +1,12 @@
+{
+  "hooks": {
+    "PostToolUse": [{
+      "matcher": "apply_patch|Bash",
+      "hooks": [{
+        "type": "command",
+        "command": "node -e \"process.chdir(require('node:child_process').execFileSync('git',['rev-parse','--show-toplevel'],{encoding:'utf8'}).trimEnd());require('node:module').runMain()\" scripts/check.mjs --hook codex",
+        "timeout": 60
+      }]
+    }]
+  }
+}
