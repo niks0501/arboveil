@@ -163,3 +163,18 @@ test('the final verifier discovers additional script test files', t => {
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /empty catches in interpolation and after regex slashes/);
 });
+
+test('hook checks keep the script root lint policy across checkouts', t => {
+  const other = checkout(t);
+  const config = JSON.parse(read('.oxlintrc.json'));
+  config.rules['typescript/no-explicit-any'] = 'off';
+  writeFileSync(other.path('.oxlintrc.json'), JSON.stringify(config));
+  writeFileSync(other.path('site/src/value.ts'), 'export const value: any = 1;\n');
+  const result = spawnSync(process.execPath, [join(root, 'scripts/check.mjs'), '--hook', 'claude'], {
+    cwd: root,
+    input: JSON.stringify({ cwd: other.cwd, tool_name: 'Write' }),
+    env: { ...other.env, ARBOVEIL_CHECK_BASE: other.base },
+    encoding: 'utf8',
+  });
+  rejected(result, /no-explicit-any/);
+});

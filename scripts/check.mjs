@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempDisposableSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempDisposableSync, readFileSync, realpathSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -98,10 +98,11 @@ function checkScripts(scripts, changed, hook) {
   if (!existsSync(oxlintBin)) {
     throw new Error(`Missing oxlint binary at ${oxlintBin}. Run npm ci --ignore-scripts from the repository root.`);
   }
+  const sameRoot = realpathSync.native(process.cwd()) === realpathSync.native(root);
   const lint = (targets, cwd) => {
     if (!targets.length) return;
     if (cwd) writeFileSync(join(cwd, '.oxlintrc.json'), readFileSync(oxlintConfig));
-    const config = existsSync(join(cwd ?? process.cwd(), '.oxlintrc.json')) ? '.oxlintrc.json' : oxlintConfig;
+    const config = cwd || sameRoot ? '.oxlintrc.json' : oxlintConfig;
     run(process.execPath, [oxlintBin, '--deny-warnings', '-c', config, '--', ...targets], cwd);
   };
   // Node and Oxlint need filenames. Mirror only differing blobs, preserving
