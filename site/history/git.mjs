@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import semver from 'semver';
 
-export function readHistory(sources, cwd = process.cwd()) {
+export function readHistory(sources, cwd = process.cwd(), proposed) {
   function git(...args) {
     return execFileSync('git', ['--no-replace-objects', ...args], {
       cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true
@@ -24,9 +24,15 @@ export function readHistory(sources, cwd = process.cwd()) {
     const normalized = semver.valid(version);
     assert(normalized && version === `v${normalized}`, `invalid release tag: ${version}`);
     assert.equal(prerelease, semver.prerelease(version) !== null, `${version}: prerelease flag`);
-    assert.match(publishedAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
-    assert.equal(new Date(publishedAt).toISOString(), publishedAt.replace('Z', '.000Z'));
-    const pin = git('rev-parse', '--verify', `refs/tags/${version}^{commit}`);
+    assert.match(sha, /^[a-f0-9]{40}$/);
+    const candidate = version === proposed && publishedAt === undefined;
+    if (!candidate) {
+      assert.match(publishedAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+      assert.equal(new Date(publishedAt).toISOString(), publishedAt.replace('Z', '.000Z'));
+    }
+    const ref = `refs/tags/${version}`;
+    const untagged = candidate && !git('tag', '--list', version);
+    const pin = git('rev-parse', '--verify', `${untagged ? sha : ref}^{commit}`);
     assert.equal(sha, pin, `${version}: moved tag or incorrect pin`);
     const ancestry = new Map(git('rev-list', '--parents', pin).split('\n').map(line => {
       const [commit, ...parents] = line.trim().split(' ');
@@ -38,7 +44,7 @@ export function readHistory(sources, cwd = process.cwd()) {
   return snapshots.map(({ ancestry, ...release }) => {
     const { sha, prerelease, publishedAt, version } = release;
     // Stable readers need all changes since the previous stable, even after a release candidate.
-    const base = snapshots.filter(s => s.publishedAt < publishedAt && (prerelease || !s.prerelease)
+    const base = snapshots.filter(s => s.publishedAt && (!publishedAt || s.publishedAt < publishedAt) && (prerelease || !s.prerelease)
       && semver.lt(s.version, version) && ancestry.has(s.sha))
       .sort((a, b) => semver.rcompare(a.version, b.version))[0];
     const commits = [];

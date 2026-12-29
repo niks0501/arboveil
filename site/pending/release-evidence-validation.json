@@ -1,0 +1,32 @@
+{
+  "id": "release-evidence-validation",
+  "category": "Documentation",
+  "title": "Validate release evidence before building or publishing",
+  "impact": "Release workflows validate reviewed candidate editions, checklists, contracts, artwork and evidence stamps against main before building and again before publishing, while native probe inputs and installation claims derive from reviewed feed records.",
+  "example": "node automation/candidate.mjs v0.3.0",
+  "guide": "guides/",
+  "review": {
+    "limits": "Prepublication validation rejects premature publication evidence and checks offline contracts against pinned commits; native probe pairs preserve legitimate feed lag and validate dated installation scopes separately.",
+    "guideExemption": "Changes release validation workflows, offline edition validators and native probe input checks only; no rendered guide page or CLI contract changed."
+  },
+  "paths": [
+    ".github/native-packages/README.md",
+    ".github/native-packages/check.mjs",
+    ".github/workflows/native-packages.yml",
+    ".github/workflows/release.yml",
+    "site/README.md",
+    "site/automation/candidate.mjs",
+    "site/automation/contracts.mjs",
+    "site/automation/editions.mjs",
+    "site/automation/github.mjs",
+    "site/automation/native.json",
+    "site/automation/native.mjs",
+    "site/automation/release-evidence.test.mjs",
+    "site/catalog/check.mjs",
+    "site/catalog/source.mjs",
+    "site/examples/check.mjs",
+    "site/history/check.mjs",
+    "site/history/git.mjs",
+    "site/limits/check.mjs"
+  ]
+}

@@ -160,6 +160,10 @@ if (import.meta.main) {
   const [mode, path] = process.argv.slice(2);
   assert.equal(process.env.GITHUB_REPOSITORY, repository);
   if (mode === 'pin' || mode === 'confirm') {
+    if (process.env.GITHUB_ACTIONS || process.env.CHECKED_MAIN !== undefined) {
+      const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+      assert.equal(process.env.CHECKED_MAIN, head, `${TAG}: main changed after edition review`);
+    }
     const commit = reviewedCommit(TAG);
     if (mode === 'pin') appendFileSync(GITHUB_OUTPUT, `commit=${commit}\n`);
     else assert.equal(process.env.BUILT, commit, `${TAG}: review changed since build`);

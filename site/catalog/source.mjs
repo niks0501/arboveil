@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { pins as catalogPins } from './index.mjs';
 
 const cwd = fileURLToPath(new URL('../../', import.meta.url));
-const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
+const git = (...args) => execFileSync('git', ['--no-replace-objects', ...args], { cwd, encoding: 'utf8', windowsHide: true });
 
 export function readRelease(tag, pins = catalogPins) {
   if (!Object.hasOwn(pins, tag)) throw new Error(`Unreviewed catalog release: ${tag}`);

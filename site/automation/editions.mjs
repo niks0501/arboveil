@@ -4,15 +4,18 @@ import { readFileSync } from 'node:fs';
 import semver from 'semver';
 import { attachSources, releases as original } from '../history/index.mjs';
 import sources from '../history/sources.json' with { type: 'json' };
-import { reconcile } from '../history/check.mjs';
+import { publicationOrder, reconcile } from '../history/check.mjs';
 import { readHistory } from '../history/git.mjs';
 import { checkCatalog } from '../catalog/check.mjs';
-import { readRelease } from '../catalog/source.mjs';
+import { readSource } from '../catalog/source.mjs';
 import * as catalog from '../catalog/index.mjs';
 import * as samples from '../examples/index.mjs';
 import { checkExamples } from '../examples/check.mjs';
 import { limits, reviews, fixes, hostChecks } from '../limits/index.mjs';
-import { validateLimits } from '../limits/check.mjs';
+import { readSources, validateLimits } from '../limits/check.mjs';
+import { fixesEntry } from '../src/fixes.mjs';
+import { checkContracts } from './contracts.mjs';
+import { verifyFile } from './verify.mjs';
 import review from './review.json' with { type: 'json' };
 import backfill from './backfill.json' with { type: 'json' };
 
@@ -22,16 +25,13 @@ export const baseline = 'v0.2.0';
 
 // A reviewed main-side map binds the final commit and PR numbers, which cannot be
 // known by the commit itself. Only JSON crosses the tag boundary, never modules.
-function readEdition(version, sha) {
+function readEdition(version, sha, manifest) {
   assert(semver.valid(version) && version === `v${semver.valid(version)}` && /^[0-9a-f]{40}$/.test(sha));
-  assert.equal(
-    git('rev-parse', '--verify', `refs/tags/${version}^{commit}`).trim(),
-    sha,
-    `${version}: moved tag`,
-  );
   const path = `editions/${version}.json`;
-  const correction = review.errata.find((e) => e.version === version && e.path === path);
-  const data = correction ? readFileSync(path, 'utf8') : git('show', `${sha}:site/${path}`);
+  const correction = manifest.errata.find((e) => e.version === version && e.path === path);
+  if (correction) verifyFile(path, sha, correction.blob);
+  else assert(git('ls-tree', '--full-tree', sha, `site/${path}`).trim(), `${version}: missing ${path}`);
+  const data = correction ? readFileSync(path, 'utf8') : git('cat-file', 'blob', `${sha}:site/${path}`);
   const edition = JSON.parse(data, (_, v) =>
     typeof v === 'string' ? v.replaceAll('$RELEASE_COMMIT', sha) : v,
   );
@@ -69,7 +69,22 @@ function checkPending(report, notes) {
   }
 }
 
-export function editions(github) {
+export function checkFixEntries(report, resolutions) {
+  for (const fix of resolutions) {
+    const matches = report.entries.filter((entry) => fixesEntry(fix, entry));
+    const label = `${report.version}: first fix ${fix.key}`;
+    assert.equal(matches.length, 1, `${label} needs exactly one entry`);
+    const change = report.commits.find((commit) => commit.sha === fix.commit);
+    assert(change, `${label}: commit ${fix.commit} missing from ${report.version}`);
+    for (const path of fix.evidence) {
+      const file = change.files.find((item) => item.path === path);
+      assert(file?.entries.includes(matches[0].id), `${label}: ${path} not claimed by ${matches[0].id}`);
+    }
+  }
+}
+
+export function editions(github, proposed, manifest = review) {
+  assert(!github || !proposed, 'Proposals are not publication evidence');
   const inventory = [...sources];
   const releases = [...original];
   const guides = { [baseline]: { ...catalog, ...samples, hostChecks } };
@@ -79,14 +94,22 @@ export function editions(github) {
   const required = [...reviews];
   const snapshots = { ...catalog.pins };
   const predecessors = {};
-  for (const [version, lock] of Object.entries(review.releases)) {
+  for (const [version, lock] of Object.entries(manifest.releases)) {
     if (Object.hasOwn(catalog.pins, version)) continue;
     const published = github?.releases.find((r) => !r.draft && r.tag_name === version);
-    if (!published && !lock.publishedAt) continue;
+    if (!published && !lock.publishedAt && version !== proposed) continue;
     const { sha, commits, previous } = lock;
-    const edition = readEdition(version, sha);
-    const publishedAt = lock.publishedAt ?? published.published_at;
+    const edition = readEdition(version, sha, manifest);
+    const publishedAt = lock.publishedAt ?? published?.published_at;
+    assert(Array.isArray(commits) && commits.length, `${version}: missing inventory`);
     const notes = commits.map((c) => c.pr).filter((n) => n !== null);
+    if (!publishedAt) {
+      assert(Array.isArray(lock.generatedNotes), `${version}: review generated notes`);
+      const links = lock.generatedNotes.map((line) =>
+        Number(line.match(/https:\/\/github\.com\/niks0501\/arboveil\/pull\/(\d+)$/)?.[1]),
+      );
+      assert.deepEqual(links.toSorted(), notes.toSorted(), `${version}: generated notes differ from inventory`);
+    }
     inventory.push({
       version,
       sha,
@@ -97,27 +120,29 @@ export function editions(github) {
       prerelease: !!semver.prerelease(version),
     });
     const [release] = attachSources(
-      [{ ...edition.notes, version, date: publishedAt.slice(0, 10) }],
+      [{ ...edition.notes, version, date: publishedAt?.slice(0, 10) }],
       inventory,
     );
     releases.push(release);
     snapshots[version] = sha;
     predecessors[version] = previous;
+    for (const records of [edition.limits, edition.reviews, edition.fixes]) {
+      assert(records.every((row) => row.version === version), `${version}: misplaced edition record`);
+    }
     rows.push(...edition.limits);
     mappings.push(...edition.reviews);
     resolutions.push(...edition.fixes);
     for (const kind of ['feature', 'flag']) {
-      assert(lock[kind]?.length, `${version}: missing independent ${kind} checklist`);
+      const list = lock[kind];
+      assert(Array.isArray(list) && list.length, `${version}: missing independent ${kind} checklist`);
+      assert(list.every((name) => name.trim()) && new Set(list).size === list.length, `${version}: invalid ${kind} checklist`);
       required.push(...lock[kind].map((name) => ({ kind, name, version })));
     }
     guides[version] = edition;
   }
-  const dates = new Map(inventory.map((r) => [r.version, r.publishedAt]));
-  releases.sort(
-    (a, b) =>
-      dates.get(b.version).localeCompare(dates.get(a.version)) || semver.rcompare(a.version, b.version),
-  );
-  const coverage = reconcile(releases, inventory, readHistory(inventory), github);
+  const byVersion = new Map(inventory.map((r) => [r.version, r]));
+  releases.sort((a, b) => publicationOrder(byVersion.get(a.version), byVersion.get(b.version)));
+  const coverage = reconcile(releases, inventory, readHistory(inventory, process.cwd(), proposed), github);
   for (const r of coverage.releases) {
     const data = guides[r.version];
     if (!data) continue;
@@ -126,8 +151,10 @@ export function editions(github) {
       r,
       releases.find((n) => n.version === version),
     );
-    const contracts = checkCatalog(data, readRelease(previous, snapshots), readRelease(version, snapshots));
-    const examples = checkExamples(data.examples, data.lab, data.release);
+    checkFixEntries(r, resolutions.filter((fix) => fix.version === version));
+    const contracts = checkCatalog(data, readSource(previous, snapshots[previous]), readSource(version, sha));
+    assert(Array.isArray(data.examples) && Array.isArray(data.lab), `${version}: missing examples`);
+    const examples = checkExamples(data.examples, data.lab, data.release, sha);
     console.log(version, contracts, examples);
     r.contracts = contracts;
     r.examples = examples;
@@ -138,13 +165,14 @@ export function editions(github) {
       );
       assert.equal(
         git('rev-parse', `${sha}:site/src`).trim(),
-        review.releases[version].renderer,
+        manifest.releases[version].renderer,
         `${version}: review guide differences from tag`,
       );
+      checkContracts(data, manifest.releases[version], r.date);
       for (const prior of rows.filter((row) => row.version === previous)) {
         const carried = rows.some((row) => row.version === version && row.key === prior.key);
         const reviewed = data.retired?.[prior.key]?.trim();
-        assert(carried || reviewed, `${version}: review previous limit ${prior.key}`);
+        assert(carried !== Boolean(reviewed), `${version}: review previous limit ${prior.key}`);
       }
     }
   }
@@ -154,6 +182,8 @@ export function editions(github) {
     resolutions,
     snapshots,
     predecessors,
+    sources: readSources(snapshots, predecessors, proposed),
+    locks: manifest.releases,
     expectedReviews: required,
     versions: releases.map((r) => r.version),
   });

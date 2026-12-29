@@ -5,7 +5,7 @@ import { pins, limits, reviews, fixes } from './index.mjs'
 import review from '../automation/review.json' with { type: 'json' }
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
-const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true }).trimEnd()
+const git = (...args) => execFileSync('git', ['--no-replace-objects', ...args], { cwd: root, encoding: 'utf8', windowsHide: true }).trimEnd()
 const routes = new Set(['', 'agents/', 'install/', 'guides/', 'troubleshooting/', 'reference/'])
 const statuses = new Set(['By design', 'Requires setup', 'Not supported', 'Configurable default', 'Bounded history',
   'Known issue', 'Unavailable channel', 'Not verified'])
@@ -41,11 +41,11 @@ function commands(show) {
   return [...new Set(roots)].flatMap(name => children[name]?.map(child => `${name} ${child}`) ?? name)
 }
 
-export function readSources(versions = pins, predecessors = {}) {
+export function readSources(versions = pins, predecessors = {}, proposed) {
   const sources = {}
   let previous
   for (const [version, pin] of Object.entries(versions)) {
-    assert.equal(git('rev-parse', '--verify', `refs/tags/${version}^{commit}`), pin, `moved tag ${version}`)
+    if (version !== proposed) assert.equal(git('rev-parse', '--verify', `refs/tags/${version}^{commit}`), pin, `moved tag ${version}`)
     const files = new Set(git('ls-tree', '-r', '--name-only', pin).split('\n'))
     const show = path => git('show', `${pin}:${path}`)
     const changes = new Map()
