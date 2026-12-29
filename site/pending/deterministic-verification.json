@@ -1,0 +1,13 @@
+{
+  "id": "deterministic-verification",
+  "category": "Testing",
+  "title": "Check repository changes with one command on Windows and Linux",
+  "impact": "Contributors can catch edited tests, growing source files and skipped checks before opening a pull request. Claude Code, Codex and Antigravity share the same verifier.",
+  "example": "Run node scripts/check.mjs from the repository root before finishing a change.",
+  "guide": "agents/",
+  "review": {
+    "limits": "Post-edit checks depend on local hook trust and run fewer tests than the full command.",
+    "guideExemption": "Contributor tooling only; installed Arboveil commands and startup integration are unchanged."
+  },
+  "paths": [".agents/hooks.json", ".claude/settings.json", ".codex/config.toml", ".codex/hooks.json", ".github/workflows/ci.yml", "AGENTS.md", "CLAUDE.md", "scripts/check.mjs", "scripts/check.test.mjs", "static_guards_test.go"]
+}

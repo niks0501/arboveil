@@ -1,0 +1,9 @@
+{
+  "arboveil-verify": {
+    "PostToolUse": [{
+      "matcher": "write_file|edit_file|run_command",
+      "hooks": [{"type": "command", "command": "node ../scripts/check.mjs --hook antigravity", "timeout": 60}]
+    }],
+    "Stop": [{"type": "command", "command": "node ../scripts/check.mjs --hook antigravity", "timeout": 60}]
+  }
+}
