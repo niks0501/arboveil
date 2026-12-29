@@ -19,6 +19,7 @@
     "package.json",
     "scripts/check.mjs",
     "scripts/lint.test.mjs",
+    "site/automation/review.json",
     "site/automation/verify.mjs",
     "site/limits/register.mjs"
   ]

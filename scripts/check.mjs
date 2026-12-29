@@ -85,12 +85,12 @@ export function checkJS(path, text) {
   }
 }
 
-export function lintJS(targets, { bin = oxlintBin, config = oxlintConfig, cwd = process.cwd() } = {}) {
+function lintJS(targets) {
   if (!targets.length) return '';
-  if (!existsSync(bin)) {
-    throw new Error(`Missing oxlint binary at ${bin}. Run npm ci --ignore-scripts from the repository root.`);
+  if (!existsSync(oxlintBin)) {
+    throw new Error(`Missing oxlint binary at ${oxlintBin}. Run npm ci --ignore-scripts from the repository root.`);
   }
-  return run(process.execPath, [bin, '--deny-warnings', '-c', config, ...targets], cwd);
+  return run(process.execPath, [oxlintBin, '--deny-warnings', '-c', oxlintConfig, '--', ...targets]);
 }
 
 function verify({ hook, full }) {
