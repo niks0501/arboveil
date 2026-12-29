@@ -212,19 +212,9 @@ func (c *Client) doJSON(ctx context.Context, method, path string, payload any, o
 		return err
 	}
 	if resp.StatusCode >= 400 {
-		var errEnv struct {
-			Code       string         `json:"code"`
-			Reason     string         `json:"reason"`
-			FixCommand string         `json:"fix_command"`
-			Details    map[string]any `json:"details"`
-		}
+		var errEnv aperr.Error
 		if json.Unmarshal(raw, &errEnv) == nil && errEnv.Code != "" {
-			return (&aperr.Error{
-				Code:       errEnv.Code,
-				Reason:     errEnv.Reason,
-				FixCommand: errEnv.FixCommand,
-				Details:    errEnv.Details,
-			})
+			return &errEnv
 		}
 		return aperr.New("DAEMON_ERROR", fmt.Sprintf("daemon returned HTTP %d: %s", resp.StatusCode, string(raw)), "arboveil doctor --json")
 	}

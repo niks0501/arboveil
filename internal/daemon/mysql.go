@@ -3,12 +3,12 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/config"
 	"github.com/niks0501/arboveil/internal/daemon/internal/state"
 	"github.com/niks0501/arboveil/internal/db"
@@ -33,7 +33,7 @@ func (d *Daemon) restoreLease(o *db.Options, rec state.WorktreeRecord) error {
 	}
 	name, _, _ := db.ResolveTarget(*o)
 	if name != rec.DBName || (src.Endpoint != "" && src.Endpoint != endpoint) {
-		return fmt.Errorf("cannot verify the original database lease; restore the original database settings")
+		return aperr.New("LEASE_CHANGED", "cannot verify the original database lease", "restore the original database settings")
 	}
 	return nil
 }
@@ -94,7 +94,7 @@ func (d *Daemon) handleReset(w http.ResponseWriter, r *http.Request) {
 	// A PostgreSQL reset also serves a worktree that was never hydrated.
 	leased := rec != nil && rec.DBName != ""
 	if mysql && !leased || leased && (rec.Project != cfg.Project || rec.Slug != wt.Slug || config.DatabaseMode(rec.DBMode) != cfg.Database.Mode || !gitwt.PathEqual(rec.MainRepoPath, wt.MainRepoPath) || rec.Branch != "" && rec.Branch != wt.Branch) {
-		d.failure(w, fmt.Errorf("hydrate this worktree before resetting its database"))
+		d.failure(w, aperr.New("DB_RESET_NEEDS_HYDRATE", "hydrate this worktree before resetting its database", "arboveil hydrate --json"))
 		return
 	}
 	o := db.Options{

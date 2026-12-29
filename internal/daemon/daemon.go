@@ -536,7 +536,7 @@ func (d *Daemon) start(ctx context.Context, session *session, h *Hydration, opts
 			}
 			if rollback := d.stopAndDeleteServices(wtKey); rollback != nil {
 				reason := fmt.Sprintf("failed to register service: %v; rollback: %s", e, rollback.Reason)
-				return nil, false, aperr.Wrap(errors.Join(e, rollback), rollback.Code,
+				return nil, false, aperr.Wrap(errors.Join(e, rollback), aperr.Code(rollback.Code),
 					d.masker.Scrub(reason), rollback.FixCommand).WithDetails(map[string]any{
 					"stage": rollback.Details["stage"],
 				})

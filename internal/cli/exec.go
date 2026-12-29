@@ -296,7 +296,7 @@ func (r *Runner) cmdExec(ctx context.Context, args []string) error {
 		return aperr.New("EXEC_FAILED", "the command could not be started", "check that the program exists and can be run")
 	}
 	code, reason := res.code, fmt.Sprintf("command exited with code %d", res.code)
-	errCode, fix := "EXEC_NONZERO_EXIT", "inspect stderr in this JSON output"
+	errCode, fix := aperr.Code("EXEC_NONZERO_EXIT"), "inspect stderr in this JSON output"
 	switch {
 	case res.timedOut:
 		errCode, fix = "EXEC_TIMEOUT", "raise --timeout or make the command finish sooner"

@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/notify"
 	"github.com/niks0501/arboveil/internal/redact"
 	"github.com/niks0501/arboveil/internal/sink"
@@ -659,7 +660,7 @@ func (s *Server) serveLoopbackInbox(w http.ResponseWriter, r *http.Request) {
 	s.sinkMgr.ServeHTTP(wtKey, wtSlug, wtProj, w, r2)
 }
 
-func writeProxyError(w http.ResponseWriter, r *http.Request, status int, code, msg string) {
+func writeProxyError(w http.ResponseWriter, r *http.Request, status int, code aperr.Code, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{

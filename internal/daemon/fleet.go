@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -11,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/config"
 	"github.com/niks0501/arboveil/internal/daemon/internal/state"
 	"github.com/niks0501/arboveil/internal/db"
@@ -31,12 +31,12 @@ type Overlap struct {
 type Item struct {
 	PreviewState string `json:"preview_state"`
 	state.WorktreeRecord
-	Dirty             bool                       `json:"dirty"`
-	Merged            bool                       `json:"merged"`
-	Ahead             int                        `json:"ahead"`
-	Behind            int                        `json:"behind"`
-	Base              string                     `json:"base,omitempty"`
-	Overlaps          []Overlap                  `json:"overlaps,omitempty"`
+	Dirty             bool      `json:"dirty"`
+	Merged            bool      `json:"merged"`
+	Ahead             int       `json:"ahead"`
+	Behind            int       `json:"behind"`
+	Base              string    `json:"base,omitempty"`
+	Overlaps          []Overlap `json:"overlaps,omitempty"`
 	files             []string
 	Checked           time.Time                  `json:"git_checked_at,omitzero"`
 	Services          []supervisor.ServiceStatus `json:"services"`
@@ -359,7 +359,7 @@ func (d *Daemon) drop(ctx context.Context, wt state.WorktreeRecord) (kept bool, 
 		Project: wt.Project, MainRepoPath: wt.MainRepoPath,
 	}, wt.WorktreePath)
 	if e != nil {
-		return false, fmt.Errorf("cannot verify original database target for %s: %w", wt.Slug, e)
+		return false, aperr.Wrap(e, "LEASE_CHANGED", fmt.Sprintf("cannot verify original database target for %s", wt.Slug), "restore its original database settings")
 	}
 	o.Slug = wt.Slug
 	if e := d.own(&o, src.Files, src.ConfigPath); e != nil {
@@ -367,7 +367,7 @@ func (d *Daemon) drop(ctx context.Context, wt state.WorktreeRecord) (kept bool, 
 	}
 	e = d.restoreLease(&o, wt)
 	if _, path, _ := db.ResolveTarget(o); e != nil || path != wt.DBPath {
-		return false, errors.Join(fmt.Errorf("cannot verify original database target for %s; restore its connection settings", wt.Slug), e)
+		return false, aperr.Wrap(e, "LEASE_CHANGED", fmt.Sprintf("cannot verify original database target for %s", wt.Slug), "restore its connection settings")
 	}
 	o.Kept = func(name string) { kept = kept || name == wt.DBName }
 	e = db.Drop(ctx, o, wt.DBName, wt.DBPath)
@@ -389,7 +389,7 @@ func (d *Daemon) removeLease(ctx context.Context, wt state.WorktreeRecord, orpha
 		return out, e
 	}
 	if current.UpdatedAt != wt.UpdatedAt {
-		return out, fmt.Errorf("lease changed during cleanup")
+		return out, aperr.New("LEASE_CHANGED", "lease changed during cleanup", "check arboveil status --json before retrying")
 	}
 	if orphan {
 		if _, e := os.Stat(wt.WorktreePath); e != nil && !os.IsNotExist(e) {

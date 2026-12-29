@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/niks0501/arboveil/internal/aperr"
 	"github.com/niks0501/arboveil/internal/fileinput"
 )
 
@@ -102,7 +103,7 @@ func RepointMailFile(mainRepoRoot, worktreeRoot, relPath string, from, to int) e
 	}
 	if src, err := os.Stat(filepath.Join(mainRepoRoot, filepath.FromSlash(relPath))); err == nil {
 		if dest, e := os.Stat(path); e == nil && os.SameFile(src, dest) {
-			return fmt.Errorf("refusing to rewrite main environment through %s", path)
+			return aperr.New("ENV_ISOLATE_FAILED", fmt.Sprintf("refusing to rewrite main environment through %s", path), "replace the linked env file with a worktree-local copy")
 		}
 	}
 	return (&fileinput.Snapshot{}).Write(path, []byte(doc.Render()), 0o600, false)

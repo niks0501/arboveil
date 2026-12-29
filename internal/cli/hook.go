@@ -104,7 +104,7 @@ func (r *Runner) cmdHook(ctx context.Context, args []string) (retErr error) {
 		if !HookShouldFailOpen(ae.Code, failOpen) {
 			return ae
 		}
-		r.emitHookFallback(event, nativeHost, ae.Code, cleanMsg, true)
+		r.emitHookFallback(event, nativeHost, aperr.Code(ae.Code), cleanMsg, true)
 		return nil
 	}
 
@@ -176,7 +176,7 @@ func (r *Runner) cmdHook(ctx context.Context, args []string) (retErr error) {
 		if reason == "" {
 			reason = "hook stdin JSON did not match expected schema"
 		}
-		code := "HOOK_PAYLOAD_INVALID"
+		var code aperr.Code = "HOOK_PAYLOAD_INVALID"
 		if payload.Drift {
 			code = "HOOK_PAYLOAD_DRIFT"
 		}
@@ -253,7 +253,7 @@ func (r *Runner) runWithHookTimeout(ctx context.Context, fn func() error) error 
 	}
 }
 
-func (r *Runner) emitHookFallback(event, nativeHost, code, reason string, warnStderr bool) {
+func (r *Runner) emitHookFallback(event, nativeHost string, code aperr.Code, reason string, warnStderr bool) {
 	cleanReason := r.Masker.Scrub(reason)
 	if len(cleanReason) > 240 {
 		cleanReason = cleanReason[:240] + "..."
@@ -618,7 +618,7 @@ func (r *Runner) nativeStartup(ctx context.Context, host string, p hookPayload) 
 		_, err = daemon.Hydrate(ctx, home, wt, cfg, path, daemon.HydrateOptions{Detach: true})
 	}
 	if err != nil {
-		return aperr.New("STARTUP_FAILED", "startup hydration failed; check the worktree explicitly", "arboveil doctor")
+		return aperr.Wrap(err, "STARTUP_FAILED", "startup hydration failed; check the worktree explicitly", "arboveil doctor")
 	}
 	emitQuiet()
 	return nil
