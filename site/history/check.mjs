@@ -56,7 +56,7 @@ function checkRelease(release, source, evidence) {
     assert.equal(source[key], evidence[key], `${version}: incorrect ${key} in sources`);
     assert.equal(release[key], evidence[key], `${version}: incorrect ${key} in notes`);
   }
-  assert.equal(date, evidence.publishedAt.slice(0, 10), `${version}: publication date`);
+  assert.equal(date, evidence.publishedAt?.slice(0, 10), `${version}: publication date`);
   assert(summary?.trim() && upgrade?.trim(), `${version}: missing summary or upgrade advice`);
   assert(entries.length && evidence.commits.length, `${version}: empty history`);
   unique(entries.map(e => e.id), `${version}: entries`);
@@ -123,18 +123,23 @@ function checkRelease(release, source, evidence) {
     entries: checked, commits, pulls, files, schemas };
 }
 
+export function publicationOrder(a, b) {
+  // An offline proposal follows all known releases without acquiring a publication date.
+  return Number(!a.publishedAt) - Number(!b.publishedAt)
+    || b.publishedAt?.localeCompare(a.publishedAt) || semver.rcompare(a.version, b.version);
+}
+
 export function reconcile(notes, inventory, evidence, github) {
   const versions = inventory.map(s => s.version);
   unique(versions, 'release inventory');
   match(notes.map(r => r.version), versions, 'reviewed releases');
   match(evidence.map(e => e.version), versions, 'Git evidence');
-  const sorted = inventory.toSorted((a, b) => b.publishedAt.localeCompare(a.publishedAt)
-    || semver.rcompare(a.version, b.version));
+  const sorted = inventory.toSorted(publicationOrder);
   assert.deepEqual(notes.map(r => r.version), sorted.map(s => s.version), 'expected newest publication first');
   if (github !== undefined) checkGitHub(github, inventory, evidence);
   const reports = notes.map(r => checkRelease(r, inventory.find(s => s.version === r.version),
     evidence.find(e => e.version === r.version)));
-  const stable = reports.filter(r => !r.prerelease).sort((a, b) => semver.rcompare(a.version, b.version));
+  const stable = reports.filter(r => r.date && !r.prerelease).sort((a, b) => semver.rcompare(a.version, b.version));
   return { latestStable: stable[0]?.version ?? null, releases: reports };
 }
 

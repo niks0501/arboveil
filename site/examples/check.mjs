@@ -5,11 +5,11 @@ import addFormats from 'ajv-formats';
 import { examples, lab, release as baseline } from './index.mjs';
 
 function git(...args) {
-  return execFileSync('git', args, { encoding: 'utf8' }).trim();
+  return execFileSync('git', ['--no-replace-objects', ...args], { encoding: 'utf8' }).trim();
 }
 
-function readSchemas(release) {
-  const commit = git('rev-parse', `refs/tags/${release.tag}^{commit}`);
+function readSchemas(release, pin) {
+  const commit = pin ?? git('rev-parse', `refs/tags/${release.tag}^{commit}`);
   assert.equal(commit, release.commit, `Unexpected ${release.tag} commit`);
   const dir = `${commit}:docs/schemas`;
   const files = git('ls-tree', '--full-tree', '--name-only', dir).split(/\r?\n/).filter(file => file.endsWith('.schema.json'));
@@ -91,8 +91,8 @@ function checkLab(runs, validate) {
   assert.equal(runs.length, pairs.size, 'Duplicate lab replay');
 }
 
-export function checkExamples(records = examples, runs = lab, release = baseline) {
-  const schemas = readSchemas(release);
+export function checkExamples(records = examples, runs = lab, release = baseline, pin) {
+  const schemas = readSchemas(release, pin);
   // The ls and logs schemas after v0.2.2 narrow shared properties inside oneOf branches.
   // That is valid draft 2020-12, which these two Ajv authoring lints refuse.
   const ajv = new Ajv2020({ strict: true, strictRequired: false, strictTypes: false, allErrors: true });

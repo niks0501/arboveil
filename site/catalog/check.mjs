@@ -36,32 +36,15 @@ function checkFlags(command, flags, expected, defaults) {
   same(`${command} flags`, names, expected);
 }
 
-// Catalog examples deliberately use simple unquoted arguments. Never run a
-// documentation example: some valid invocations destroy worktrees or data.
-function checkCommandExample(row, globalFlags) {
-  const label = `${row.name} example`;
-  const words = row.example.split(' ');
+// Parse the guide's simple argv notation only. Never execute commands from a product commit.
+export function checkInvocation({ commands, globalFlags }, example, schema, expected) {
+  const label = `${expected ?? schema} example: ${example}`;
+  const words = example.split(' ');
   assert.equal(words.shift(), 'arboveil', label);
-  const invocation = words.join(' ');
-  const command = [row.name, ...row.aliases].sort((a, b) => b.length - a.length)
-    .find(name => invocation === name || invocation.startsWith(`${name} `));
-  assert(command, label);
-  words.splice(0, command.split(' ').length);
-  const flags = [...globalFlags, ...row.flags];
   const seen = new Set();
-  const args = [];
-  while (words.length) {
+  function option(flags) {
     const word = words.shift();
-    if (word === '--' && row.name === 'exec') {
-      assert(words.length, `${label}: missing child`);
-      args.push(...words);
-      break;
-    }
-    if (!word.startsWith('-')) {
-      args.push(word);
-      continue;
-    }
-    const flag = flags.find(f => f.name === word || f.aliases.includes(word));
+    const flag = flags.find(f => [f.name, ...f.aliases].includes(word));
     assert(flag, `${label}: unknown option ${word}`);
     seen.add(flag.name);
     if (flag.value) {
@@ -70,10 +53,36 @@ function checkCommandExample(row, globalFlags) {
       if (flag.value === 'count') assert(/^\d+$/.test(value) && (word === '--keep' || Number(value) > 0), `${label}: invalid count`);
     }
   }
+  while (globalFlags.some(f => [f.name, ...f.aliases].includes(words[0]))) option(globalFlags);
+  const invocation = words.join(' ');
+  const [match] = commands.flatMap(row => [row.name, ...row.aliases].map(name => ({ name, row })))
+    .filter(({ name }) => invocation === name || invocation.startsWith(`${name} `))
+    .sort((a, b) => b.name.length - a.name.length);
+  assert(match, label);
+  const { row, name } = match;
+  if (expected) assert.equal(row.name, expected, label);
+  if (schema !== undefined && schema !== 'error') assert.equal(row.schema, schema, label);
+  words.splice(0, name.split(' ').length);
+  const flags = [...globalFlags, ...row.flags];
+  const args = [];
+  while (words.length) {
+    const word = words[0];
+    if (word === '--' && row.name === 'exec') {
+      words.shift();
+      assert(words.length, `${label}: missing child`);
+      args.push(...words);
+      break;
+    }
+    if (!word.startsWith('-')) {
+      args.push(words.shift());
+      if (row.name === 'exec') break;
+    } else option(flags);
+  }
   for (const flag of flags) if (flag.default === 'required') assert(seen.has(flag.name), `${label}: requires ${flag.name}`);
   if (row.schema) assert(seen.has('--json'), `${label}: expected --json`);
   if (['wt new', 'wt rm'].includes(row.name)) assert.equal(args.length, 1, label);
   else if (row.name === 'exec') assert(args.length, label);
+  else if (['logs', 'hook worktree-remove'].includes(row.name)) assert(args.length <= 1, label);
   else if (row.name === 'hook post-checkout') assert(args.length === 3 && ['0', '1'].includes(args[2]), label);
   else assert.equal(args.length, 0, label);
 }
@@ -157,7 +166,7 @@ export function checkCatalog(data = catalog, previous = readRelease('v0.1.0'), c
     assert.equal(row.schema, schemaFor(row.name), `${row.name} schema mapping`);
     same(`${row.name} aliases`, row.aliases, parser.aliases);
     checkFlags(row.name, row.flags, parser.flags, after.defaults);
-    checkCommandExample(row, globalFlags);
+    checkInvocation(data, row.example, row.schema, row.name);
   }
   for (const row of settings) {
     text(row, ['default', 'effect', 'example', 'guide'], row.key);

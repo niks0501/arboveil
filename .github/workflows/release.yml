@@ -25,12 +25,26 @@ jobs:
       contents: read
     outputs:
       commit: ${{ steps.pin.outputs.commit }}
+      evidence: ${{ steps.contracts.outputs.stamp }}
     steps:
       - &node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.16.0
           package-manager-cache: false
+      - &contracts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          path: contracts
+          fetch-depth: 0
+          persist-credentials: false
+      - &install
+        working-directory: contracts/site
+        run: npm ci --ignore-scripts --no-audit
+      - id: contracts
+        working-directory: contracts/site
+        run: node automation/candidate.mjs "$TAG" review
       - &main-review
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,6 +57,8 @@ jobs:
             /site/history/sources.json
       - id: pin
         working-directory: review
+        env:
+          CHECKED_MAIN: ${{ steps.contracts.outputs.head }}
         run: node site/automation/github.mjs pin
 
   build:
@@ -123,10 +139,18 @@ jobs:
           path: dist
           merge-multiple: true
       - *node
+      - *contracts
+      - *install
+      - id: contracts
+        working-directory: contracts/site
+        env:
+          REVIEWED: ${{ needs.review.outputs.evidence }}
+        run: node automation/candidate.mjs "$TAG" confirm
       - *main-review
       - name: Recheck the tag and main review against the built commit
         working-directory: review
         env:
+          CHECKED_MAIN: ${{ steps.contracts.outputs.head }}
           BUILT: ${{ needs.review.outputs.commit }}
         run: node site/automation/github.mjs confirm
       - name: Create checksums and release
@@ -135,6 +159,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if [[ ( -n "${GITHUB_ACTIONS:-}" || -n "${GITHUB_REPOSITORY:-}" ) && ( -z "${GITHUB_REPOSITORY:-}" || "${GH_REPO:-}" != "$GITHUB_REPOSITORY" ) ]]; then
+            echo 'Missing or incorrect GH_REPO' >&2
+            exit 1
+          fi
           cd dist
           cat *.sha256 > SHA256SUMS
           if gh release view "$TAG" >/dev/null 2>&1; then
@@ -201,14 +229,26 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -euo pipefail
-          for dir in arboveil-win32-x64 arboveil-win32-arm64 arboveil-darwin-x64 arboveil-darwin-arm64 arboveil-linux-x64 arboveil-linux-arm64 arboveil; do
-            name="$(node -p "require('./npm-out/$dir/package.json').name")"
-            version="$(node -p "require('./npm-out/$dir/package.json').version")"
+          packages=(./npm-out/arboveil-{win32,darwin,linux}-{x64,arm64} ./npm-out/arboveil)
+          version="${TAG#v}"
+          for dir in "${packages[@]}"; do
+            node --input-type=module - "$dir" "$version" <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          const [, , dir, version] = process.argv;
+          assert.match(dir, /^\.\/npm-out\/arboveil(?:-(win32|darwin|linux)-(x64|arm64))?$/);
+          const pkg = JSON.parse(readFileSync(dir + '/package.json'));
+          assert.equal(pkg.name, '@niks0501/' + dir.split('/').at(-1));
+          assert.equal(pkg.version, version);
+          JS
+          done
+          for dir in "${packages[@]}"; do
+            name="@niks0501/${dir##*/}"
             if npm view "$name@$version" version >/dev/null 2>&1; then
               echo "::notice::$name@$version is already published; skipping"
               continue
             fi
-            npm publish --access public "./npm-out/$dir"
+            npm publish --access public "$dir"
           done
 
   documentation:
