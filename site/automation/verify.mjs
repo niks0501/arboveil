@@ -209,12 +209,16 @@ function decodeCss(text) {
     });
 }
 
+function stripControlAndSpace(text) {
+  return [...text].filter((ch) => ch.charCodeAt(0) > 0x20).join('');
+}
+
 function assertSafeCss(css, version, path) {
   const clean = decodeCss(css);
   assert(!/@import\b/i.test(clean), `${version}: unsafe SVG external CSS @import in ${path}`);
   for (const match of clean.matchAll(/url\s*\(([^)]*)\)/gi)) {
     const raw = match[1].trim().replace(/^['"]|['"]$/g, '');
-    const compact = raw.replace(/[\u0000-\u0020]+/g, '');
+    const compact = stripControlAndSpace(raw);
     assert(
       !/^(?:javascript|vbscript|data):/i.test(compact),
       `${version}: unsafe SVG javascript/active URI in ${path}`,
@@ -262,7 +266,7 @@ function assertSafeSvg(version, path, bytes) {
           continue;
         }
         assert(!/^on[a-z]+$/i.test(localAttr), `${version}: unsafe SVG event handler ${name} in ${path}`);
-        const compact = value.replace(/[\u0000-\u0020]+/g, '');
+        const compact = stripControlAndSpace(value);
         assert(
           !/(?:javascript|vbscript|data):/i.test(compact),
           `${version}: unsafe SVG javascript/active URI in ${path}`,

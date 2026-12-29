@@ -5,7 +5,6 @@ const defaults = 'Configurable default'
 const bounded = 'Bounded history'
 const unverified = 'Not verified'
 const issue = 'Known issue'
-const unavailable = 'Unavailable channel'
 
 const start = ['', 'guides/']
 const config = ['guides/', 'reference/']

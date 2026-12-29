@@ -1,0 +1,49 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "typescript", "unicorn", "oxc"],
+  "categories": {
+    "correctness": "error"
+  },
+  "env": {
+    "es2024": true,
+    "node": true
+  },
+  "rules": {
+    "eslint/no-undef": "error",
+    "eslint/preserve-caught-error": "error",
+    "typescript/no-explicit-any": "error",
+    "unicorn/no-useless-spread": "off"
+  },
+  "ignorePatterns": [
+    ".agents/skills/**",
+    "testdata/**",
+    "site/node_modules/**",
+    "site/dist/**",
+    "site/.astro/**",
+    "site/.generated/**"
+  ],
+  "overrides": [
+    {
+      "files": [
+        "site/src/client.js",
+        "site/src/home.js",
+        "site/journeys.mjs",
+        "site/design/journey.mjs",
+        "site/design/rules.mjs",
+        "site/installers/journey.mjs"
+      ],
+      "env": {
+        "browser": true
+      }
+    },
+    {
+      "files": ["**/*.astro"],
+      "env": {
+        "browser": true
+      },
+      "globals": {
+        "Astro": "readonly"
+      }
+    }
+  ]
+}

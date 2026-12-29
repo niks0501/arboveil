@@ -1,5 +1,7 @@
 # Working on Arboveil
 
+Install the root dev dependencies once per checkout (and after lockfile changes) with
+`npm ci --ignore-scripts`.
 Before finishing every task, run `node scripts/check.mjs` from the repository root
 with Git, Node 24.16+ and the Go version in `go.mod`. Fix failures (exit 2).
 For all Go and site tests, install the locked site dependencies with

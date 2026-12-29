@@ -1,0 +1,26 @@
+{
+  "id": "js-ts-linter",
+  "category": "Maintenance",
+  "title": "Add Oxlint checking for JavaScript, TypeScript, and Astro scripts",
+  "impact": "Repository verification, post-edit hooks, and Windows and Ubuntu CI now run Oxlint from a private root dev-only package.json with npm ci --ignore-scripts. Arboveil runtime behavior is unchanged.",
+  "example": "Run npm ci --ignore-scripts once, then run npm run lint or node scripts/check.mjs to check JS, TS, and Astro script files.",
+  "guide": "",
+  "review": {
+    "limits": "Oxlint checks JavaScript, TypeScript, and Astro frontmatter and script blocks; it does not lint Astro HTML templates or run tsc.",
+    "guideExemption": "Only repository linting, CI checks, and contributor setup change. Published guides and CLI behavior are unchanged."
+  },
+  "paths": [
+    ".github/workflows/ci.yml",
+    ".gitignore",
+    ".oxlintrc.json",
+    "AGENTS.md",
+    "bench/windows-lifecycle.mjs",
+    "package-lock.json",
+    "package.json",
+    "scripts/check.mjs",
+    "scripts/lint.test.mjs",
+    "site/automation/review.json",
+    "site/automation/verify.mjs",
+    "site/limits/register.mjs"
+  ]
+}

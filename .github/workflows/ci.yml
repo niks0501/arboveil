@@ -27,6 +27,9 @@ jobs:
           go version
           git --version
           node --version
+      - name: Install JS linter
+        if: runner.os == 'Windows'
+        run: npm ci --ignore-scripts
       - name: Verify repository changes
         if: runner.os == 'Windows'
         env:
@@ -101,6 +104,8 @@ jobs:
           node --version
           mariadb --version
           psql --version
+      - name: Install JS linter
+        run: npm ci --ignore-scripts
       - name: Verify repository changes
         env:
           ARBOVEIL_CHECK_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
