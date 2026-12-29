@@ -1,0 +1,22 @@
+{
+  "id": "local-proposal-review",
+  "category": "Testing",
+  "title": "Catch incomplete notes and stale documentation reviews before submission",
+  "impact": "Final repository verification checks the branch, index and working changes against the proposed notes and reviewed site and package content. It does not change the CLI or require notes during editing.",
+  "example": "After moving a guide, node scripts/check.mjs reports the old path if the note covers only its destination.",
+  "guide": "",
+  "review": {
+    "limits": "The offline comparison requires local Git history. It checks paths and reviewed bytes, not the accuracy of the prose or the availability of live feeds.",
+    "guideExemption": "Only contributor verification changes. The site README describes the local comparison."
+  },
+  "paths": [
+    "scripts/check.mjs",
+    "scripts/proposal.mjs",
+    "scripts/proposal.test.mjs",
+    "site/README.md",
+    "site/automation/content.mjs",
+    "site/automation/verify.mjs",
+    "site/history/check.mjs",
+    "site/history/pending.mjs"
+  ]
+}

@@ -100,6 +100,11 @@ function verify({ hook, full }) {
   }
   const changed = changes(base);
   if (hook && !changed.size) return;
+  // Actions checks a synthetic merge or a push batch here. The draft job
+  // validates the actual PR head or each first-parent integration instead.
+  if (!hook && !(process.env.GITHUB_ACTIONS === 'true' && process.env.ARBOVEIL_CHECK_BASE)) {
+    run(process.execPath, ['scripts/proposal.mjs']);
+  }
   checkSizes(changed, base);
   const files = paths('ls-files', '-co', '--exclude-standard', '-z').filter(path => !excluded.test(path));
   const lintTargets = [];
@@ -126,7 +131,7 @@ function verify({ hook, full }) {
   const result = run('go', ['test', ...tests, ...(hook ? packages : ['./...'])]);
   if (hook) return;
   process.stdout.write(result);
-  process.stdout.write(run(process.execPath, ['--test', 'scripts/check.test.mjs', 'scripts/lint.test.mjs']));
+  process.stdout.write(run(process.execPath, ['--test', 'scripts/check.test.mjs', 'scripts/lint.test.mjs', 'scripts/proposal.test.mjs']));
   // Only the launcher probe needs POSIX sh and a POSIX working directory.
   const platformArgs = process.platform === 'win32' ? ['--test-skip-pattern=^Impeccable CLI forwards literal targets'] : [];
   process.stdout.write(run(process.execPath, ['--test', ...platformArgs, '.agents/checks/impeccable.test.mjs']));
