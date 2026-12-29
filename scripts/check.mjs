@@ -100,8 +100,8 @@ function checkScripts(scripts, changed, hook) {
   }
   const lint = (targets, cwd) => {
     if (!targets.length) return;
-    const config = cwd ? join(cwd, '.oxlintrc.json') : oxlintConfig;
-    if (cwd) writeFileSync(config, readFileSync(oxlintConfig));
+    if (cwd) writeFileSync(join(cwd, '.oxlintrc.json'), readFileSync(oxlintConfig));
+    const config = existsSync(join(cwd ?? process.cwd(), '.oxlintrc.json')) ? '.oxlintrc.json' : oxlintConfig;
     run(process.execPath, [oxlintBin, '--deny-warnings', '-c', config, '--', ...targets], cwd);
   };
   // Node and Oxlint need filenames. Mirror only differing blobs, preserving
