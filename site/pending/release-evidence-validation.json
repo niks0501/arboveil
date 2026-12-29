@@ -6,7 +6,8 @@
   "example": "node automation/candidate.mjs v0.3.0",
   "guide": "guides/",
   "review": {
-    "limits": "Prepublication validation rejects premature publication evidence and checks offline contracts against pinned commits; native probe pairs preserve legitimate feed lag and validate dated installation scopes separately."
+    "limits": "Prepublication validation rejects premature publication evidence and checks offline contracts against pinned commits; native probe pairs preserve legitimate feed lag and validate dated installation scopes separately.",
+    "guideExemption": "Changes release validation workflows, offline edition validators and native probe input checks only; no rendered guide page or CLI contract changed."
   },
   "paths": [
     ".github/native-packages/README.md",
