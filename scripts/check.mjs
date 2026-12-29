@@ -30,7 +30,11 @@ const paths = (...args) => git(...args).split('\0').filter(Boolean);
 function changes(base) {
   // With rename detection off the old path is always a deletion, even when
   // the destination has a different extension or similarity is low.
-  const diff = filter => paths('diff', '--no-renames', '--name-only', '-z', `--diff-filter=${filter}`, base, '--');
+  // A restored working copy can hide a staged edit from diff against HEAD.
+  const diff = filter => {
+    const args = ['--no-renames', '--name-only', '-z', `--diff-filter=${filter}`, base, '--'];
+    return [...new Set([...paths('diff', ...args), ...paths('diff', '--cached', ...args)])];
+  };
   const existing = diff('MDT');
   const changed = new Set([...existing, ...diff('A'), ...paths('ls-files', '--others', '--exclude-standard', '-z')]);
   if (process.env.ALLOW_TEST_EDITS !== '1') {
@@ -106,7 +110,10 @@ function verify({ hook, full }) {
   const result = run('go', ['test', ...tests, ...(hook ? packages : ['./...'])]);
   if (hook) return;
   process.stdout.write(result);
-  process.stdout.write(run(process.execPath, ['--test', 'scripts/check.test.mjs', '.agents/checks/impeccable.test.mjs']));
+  process.stdout.write(run(process.execPath, ['--test', 'scripts/check.test.mjs']));
+  // Only the launcher probe needs POSIX sh and a POSIX working directory.
+  const platformArgs = process.platform === 'win32' ? ['--test-skip-pattern=^Impeccable CLI forwards literal targets'] : [];
+  process.stdout.write(run(process.execPath, ['--test', ...platformArgs, '.agents/checks/impeccable.test.mjs']));
   if (full || (existsSync('site/node_modules') && [...changed].some(path => path.startsWith('site/')))) {
     if (!existsSync('site/node_modules')) throw new Error('Run npm ci --prefix site before --full');
     const tests = readdirSync('site', { withFileTypes: true }).filter(dir => dir.isDirectory() && dir.name !== 'node_modules')
@@ -123,7 +130,7 @@ function skip(event, tool) {
     && !command.includes('--output');
 }
 
-function main(args) {
+export function main(args) {
   const hook = args[0] === '--hook' ? args[1] : undefined;
   let event = {}, tool, response = {};
   try {

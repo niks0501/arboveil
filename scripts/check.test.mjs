@@ -40,9 +40,13 @@ function rejected(result, pattern) {
 test('test edit policy covers tracked edits, staged renames and deletions, not additions', t => {
   const { path, hook, git } = checkout(t);
   const check = allow => hook('codex', { tool_name: 'apply_patch' }, allow);
+  const baseTree = git('write-tree');
   appendFileSync(path('readme_test.go'), '\n');
   rejected(check(), /Existing tests changed: readme_test.go/);
-  git('restore', '--worktree', 'readme_test.go');
+  git('add', 'readme_test.go');
+  git('restore', '--source', baseTree, '--worktree', 'readme_test.go');
+  rejected(check(), /Existing tests changed: readme_test.go/);
+  git('restore', '--source', baseTree, '--staged', 'readme_test.go');
   renameSync(path('scripts/check.test.mjs'), path('scripts/check.mjs'));
   git('add', '-A');
   rejected(check(), /Existing tests changed: scripts\/check.test.mjs/);
@@ -51,6 +55,21 @@ test('test edit policy covers tracked edits, staged renames and deletions, not a
   // The override must reach the next guard, not turn off verification.
   appendFileSync(path('internal/db/db.go'), '\n');
   rejected(check('1'), /db.go: .* exceeds/);
+});
+
+test('Codex post-edit command resolves the checkout from a subdirectory and reads stdin', t => {
+  const { path, git } = checkout(t);
+  copyFileSync(script, path('scripts/check.mjs'));
+  const base = git('write-tree');
+  git('rm', '--cached', 'readme_test.go');
+  const config = JSON.parse(readFileSync(join(root, '.codex/hooks.json'), 'utf8'));
+  const { command } = config.hooks.PostToolUse[0].hooks[0];
+  const result = spawnSync(command, {
+    shell: true, cwd: path('scripts'), encoding: 'utf8',
+    input: JSON.stringify({ tool_name: 'apply_patch', cwd: path('scripts') }),
+    env: { ...process.env, ARBOVEIL_CHECK_BASE: base, ALLOW_TEST_EDITS: '' },
+  });
+  rejected(result, /Existing tests changed: readme_test.go/);
 });
 
 test('size policy counts an unterminated last line, excludes fixtures and rejects stale allowances', t => {
