@@ -361,7 +361,7 @@ async function managed(items, bin, width, proxy, seed) {
       emit({ recoveredLeases: active.length, verified: true });
     } catch (recovery) {
       retain = true;
-      throw new AggregateError([error, recovery], `Cannot verify rollback; retained ${root}`);
+      throw new AggregateError([error, recovery], `Cannot verify rollback; retained ${root}`, { cause: recovery });
     }
     throw error;
   }
