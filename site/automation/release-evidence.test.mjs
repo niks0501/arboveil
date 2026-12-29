@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -22,7 +22,6 @@ function stepRun(job, stepName) {
   return job.steps.find((s) => s.name === stepName).run;
 }
 
-// Part E: workflow contract binds both review and publish to the same main commit and evidence stamp.
 test('release workflow validates contracts before build and rechecks before publish with independent docs dispatch', () => {
   const { review: reviewJob, build, publish, npm, documentation } = releaseWorkflow.jobs;
   assert.equal(build.needs, 'review');
@@ -51,7 +50,6 @@ test('release workflow validates contracts before build and rechecks before publ
   assert(nativeWorkflow.on.pull_request.paths.includes('site/automation/native.json'));
 });
 
-// Part E: github.mjs rejects a main checkout drift between candidate validation and pin/confirm.
 test('release pin and confirm reject CHECKED_MAIN mismatch', (t) => {
   const cwd = mkdtempSync(join(tmpdir(), 'release-checked-main-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -88,7 +86,6 @@ test('release pin and confirm reject CHECKED_MAIN mismatch', (t) => {
   assert.match(badConfirm.stderr, /main changed after edition review/);
 });
 
-// Part E: publish shell rejects missing/mismatched repository context and leaves existing releases untouched.
 test('publish shell enforces repository context and preserves existing releases', (t) => {
   const cwd = mkdtempSync(join(tmpdir(), 'release-publish-shell-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -132,7 +129,6 @@ test('publish shell enforces repository context and preserves existing releases'
   assert.match(existing.stdout, /already exists; leaving its assets unchanged/);
 });
 
-// Part E: npm publish shell checks local paths, scope, version and platform-before-launcher order.
 test('npm publish shell validates manifests and publishes platform packages before launcher', (t) => {
   const cwd = mkdtempSync(join(tmpdir(), 'release-npm-shell-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -185,7 +181,7 @@ test('npm publish shell validates manifests and publishes platform packages befo
   assert.equal(badScope.status, 1);
   assert.match(badScope.stderr, /@other\/arboveil/);
 
-  writeManifests((dirName) => dirName === 'arboveil-linux-amd64' || dirName === 'arboveil-linux-x64' ? { version: '0.2.2' } : {});
+  writeManifests((dirName) => dirName === 'arboveil-linux-x64' ? { version: '0.2.2' } : {});
   const badVersion = spawnSync('bash', ['-c', `${recorder}\n${script}`], {
     cwd,
     env: { PATH: process.env.PATH, TAG: `v${version}` },
@@ -204,14 +200,25 @@ test('npm publish shell validates manifests and publishes platform packages befo
   assert.equal(badPath.status, 1);
 });
 
-// Part E: candidate validation covers missing edition, checklists, stale pins, renderer, artwork and contracts.
-test('candidate validation rejects missing checklists, stale pins, renderer drift and premature publication fields', () => {
-  assert.deepEqual(proposedLocks(review), []);
+test('candidate validation rejects missing checklists, stale pins, missing errata, renderer drift and premature fields', () => {
+  for (const tag of proposedLocks(review)) candidate(tag, review);
   const proposal = structuredClone(review);
   delete proposal.releases['v0.3.0'].publishedAt;
-  assert.deepEqual(proposedLocks(proposal), ['v0.3.0']);
+  assert(proposedLocks(proposal).includes('v0.3.0'));
 
   assert.throws(() => candidate('v9.9.9', review), /v9\.9\.9: missing main review/);
+
+  const noV021Erratum = structuredClone(review);
+  noV021Erratum.errata = noV021Erratum.errata.filter((e) => e.version !== 'v0.2.1');
+  assert.throws(() => candidate('v0.2.1', noV021Erratum), /v0\.2\.1: missing editions\/v0\.2\.1\.json/);
+
+  const noV022Erratum = structuredClone(review);
+  noV022Erratum.errata = noV022Erratum.errata.filter((e) => e.version !== 'v0.2.2');
+  delete noV022Erratum.releases['v0.3.0'];
+  delete noV022Erratum.releases['v0.2.2'].publishedAt;
+  delete noV022Erratum.releases['v0.2.2'].sums;
+  delete noV022Erratum.releases['v0.2.2'].body;
+  assert.throws(() => candidate('v0.2.2', noV022Erratum), /v0\.2\.2:.*fix|v0\.2\.2: review previous limit/);
 
   const missingFeature = structuredClone(review);
   missingFeature.releases['v0.2.2'].feature = [];
@@ -243,18 +250,117 @@ test('candidate validation rejects missing checklists, stale pins, renderer drif
   badArtwork.releases['v0.3.0'].artwork['docs/diagrams/architecture-dark.svg'] = '0'.repeat(64);
   assert.throws(() => candidate('v0.3.0', badArtwork), /review changed artwork/);
 
-  // Proposals must never be mixed with publication evidence.
   assert.throws(() => editions({ releases: [] }, 'v0.3.0', review), /Proposals are not publication evidence/);
   assert(publicationOrder({ version: 'v0.3.0' }, { version: 'v0.2.2', publishedAt: '2026-12-22T00:00:00Z' }) > 0);
 });
 
-// Part E: checkContracts rejects flag owner drift, stale sample fixture, premature sums/body and unsupported assurances.
+test('untagged proposed lock validates end-to-end and candidate CLI rejects changed evidence stamps', (t) => {
+  const clone = mkdtempSync(join(tmpdir(), 'release-proposed-lock-'));
+  t.after(() => rmSync(clone, { recursive: true, force: true }));
+  execFileSync('git', ['clone', '--quiet', '--local', '--shared', resolve('..'), clone]);
+  symlinkSync(resolve('node_modules'), join(clone, 'site', 'node_modules'));
+  for (const file of ['candidate.mjs', 'contracts.mjs', 'editions.mjs', 'github.mjs', 'native.json', 'native.mjs', 'verify.mjs']) {
+    cpSync(join('automation', file), join(clone, 'site', 'automation', file));
+  }
+  for (const file of ['check.mjs', 'git.mjs']) {
+    cpSync(join('history', file), join(clone, 'site', 'history', file));
+  }
+  cpSync(join('catalog', 'check.mjs'), join(clone, 'site', 'catalog', 'check.mjs'));
+  cpSync(join('catalog', 'source.mjs'), join(clone, 'site', 'catalog', 'source.mjs'));
+  cpSync(join('examples', 'check.mjs'), join(clone, 'site', 'examples', 'check.mjs'));
+  cpSync(join('limits', 'check.mjs'), join(clone, 'site', 'limits', 'check.mjs'));
+
+  const output = join(clone, 'output');
+  writeFileSync(output, '');
+  const reviewRun = spawnSync(process.execPath, ['automation/candidate.mjs', 'v0.3.0', 'review'], {
+    cwd: join(clone, 'site'),
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, GITHUB_OUTPUT: output },
+  });
+  assert.equal(reviewRun.status, 0, reviewRun.stderr);
+  const stamp = readFileSync(output, 'utf8').match(/^stamp=([a-f0-9]{64})$/m)?.[1];
+  assert(stamp, 'missing stamp output');
+
+  writeFileSync(output, '');
+  const okConfirm = spawnSync(process.execPath, ['automation/candidate.mjs', 'v0.3.0', 'confirm'], {
+    cwd: join(clone, 'site'),
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, REVIEWED: stamp },
+  });
+  assert.equal(okConfirm.status, 0, okConfirm.stderr);
+
+  const badConfirm = spawnSync(process.execPath, ['automation/candidate.mjs', 'v0.3.0', 'confirm'], {
+    cwd: join(clone, 'site'),
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, REVIEWED: '0'.repeat(64) },
+  });
+  assert.equal(badConfirm.status, 1);
+  assert.match(badConfirm.stderr, /evidence changed since build/);
+
+  // Validate an untagged proposed lock using the reviewed v0.3.0 edition JSON with sums removed.
+  execFileSync('git', ['tag', '-d', 'v0.3.0'], { cwd: clone });
+  const prePubEdition = JSON.parse(readFileSync(join(clone, 'site', 'editions', 'v0.3.0.json'), 'utf8'));
+  delete prePubEdition.sums;
+  const prePubPath = join(clone, 'site', 'editions', 'v0.3.0.json');
+  writeFileSync(prePubPath, JSON.stringify(prePubEdition, null, 2) + '\n');
+  const prePubBlob = execFileSync('git', ['hash-object', '--path=editions/v0.3.0.json', prePubPath], {
+    cwd: join(clone, 'site'),
+    encoding: 'utf8',
+  }).trim();
+  const prePub = structuredClone(review);
+  delete prePub.releases['v0.3.0'].publishedAt;
+  delete prePub.releases['v0.3.0'].sums;
+  delete prePub.releases['v0.3.0'].body;
+  prePub.errata.find((e) => e.version === 'v0.3.0').blob = prePubBlob;
+  const script = `
+    import assert from 'node:assert/strict';
+    import { candidate } from './automation/candidate.mjs';
+    const manifest = JSON.parse(process.argv[1]);
+    const result = candidate('v0.3.0', manifest);
+    assert.equal(result.commit, manifest.releases['v0.3.0'].sha);
+    const bad = structuredClone(manifest);
+    bad.releases['v0.3.0'].flag = [];
+    assert.throws(() => candidate('v0.3.0', bad), /v0\\.3\\.0: missing independent flag checklist/);
+  `;
+  const untagged = spawnSync(process.execPath, ['--input-type=module', '-e', script, JSON.stringify(prePub)], {
+    cwd: join(clone, 'site'),
+    encoding: 'utf8',
+  });
+  assert.equal(untagged.status, 0, untagged.stderr);
+});
+
 test('checkContracts catches contract drift and premature publication evidence', () => {
   const { guides } = editions();
   const data = guides['v0.3.0'];
   const lock = review.releases['v0.3.0'];
   const date = '2026-12-26';
   checkContracts(data, lock, date);
+
+  const unpublishedData = structuredClone(data);
+  delete unpublishedData.sums;
+  const unpublishedLock = structuredClone(lock);
+  delete unpublishedLock.publishedAt;
+  delete unpublishedLock.sums;
+  delete unpublishedLock.body;
+  checkContracts(unpublishedData, unpublishedLock, undefined);
+
+  assert.throws(() => checkContracts(data, unpublishedLock, undefined), /premature publication evidence/);
+  assert.throws(
+    () => checkContracts(unpublishedData, { ...unpublishedLock, sums: '0'.repeat(64) }, undefined),
+    /premature publication evidence/,
+  );
+  assert.throws(
+    () => checkContracts(unpublishedData, { ...unpublishedLock, body: '0'.repeat(64) }, undefined),
+    /premature publication evidence/,
+  );
+  assert.throws(
+    () => checkContracts(
+      { ...unpublishedData, installClaims: [{ channel: 'npm', checked: date, platforms: ['windows/amd64'] }] },
+      unpublishedLock,
+      undefined,
+    ),
+    /installation date/,
+  );
 
   const badFlag = structuredClone(lock);
   badFlag.flag = badFlag.flag.filter((f) => f !== 'global --json');
@@ -273,13 +379,6 @@ test('checkContracts catches contract drift and premature publication evidence',
   badChannel.limits.find((l) => l.key === 'npm').status = 'Supported';
   assert.throws(() => checkContracts(badChannel, lock, date), /unsupported channel assurance/);
 
-  assert.throws(() => checkContracts(data, lock, undefined), /premature publication evidence/);
-  const badSums = structuredClone(lock);
-  delete badSums.publishedAt;
-  delete badSums.body;
-  badSums.sums = '0'.repeat(64);
-  assert.throws(() => checkContracts(data, badSums, undefined), /premature publication evidence/);
-
   const badHost = structuredClone(data);
   badHost.hostChecks.push({ check: 'invented' });
   assert.throws(() => checkContracts(badHost, lock, date), /unverified host check/);
@@ -290,38 +389,42 @@ test('checkContracts catches contract drift and premature publication evidence',
   ]), /needs exactly one entry/);
 });
 
-// Part E: nativePair derives target/guide from review + history, supports feed lag, and rejects stale/broader claims.
 test('nativePair and checkInstallClaims enforce reviewed feeds, guide versions and dated scopes', () => {
   assert.equal(bundledGuide(pins['v0.2.0']), '2');
   assert.equal(bundledGuide(review.releases['v0.2.2'].sha), '3');
   assert.equal(bundledGuide(review.releases['v0.3.0'].sha), '4');
 
-  const pair = nativePair(review, nativeEvidence);
+  const livePair = nativePair(review, nativeEvidence);
+  assert.notEqual(livePair.previous.scoop, livePair.current.scoop);
+  assert.notEqual(livePair.previous.brew, livePair.current.brew);
+  assert.match(livePair.current.guide, /^\d+$/);
+
+  const historical = structuredClone(review);
+  historical.channels.version = 'v0.3.0';
+  const pair = nativePair(historical, nativeEvidence);
   assert.equal(pair.previous.version, '0.2.2');
   assert.equal(pair.current.version, '0.3.0');
   assert.equal(pair.current.guide, '4');
 
-  // Legitimate feed lag: feeds exist for v0.3.0 without a completed probe run yet.
   const lagging = structuredClone(nativeEvidence);
   delete lagging.feeds['v0.3.0'].run;
   delete lagging.feeds['v0.3.0'].from;
-  const lagPair = nativePair(review, lagging);
+  const lagPair = nativePair(historical, lagging);
   assert.equal(lagPair.previous.version, '0.2.2');
   assert.equal(lagPair.current.version, '0.3.0');
 
   const sameScoop = structuredClone(nativeEvidence);
   sameScoop.feeds['v0.3.0'].scoop = sameScoop.feeds['v0.2.2'].scoop;
-  assert.throws(() => nativePair(review, sameScoop), /Stale scoop feed commit/);
+  assert.throws(() => nativePair(historical, sameScoop), /Stale scoop feed commit/);
 
   const wrongFrom = structuredClone(nativeEvidence);
   wrongFrom.feeds['v0.3.0'].from = 'v0.2.0';
-  assert.throws(() => nativePair(review, wrongFrom), /wrong verified upgrade source/);
+  assert.throws(() => nativePair(historical, wrongFrom), /wrong verified upgrade source/);
 
-  const unknownTag = structuredClone(review);
+  const unknownTag = structuredClone(historical);
   unknownTag.channels.version = 'v9.9.9';
   assert.throws(() => nativePair(unknownTag, nativeEvidence), /missing reviewed release position/);
 
-  // Valid scoped claim passes; broader platform, missing run, wrong date or wrong source fail.
   const validClaim = [{
     channel: 'upgrade',
     checked: '2026-12-26',

@@ -40,9 +40,9 @@ function checkSample(data) {
 
 // The corrected historical editions predate structured installation claims. Keep their
 // dated scope separate from both the current feed and the registry HTTP status list.
-function installationClaims(data, version) {
+function installationClaims(data, version, published) {
   if (data.installClaims !== undefined) return data.installClaims;
-  if (!['v0.2.1', 'v0.2.2', 'v0.3.0'].includes(version)) return [];
+  if (!published || !['v0.2.1', 'v0.2.2', 'v0.3.0'].includes(version)) return [];
   const date = (key) => data.limits.find((row) => row.key === key).checked;
   const claims = [{ channel: 'npm', checked: date('npm'), platforms: ['windows/amd64'] }];
   if (version === 'v0.3.0') {
@@ -70,10 +70,13 @@ export function checkContracts(data, lock, date) {
       assert.equal(output.bundled_version, guide, `${tag}: stale skill example`);
     }
   }
-  if (lock.publishedAt) assert.equal(hash(data.sums), lock.sums, `${tag}: offline checksum list changed`);
+  if (lock.publishedAt) {
+    assert.equal(typeof data.sums, 'string', `${tag}: missing offline checksum list`);
+    assert.equal(hash(data.sums), lock.sums, `${tag}: offline checksum list changed`);
+  }
   if (!date) assert(!data.sums && !lock.sums && !lock.body, `${tag}: premature publication evidence`);
   for (const row of data.limits.filter((l) => ['npm', 'older-feeds'].includes(l.key))) {
     assert(['Not verified', 'Unavailable channel'].includes(row.status), `${tag}: unsupported channel assurance`);
   }
-  checkInstallClaims(tag, date, installationClaims(data, tag));
+  checkInstallClaims(tag, date, installationClaims(data, tag, date));
 }
