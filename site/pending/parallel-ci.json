@@ -1,0 +1,13 @@
+{
+  "id": "parallel-ci",
+  "category": "Testing",
+  "title": "Run Windows and Linux verification alongside the full Go suites",
+  "impact": "Each full suite has a separate runner so repository checks do not compete with latency tests. CI reports success only when all six jobs pass.",
+  "example": "Run node scripts/check.mjs to catch a missing platform or weakened test command locally.",
+  "guide": "agents/",
+  "review": {
+    "limits": "Parallel jobs use more runners. Queue delays can outweigh the time saved.",
+    "guideExemption": "Only contributor checks change, not the installed commands."
+  },
+  "paths": [".github/workflows/ci.yml", "scripts/ci.test.mjs"]
+}

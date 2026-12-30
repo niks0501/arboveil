@@ -7,11 +7,8 @@ on:
 
 jobs:
   test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    name: Verify Windows
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
         with:
@@ -28,16 +25,86 @@ jobs:
           git --version
           node --version
       - name: Install JS linter
-        if: runner.os == 'Windows'
         run: npm ci --ignore-scripts
       - name: Verify repository changes
-        if: runner.os == 'Windows'
         env:
           ARBOVEIL_CHECK_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+          GOFLAGS: -v
           ALLOW_TEST_EDITS: "1"
         run: node scripts/check.mjs
+
+  test-linux:
+    name: Verify Linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify tools
+        run: |
+          go version
+          git --version
+          node --version
+      - name: Install JS linter
+        run: npm ci --ignore-scripts
+      - name: Verify repository changes
+        env:
+          ARBOVEIL_CHECK_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+          GOFLAGS: -v
+          ALLOW_TEST_EDITS: "1"
+        run: node scripts/check.mjs
+
+  full-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify tools
+        run: |
+          go version
+          git --version
+          node --version
+      - name: Build
+        env:
+          CGO_ENABLED: "0"
+        run: go build ./cmd/arboveil
+      - name: Test
+        # Avoid cross-package contention during the loopback latency measurement.
+        env:
+          CGO_ENABLED: "0"
+        run: go test -p=1 -count=1 -v ./...
+
+  full-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify tools
+        run: |
+          go version
+          git --version
+          node --version
       - name: Vet
-        if: runner.os == 'macOS'
         env:
           CGO_ENABLED: "0"
         run: go vet ./...
@@ -49,9 +116,9 @@ jobs:
         # Avoid cross-package contention during the loopback latency measurement.
         env:
           CGO_ENABLED: "0"
-        run: go test -p=1 -count=1 ./...
+        run: go test -p=1 -count=1 -v ./...
 
-  test-linux:
+  full-linux:
     # Service containers need a Linux runner, so the database-backed tests run here alone.
     runs-on: ubuntu-latest
     services:
@@ -104,13 +171,6 @@ jobs:
           node --version
           mariadb --version
           psql --version
-      - name: Install JS linter
-        run: npm ci --ignore-scripts
-      - name: Verify repository changes
-        env:
-          ARBOVEIL_CHECK_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
-          ALLOW_TEST_EDITS: "1"
-        run: node scripts/check.mjs
       - name: Build
         env:
           CGO_ENABLED: "0"
@@ -153,4 +213,22 @@ jobs:
             echo "::group::${goos}/${goarch}"
             GOOS="$goos" GOARCH="$goarch" go build -trimpath -ldflags="-s -w" -o "$RUNNER_TEMP/$goos-$goarch-$executable" ./cmd/arboveil
             echo "::endgroup::"
+          done
+
+  ci-result:
+    if: always()
+    needs: [test, test-linux, full-windows, full-linux, full-macos, cross-build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every platform and build to pass
+        env:
+          WINDOWS_VERIFY: ${{ needs.test.result }}
+          LINUX_VERIFY: ${{ needs.test-linux.result }}
+          WINDOWS_TEST: ${{ needs.full-windows.result }}
+          LINUX_TEST: ${{ needs.full-linux.result }}
+          MACOS_TEST: ${{ needs.full-macos.result }}
+          CROSS_BUILD: ${{ needs.cross-build.result }}
+        run: |
+          for result in "$WINDOWS_VERIFY" "$LINUX_VERIFY" "$WINDOWS_TEST" "$LINUX_TEST" "$MACOS_TEST" "$CROSS_BUILD"; do
+            if [[ "$result" != success ]]; then exit 1; fi
           done
