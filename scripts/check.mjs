@@ -12,7 +12,7 @@ const jsSource = /\.(?:[cm]?js|[cm]?ts|[jt]sx|astro)$/;
 const source = /\.(?:go|mjs|js|cjs|ts|mts|cts|tsx|jsx|astro|css|ps1|sh|rb)$/i;
 const excluded = /^\.agents\/skills\/|(?:^|\/)testdata\//;
 const sizeExempt = /^(?:site\/(?:pending|editions|history)|docs\/schemas)\//;
-const scriptWideTrigger = /(?:^|\/)(?:\.oxlintrc\.json|package(?:-lock)?\.json|tsconfig(?:\.[^/]+)?\.json|astro\.config\.[cm]?[jt]s)$|^scripts\/(?:check|script-policy)\.mjs$/;
+const scriptWideTrigger = /(?:^|\/)(?:\.oxlintrc\.json|package(?:-lock)?\.json|tsconfig(?:\.[^/]+)?\.json|astro\.config\.[cm]?[jt]s)$|^scripts\/(?:check|script-policy|test-quality)\.mjs$/;
 const maxFailureChars = 4000;
 const maxWorkers = Math.max(1, Math.min(2, availableParallelism()));
 const limits = new Map([
@@ -335,11 +335,12 @@ function checkGofmt(goFiles, gofmtBin, workers) {
   }
 }
 
-function runStaticGuards(cwd, workers, label, target = '.') {
+function runGuardTests(cwd, workers, label, testNames, target = '.') {
   let stdout = '';
   let exitError;
+  const pattern = testNames.length === 1 ? `^${testNames[0]}$` : `^(${testNames.join('|')})$`;
   try {
-    stdout = execFileSync('go', ['test', '-json', `-p=${workers}`, '-count=1', '-run', '^TestStaticGuards$', target], {
+    stdout = execFileSync('go', ['test', '-json', `-p=${workers}`, '-count=1', '-run', pattern, target], {
       cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
       env: workerEnv(workers), stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -347,34 +348,38 @@ function runStaticGuards(cwd, workers, label, target = '.') {
     exitError = error;
     stdout = error.stdout?.toString() || '';
   }
-  let passed = false;
-  let skipped = false;
+  const passed = new Set();
+  const skipped = new Set();
   const outputLines = [];
   for (const line of stdout.split(/\r?\n/)) {
     if (!line.trim()) continue;
     try {
       const event = JSON.parse(line);
       if (event.Output) outputLines.push(event.Output.trimEnd());
-      if (event.Test === 'TestStaticGuards') {
-        if (event.Action === 'pass') passed = true;
-        if (event.Action === 'skip') skipped = true;
+      if (testNames.includes(event.Test)) {
+        if (event.Action === 'pass') passed.add(event.Test);
+        if (event.Action === 'skip') skipped.add(event.Test);
       }
     } catch {
       outputLines.push(line);
     }
   }
-  if (exitError || !passed || skipped) {
+  const missing = testNames.filter(name => !passed.has(name));
+  if (exitError || missing.length || skipped.size) {
+    const failedName = [...skipped][0] ?? missing[0] ?? testNames[0];
     const reason = exitError
       ? boundOutput(outputLines.join('\n') || exitError.stderr?.toString() || exitError.message)
-      : skipped
-        ? 'TestStaticGuards was skipped'
-        : 'TestStaticGuards did not report a pass (empty or filtered selection)';
-    throw new Error(`${label}: TestStaticGuards failed\n${reason}\nNext: fix the violation or remove skip filters and run go test -run '^TestStaticGuards$' .`, exitError ? { cause: exitError } : undefined);
+      : skipped.size
+        ? `${[...skipped].join(', ')} was skipped`
+        : `${missing.join(', ')} did not report a pass (empty or filtered selection)`;
+    throw new Error(`${label}: ${failedName} failed\n${reason}\nNext: fix the violation or remove skip filters and run go test -run '${pattern}' .`, exitError ? { cause: exitError } : undefined);
   }
 }
 
 function checkStaticGuards(staged, workers) {
-  runStaticGuards(process.cwd(), workers, 'Working tree');
+  const hasQualityGuard = existsSync('test_quality_guards_test.go');
+  const guardNames = hasQualityGuard ? ['TestStaticGuards', 'TestTestQualityGuards'] : ['TestStaticGuards'];
+  runGuardTests(process.cwd(), workers, 'Working tree', guardNames);
   const stagedGoPaths = [...staged.keys()].filter(path => !excluded.test(path) && path.endsWith('.go'));
   if (!stagedGoPaths.length) return;
   const mirror = mkdtempDisposableSync(join(tmpdir(), 'arboveil-go-index-'));
@@ -385,7 +390,7 @@ function checkStaticGuards(staged, workers) {
       writeFileSync(target, bytes);
     };
     const readIndex = path => run('git', ['show', `:${path}`], process.cwd(), 'buffer');
-    // Pass static_guards_test.go as the sole compiled file so staged Go sources
+    // Pass only the guard test file(s) as compiled files so staged Go sources
     // stay at their real paths as data without executing staged init() or TestMain.
     const indexGo = new Set([
       ...paths('ls-files', '--cached', '-z', '--', 'internal/supervisor/*.go'),
@@ -393,8 +398,8 @@ function checkStaticGuards(staged, workers) {
     ]);
     for (const path of indexGo) {
       if (excluded.test(path)) continue;
-      if (path === 'static_guards_test.go') {
-        let alias = 'static_guards_staged_test.go';
+      if (path === 'static_guards_test.go' || (hasQualityGuard && path === 'test_quality_guards_test.go')) {
+        let alias = path.replace('_test.go', '_staged_test.go');
         while (indexGo.has(alias)) alias = `_${alias}`;
         write(alias, readIndex(path));
       } else {
@@ -403,7 +408,11 @@ function checkStaticGuards(staged, workers) {
     }
     write('go.mod', staged.has('go.mod') && staged.get('go.mod') ? readIndex('go.mod') : readFileSync('go.mod'));
     write('static_guards_test.go', readFileSync('static_guards_test.go'));
-    runStaticGuards(mirror.path, workers, 'Staged snapshot', 'static_guards_test.go');
+    if (hasQualityGuard) write('test_quality_guards_test.go', readFileSync('test_quality_guards_test.go'));
+    const guardFiles = hasQualityGuard ? ['static_guards_test.go', 'test_quality_guards_test.go'] : ['static_guards_test.go'];
+    for (let i = 0; i < guardFiles.length; i++) {
+      runGuardTests(mirror.path, workers, 'Staged snapshot', [guardNames[i]], guardFiles[i]);
+    }
   } finally {
     mirror.remove();
   }

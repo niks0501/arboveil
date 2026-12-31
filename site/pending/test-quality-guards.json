@@ -1,0 +1,20 @@
+{
+  "id": "test-quality-guards",
+  "category": "Testing",
+  "title": "Guard Go and Node tests against silent failures and test-helper bypasses",
+  "impact": "Local hooks and finish checks reject discarded SQL Exec or ExecContext errors in Go tests outside cleanup, direct rapid.Check calls bypassing internal/testprop, production imports of test helpers, and focused, unconditionally skipped, or trivially true Node test constructs on real bindings while preserving aliases, comments, examples, conditional skips, and cleanup.",
+  "example": "Run go test -run '^TestTestQualityGuards$' . or edit a test file to see the hook catch violations immediately.",
+  "guide": "agents/",
+  "review": {
+    "limits": "Both prior SQLite findings were already repaired in commit 5589b58, so zero baseline exemptions are needed. AST-only receiver resolution is used instead of full go/types analysis in hooks.",
+    "guideExemption": "Only contributor verification guards change, not the installed CLI commands."
+  },
+  "paths": [
+    "scripts/check.mjs",
+    "scripts/script-policy.mjs",
+    "scripts/select-checks.mjs",
+    "scripts/test-quality.mjs",
+    "scripts/test-quality.test.mjs",
+    "test_quality_guards_test.go"
+  ]
+}
