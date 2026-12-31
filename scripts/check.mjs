@@ -12,7 +12,8 @@ const jsSource = /\.(?:[cm]?js|[cm]?ts|[jt]sx|astro)$/;
 const source = /\.(?:go|mjs|js|cjs|ts|mts|cts|tsx|jsx|astro|css|ps1|sh|rb)$/i;
 const excluded = /^\.agents\/skills\/|(?:^|\/)testdata\//;
 const sizeExempt = /^(?:site\/(?:pending|editions|history)|docs\/schemas)\//;
-const scriptWideTrigger = /^(?:\.oxlintrc\.json|package(?:-lock)?\.json|scripts\/(?:check|script-policy)\.mjs)$/;
+const scriptWideTrigger = /(?:^|\/)(?:\.oxlintrc\.json|package(?:-lock)?\.json|tsconfig(?:\.[^/]+)?\.json|astro\.config\.[cm]?[jt]s)$|^scripts\/(?:check|script-policy)\.mjs$/;
+const unsafeAllowances = ['internal/supervisor/job_windows.go', 'internal/supervisor/memory_windows.go', 'internal/supervisor/tree_windows.go'];
 const maxFailureChars = 4000;
 const maxWorkers = Math.max(1, Math.min(2, availableParallelism()));
 const limits = new Map([
@@ -22,19 +23,48 @@ const limits = new Map([
 const lines = text => text ? text.split('\n').length - Number(text.endsWith('\n')) : 0;
 const read = path => readFileSync(path, 'utf8');
 const byPath = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+const shellQuote = value => `'${value.replaceAll("'", "'\\''")}'`;
+
+function effectiveWorkers() {
+  const configured = Number(process.env.GOMAXPROCS);
+  const pMatch = (process.env.GOFLAGS || '').match(/(?:^|\s)-p(?:=|\s+)(\d+)\b/);
+  const pLimit = pMatch ? Number(pMatch[1]) : Infinity;
+  const envLimit = Number.isInteger(configured) && configured > 0 ? configured : maxWorkers;
+  return Math.max(1, Math.min(maxWorkers, envLimit, Number.isInteger(pLimit) && pLimit > 0 ? pLimit : maxWorkers));
+}
+
+function workerEnv(workers = effectiveWorkers(), extra = {}) {
+  const goflags = (process.env.GOFLAGS || '').replace(/(?:^|\s)-p(?:=|\s+)\S+/g, '').trim();
+  const env = { ...process.env, CGO_ENABLED: '0', GOMAXPROCS: String(workers), ...extra };
+  if (goflags) env.GOFLAGS = goflags;
+  else delete env.GOFLAGS;
+  return env;
+}
+
+function extractFailureLines(text) {
+  const linesList = text.split(/\r?\n/);
+  const interesting = [];
+  for (let i = 0; i < linesList.length; i++) {
+    const line = linesList[i];
+    if (/(?:^--- FAIL:|^FAIL\t|^✖ |^  x |AssertionError|Error:|panic:|fatal:|:\d+:)/.test(line)) {
+      interesting.push(line);
+      if (line.startsWith('--- FAIL:') && i + 1 < linesList.length && /^\s+/.test(linesList[i + 1])) {
+        interesting.push(linesList[i + 1]);
+      }
+    }
+  }
+  return interesting.slice(0, 12);
+}
 
 function boundOutput(text) {
   if (text.length <= maxFailureChars) return text;
-  const notice = `\n... [${text.length - maxFailureChars} chars truncated] ...\n`;
-  const keep = maxFailureChars - notice.length;
-  const head = Math.floor(keep * 0.65);
-  return text.slice(0, head) + notice + text.slice(text.length - (keep - head));
-}
-
-function workerEnv(extra = {}) {
-  const configured = Number(process.env.GOMAXPROCS);
-  const gomaxprocs = Number.isInteger(configured) && configured > 0 ? Math.min(configured, maxWorkers) : maxWorkers;
-  return { ...process.env, CGO_ENABLED: '0', GOMAXPROCS: String(gomaxprocs), ...extra };
+  const highlights = extractFailureLines(text).join('\n');
+  const header = highlights ? `${highlights.slice(0, 1400)}\n...\n` : '';
+  const remaining = maxFailureChars - header.length;
+  const notice = `\n... [${Math.max(0, text.length - maxFailureChars)} chars truncated] ...\n`;
+  const keep = Math.max(200, remaining - notice.length);
+  const head = Math.floor(keep * 0.55);
+  return header + text.slice(0, head) + notice + text.slice(text.length - (keep - head));
 }
 
 function boundCommand(command, args) {
@@ -42,17 +72,19 @@ function boundCommand(command, args) {
   return full.length <= 400 ? full : `${full.slice(0, 320)} ... (${args.length} args)`;
 }
 
-function run(command, args, cwd = process.cwd(), encoding = 'utf8', input) {
+function run(command, args, cwd = process.cwd(), encoding = 'utf8', input, workers = effectiveWorkers()) {
   try {
     return execFileSync(command, args, {
       cwd, encoding, input, maxBuffer: 32 * 1024 * 1024,
-      env: workerEnv(), stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+      env: workerEnv(workers), stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     });
   } catch (error) {
-    const details = boundOutput([boundCommand(command, args), error.stdout, error.stderr || error.message].filter(Boolean).join('\n'));
+    const body = [error.stdout, error.stderr || error.message].filter(Boolean).join('\n');
+    const details = boundOutput([boundCommand(command, args), body].filter(Boolean).join('\n'));
     throw new Error(details, { cause: error });
   }
 }
+
 const git = (...args) => run('git', args);
 const paths = (...args) => git(...args).split('\0').filter(Boolean);
 
@@ -73,9 +105,9 @@ function changes(base, { enforceTestEdits = true } = {}) {
     if (status !== 'A') existing.add(path);
     staged.set(path, mode.startsWith('100') ? oid : null);
   }
-  const testEdits = [...existing].filter(path => testFile.test(path));
+  const testEdits = [...existing].filter(path => testFile.test(path)).sort(byPath);
   if (enforceTestEdits && process.env.ALLOW_TEST_EDITS !== '1' && testEdits.length) {
-    throw new Error(`Existing tests changed: ${testEdits.join(', ')}. Only with explicit permission set ALLOW_TEST_EDITS=1.`);
+    throw new Error(`Existing tests changed: ${testEdits.join(', ')}.\nNext: revert test edits, or set ALLOW_TEST_EDITS=1 only with explicit permission.`);
   }
   return { changed, staged, testEdits };
 }
@@ -88,15 +120,99 @@ function workingFile(path) {
   if (lstatSync(path, { throwIfNoEntry: false })?.isFile()) return readFileSync(path);
 }
 
-function sources(files, changed, staged, base, { checkAllScripts, checkGo }) {
+function hasSnapshot(path, staged) {
+  if (workingFile(path)) return true;
+  return Boolean(staged.get(path));
+}
+
+function select({ base, hook, full, changed, staged, files, testEdits, workers }) {
+  const mode = hook ? 'hook' : full ? 'full' : 'finish';
+  const sortedRawChanged = [...changed].sort(byPath);
+  const sortedChanged = sortedRawChanged.filter(path => !excluded.test(path));
+  const cleanHook = Boolean(hook && !changed.size);
+  const wideTriggers = sortedChanged.filter(path => scriptWideTrigger.test(path));
+  const widened = Boolean(hook && wideTriggers.length);
+  const checkAllScripts = !hook || widened;
+  const scriptPool = checkAllScripts ? new Set([...sortedChanged, ...files]) : new Set(sortedChanged);
+  const hasGoChanges = Boolean(hook && sortedChanged.some(path => path.endsWith('.go')));
+  const gofmtTargets = [];
+  const targets = [];
+  const reasons = [];
+  if (cleanHook) reasons.push('clean tree');
+  if (widened) reasons.push(`widened script checks: ${wideTriggers.join(', ')}`);
+  if (!hook) reasons.push(full ? 'full local check' : 'broad finish check');
+  if (testEdits.length && process.env.ALLOW_TEST_EDITS !== '1') {
+    reasons.push(`blocked existing test edits: ${testEdits.join(', ')}`);
+  }
+
+  const candidatePaths = cleanHook ? [] : [...new Set([...sortedChanged, ...limits.keys(), ...scriptPool])].sort(byPath);
+  for (const path of candidatePaths) {
+    if (excluded.test(path)) continue;
+    const available = hasSnapshot(path, staged);
+    const checks = [];
+    const targetReasons = [];
+    if ((changed.has(path) || limits.has(path)) && source.test(path) && !sizeExempt.test(path) && (available || limits.has(path))) {
+      checks.push('size');
+      targetReasons.push(changed.has(path) ? 'changed source' : 'size allowance');
+    }
+    if (jsSource.test(path) && scriptPool.has(path) && available) {
+      checks.push('script-policy');
+      if (/\.[cm]?js$/.test(path)) checks.push('node-check');
+      checks.push('oxlint');
+      targetReasons.push(changed.has(path) ? 'changed script' : widened ? `widened by ${wideTriggers.join(', ')}` : 'broad script check');
+    }
+    if (hook && path.endsWith('.go') && changed.has(path) && available) {
+      checks.push('gofmt');
+      targetReasons.push('changed Go source');
+      gofmtTargets.push(path);
+    }
+    if (checks.length) targets.push({ path, checks, reasons: targetReasons });
+  }
+
+  const goReasons = [];
+  if (hook) {
+    goReasons.push(hasGoChanges ? 'changed Go source' : 'no Go changes');
+  } else {
+    goReasons.push(full ? 'full local check' : 'broad finish check');
+  }
+  const siteTests = !hook && (full || (existsSync('site/node_modules') && sortedRawChanged.some(path => path.startsWith('site/'))));
+  return {
+    mode,
+    base,
+    workers,
+    widened,
+    fallback: !hook,
+    cleanHook,
+    checkAllScripts,
+    testEdits,
+    reasons,
+    exclusions: ['.agents/skills/**', '**/testdata/**'],
+    targets,
+    go: {
+      gofmt: gofmtTargets,
+      staticGuards: hasGoChanges,
+      vet: !hook,
+      compile: !hook,
+      packages: hook ? (hasGoChanges ? ['.'] : []) : ['./...'],
+      reasons: goReasons,
+    },
+    suites: {
+      proposal: !hook && !(process.env.GITHUB_ACTIONS === 'true' && process.env.ARBOVEIL_CHECK_BASE),
+      verifierTests: !hook,
+      impeccableTest: !hook,
+      siteTests,
+    },
+  };
+}
+
+function collectSources(selection, changed, staged, base) {
   const scripts = [];
   const goFiles = [];
-  const candidates = new Set([...changed, ...limits.keys(), ...(checkAllScripts ? files : [])]);
-  for (const path of candidates) {
-    const script = jsSource.test(path) && (checkAllScripts || changed.has(path));
-    const go = checkGo && path.endsWith('.go') && changed.has(path);
-    const size = (changed.has(path) || limits.has(path)) && source.test(path) && !sizeExempt.test(path);
-    if (excluded.test(path) || (!size && !script && !go)) continue;
+  for (const target of selection.targets) {
+    const { path, checks } = target;
+    const script = checks.includes('script-policy');
+    const go = checks.includes('gofmt');
+    const size = checks.includes('size');
     const work = workingFile(path);
     const oid = staged.get(path);
     const blob = oid && run('git', ['cat-file', 'blob', oid], process.cwd(), 'buffer');
@@ -104,8 +220,12 @@ function sources(files, changed, staged, base, { checkAllScripts, checkGo }) {
     function check(bytes, index) {
       const count = size && bytes ? lines(bytes.toString()) : 0;
       const name = index ? `Staged ${path}` : path;
-      if (limits.has(path) && count <= 1000) throw new Error(`${name}: remove stale size allowance from scripts/check.mjs`);
-      if (size && count > limit) throw new Error(`${name}: ${count} lines exceeds ${limit}`);
+      if (limits.has(path) && count <= 1000) {
+        throw new Error(`${name}: remove stale size allowance from scripts/check.mjs\nNext: delete the ${path} entry from limits in scripts/check.mjs`);
+      }
+      if (size && count > limit) {
+        throw new Error(`${name}: ${count} lines exceeds ${limit}\nNext: reduce ${path} to ${limit} lines or fewer`);
+      }
       if (script && bytes) scripts.push({ path, bytes, index });
       if (go && bytes) goFiles.push({ path, bytes, index });
     }
@@ -121,7 +241,7 @@ export function checkJS(path, text) {
   require('./script-policy.mjs').checkJS(path, text);
 }
 
-function checkScripts(scripts) {
+function checkScripts(scripts, workers) {
   if (!scripts.length) return;
   if (!existsSync(oxlintBin)) {
     throw new Error(`Missing oxlint binary at ${oxlintBin}. Run npm ci --ignore-scripts from the repository root.`);
@@ -131,7 +251,7 @@ function checkScripts(scripts) {
     if (!targets.length) return;
     if (cwd) writeFileSync(join(cwd, '.oxlintrc.json'), readFileSync(oxlintConfig));
     const config = cwd || sameRoot ? '.oxlintrc.json' : oxlintConfig;
-    run(process.execPath, [oxlintBin, '--deny-warnings', `--threads=${maxWorkers}`, '-c', config, '--', ...targets], cwd);
+    run(process.execPath, [oxlintBin, '--deny-warnings', `--threads=${workers}`, '-c', config, '--', ...targets], cwd, 'utf8', undefined, workers);
   };
   // Node and Oxlint need filenames. Mirror only differing blobs, preserving
   // relative paths for extension handling, lint overrides and diagnostics.
@@ -139,7 +259,11 @@ function checkScripts(scripts) {
   let mirror;
   try {
     for (const { path, bytes, index } of scripts) {
-      checkJS(path, bytes.toString());
+      try {
+        checkJS(path, bytes.toString());
+      } catch (error) {
+        throw new Error(`${error.message}\nNext: fix the script policy violation in ${path}`, { cause: error });
+      }
       if (index) {
         mirror ??= mkdtempDisposableSync(join(tmpdir(), 'arboveil-index-'));
         const target = join(mirror.path, path);
@@ -147,7 +271,7 @@ function checkScripts(scripts) {
         writeFileSync(target, bytes);
         staged.push(path);
       } else work.push(path);
-      if (/\.[cm]?js$/.test(path)) run(process.execPath, ['--check', '--', path], index ? mirror.path : undefined);
+      if (/\.[cm]?js$/.test(path)) run(process.execPath, ['--check', '--', path], index ? mirror.path : undefined, 'utf8', undefined, workers);
     }
     lint(work);
     lint(staged, mirror?.path);
@@ -156,91 +280,102 @@ function checkScripts(scripts) {
   }
 }
 
-function checkGofmt(goFiles) {
+function resolveGofmt(workers) {
+  try {
+    const goroot = run('go', ['env', 'GOROOT'], process.cwd(), 'utf8', undefined, workers).trim();
+    const candidate = join(goroot, 'bin', process.platform === 'win32' ? 'gofmt.exe' : 'gofmt');
+    if (goroot && existsSync(candidate)) return candidate;
+  } catch (error) {
+    throw new Error(`Could not resolve gofmt from selected Go toolchain.\n${error.message}\nNext: install Go matching go.mod`, { cause: error });
+  }
+  return 'gofmt';
+}
+
+function checkGofmt(goFiles, gofmtBin, workers) {
   for (const { path, bytes, index } of goFiles) {
     const label = index ? `Staged ${path}` : path;
     let formatted;
     try {
-      formatted = execFileSync('gofmt', [], {
+      formatted = execFileSync(gofmtBin, [], {
         input: bytes, maxBuffer: 32 * 1024 * 1024,
-        env: workerEnv(), stdio: ['pipe', 'pipe', 'pipe'],
+        env: workerEnv(workers), stdio: ['pipe', 'pipe', 'pipe'],
       });
     } catch (error) {
       const detail = boundOutput((error.stderr?.toString() || error.message).trim());
-      const next = error.code === 'ENOENT' ? 'install Go matching go.mod so gofmt is on PATH' : `fix Go syntax in ${path}`;
+      const next = error.code === 'ENOENT' ? 'install Go matching go.mod so gofmt is available' : `fix Go syntax in ${shellQuote(path)}`;
       throw new Error(`${label}: gofmt failed\n${detail}\nNext: ${next}`, { cause: error });
     }
     if (!bytes.equals(formatted)) {
-      const next = index ? `gofmt -w ${path} and re-stage` : `gofmt -w ${path}`;
+      const quoted = shellQuote(path);
+      const next = index
+        ? `inspect staged bytes with git show ${shellQuote(`:${path}`)}, format and re-stage`
+        : `${shellQuote(gofmtBin)} -w -- ${quoted}`;
       throw new Error(`${label}: gofmt formatting mismatch\nNext: run ${next}`);
     }
   }
 }
 
-function buildPlan({ base, hook, full, changed, files }) {
-  const mode = hook ? 'hook' : full ? 'full' : 'finish';
-  const sortedChanged = [...changed].filter(path => !excluded.test(path)).sort(byPath);
-  const wideTriggers = sortedChanged.filter(path => scriptWideTrigger.test(path));
-  const widened = Boolean(hook && wideTriggers.length);
-  const checkAllScripts = !hook || widened;
-  const changedGo = sortedChanged.filter(path => path.endsWith('.go'));
-  const reasons = [];
-  if (hook && !changed.size) reasons.push('clean tree');
-  if (widened) reasons.push(`widened script checks: ${wideTriggers.join(', ')}`);
-  if (!hook) reasons.push(full ? 'full local check' : 'broad finish check');
-  const scriptPool = checkAllScripts ? new Set([...sortedChanged, ...files]) : new Set(sortedChanged);
-  const targets = [];
-  for (const path of [...new Set([...sortedChanged, ...limits.keys(), ...scriptPool])].sort(byPath)) {
-    if (excluded.test(path)) continue;
-    const checks = [];
-    const targetReasons = [];
-    if ((changed.has(path) || limits.has(path)) && source.test(path) && !sizeExempt.test(path)) {
-      checks.push('size');
-      targetReasons.push(changed.has(path) ? 'changed source' : 'size allowance');
-    }
-    if (jsSource.test(path) && scriptPool.has(path)) {
-      checks.push('script-policy');
-      if (/\.[cm]?js$/.test(path)) checks.push('node-check');
-      checks.push('oxlint');
-      targetReasons.push(changed.has(path) ? 'changed script' : widened ? `widened by ${wideTriggers.join(', ')}` : 'broad script check');
-    }
-    if (hook && path.endsWith('.go') && changed.has(path)) {
-      checks.push('gofmt');
-      targetReasons.push('changed Go source');
-    }
-    if (checks.length) targets.push({ path, checks, reasons: targetReasons });
+function runStaticGuards(cwd, workers, label) {
+  let stdout = '';
+  let exitError;
+  try {
+    stdout = execFileSync('go', ['test', '-json', `-p=${workers}`, '-count=1', '-run', '^TestStaticGuards$', '.'], {
+      cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
+      env: workerEnv(workers), stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (error) {
+    exitError = error;
+    stdout = error.stdout?.toString() || '';
   }
-  const goReasons = [];
-  if (hook) {
-    if (changedGo.length) goReasons.push('changed Go source');
-    else goReasons.push('no Go changes');
-  } else {
-    goReasons.push(full ? 'full local check' : 'broad finish check');
+  let passed = false;
+  let skipped = false;
+  const outputLines = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const event = JSON.parse(line);
+      if (event.Output) outputLines.push(event.Output.trimEnd());
+      if (event.Test === 'TestStaticGuards') {
+        if (event.Action === 'pass') passed = true;
+        if (event.Action === 'skip') skipped = true;
+      }
+    } catch {
+      outputLines.push(line);
+    }
   }
-  return {
-    mode,
-    base,
-    workers: maxWorkers,
-    widened,
-    fallback: !hook,
-    reasons,
-    exclusions: ['.agents/skills/**', '**/testdata/**'],
-    targets,
-    go: {
-      gofmt: hook ? changedGo : [],
-      staticGuards: hook ? changedGo.length > 0 : false,
-      vet: !hook,
-      compile: !hook,
-      packages: hook ? (changedGo.length ? ['.'] : []) : ['./...'],
-      reasons: goReasons,
-    },
-    suites: {
-      proposal: !hook && !(process.env.GITHUB_ACTIONS === 'true' && process.env.ARBOVEIL_CHECK_BASE),
-      verifierTests: !hook,
-      impeccableTest: !hook,
-      siteTests: !hook && (full || (existsSync('site/node_modules') && sortedChanged.some(path => path.startsWith('site/')))),
-    },
-  };
+  if (exitError || !passed || skipped) {
+    const reason = exitError
+      ? boundOutput(outputLines.join('\n') || exitError.stderr?.toString() || exitError.message)
+      : skipped
+        ? 'TestStaticGuards was skipped'
+        : 'TestStaticGuards did not report a pass (empty or filtered selection)';
+    throw new Error(`${label}: TestStaticGuards failed\n${reason}\nNext: fix the violation or remove skip filters and run go test -run '^TestStaticGuards$' .`, exitError ? { cause: exitError } : undefined);
+  }
+}
+
+function checkStaticGuards(goFiles, workers) {
+  runStaticGuards(process.cwd(), workers, 'Working tree');
+  const stagedGo = goFiles.filter(file => file.index);
+  if (!stagedGo.length) return;
+  const mirror = mkdtempDisposableSync(join(tmpdir(), 'arboveil-go-index-'));
+  try {
+    const write = (rel, bytes) => {
+      const target = join(mirror.path, rel);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, bytes);
+    };
+    for (const baseFile of ['go.mod', 'static_guards_test.go', ...unsafeAllowances]) {
+      const stagedMatch = stagedGo.find(file => file.path === baseFile);
+      if (stagedMatch) write(baseFile, stagedMatch.bytes);
+      else if (workingFile(baseFile)) write(baseFile, readFileSync(baseFile));
+    }
+    for (const { path, bytes } of stagedGo) {
+      write(path, bytes);
+    }
+    runStaticGuards(mirror.path, workers, 'Staged snapshot');
+  } finally {
+    mirror.remove();
+  }
 }
 
 function verify({ hook, full, planJson }) {
@@ -248,49 +383,45 @@ function verify({ hook, full, planJson }) {
   if (!['HEAD', 'HEAD^1'].includes(base) && !/^[a-f0-9]{40}$/.test(base)) {
     throw new Error('Expected HEAD, HEAD^1 or a full comparison SHA');
   }
-  const { changed, staged } = changes(base, { enforceTestEdits: !planJson });
-  if (hook && !changed.size) {
-    if (planJson) console.log(JSON.stringify(buildPlan({ base, hook, full, changed, files: [] }), null, 2));
-    return;
-  }
+  const workers = effectiveWorkers();
+  const { changed, staged, testEdits } = changes(base, { enforceTestEdits: !planJson });
   const wideTriggers = [...changed].some(path => !excluded.test(path) && scriptWideTrigger.test(path));
   const checkAllScripts = !hook || wideTriggers;
-  const files = checkAllScripts || planJson
+  const files = checkAllScripts && !(hook && !changed.size)
     ? paths('ls-files', '-co', '--exclude-standard', '-z').filter(path => !excluded.test(path))
     : [];
+  const selection = select({ base, hook, full, changed, staged, files, testEdits, workers });
   if (planJson) {
-    console.log(JSON.stringify(buildPlan({ base, hook, full, changed, files }), null, 2));
+    const { cleanHook: _c, checkAllScripts: _a, ...publicPlan } = selection;
+    console.log(JSON.stringify(publicPlan, null, 2));
     return;
   }
-  // Actions checks a synthetic merge or a push batch here. The draft job
-  // validates the actual PR head or each first-parent integration instead.
-  if (!hook && !(process.env.GITHUB_ACTIONS === 'true' && process.env.ARBOVEIL_CHECK_BASE)) {
-    run(process.execPath, ['scripts/proposal.mjs']);
-  }
-  const hasGoChanges = [...changed].some(path => !excluded.test(path) && path.endsWith('.go'));
-  const { scripts, goFiles } = sources(files, changed, staged, base, { checkAllScripts, checkGo: Boolean(hook && hasGoChanges) });
-  checkScripts(scripts);
+  if (selection.cleanHook) return;
+  if (selection.suites.proposal) run(process.execPath, ['scripts/proposal.mjs']);
+  const { scripts, goFiles } = collectSources(selection, changed, staged, base);
+  checkScripts(scripts, workers);
   if (hook) {
-    if (hasGoChanges) {
-      checkGofmt(goFiles);
-      run('go', ['test', `-p=${maxWorkers}`, '-count=1', '-run', '^TestStaticGuards$', '.']);
+    if (selection.go.staticGuards) {
+      const gofmtBin = goFiles.length ? resolveGofmt(workers) : null;
+      if (goFiles.length) checkGofmt(goFiles, gofmtBin, workers);
+      checkStaticGuards(goFiles, workers);
     }
     return;
   }
-  run('go', ['vet', './...']);
-  run('go', ['test', `-p=${maxWorkers}`, '-run=^$', './...']);
-  const tests = full ? ['-p=1', '-count=1'] : [`-p=${maxWorkers}`, '-count=1', '-skip', 'E2E|WarmCommands|LoopbackOverhead'];
-  process.stdout.write(run('go', ['test', ...tests, './...']));
+  run('go', ['vet', './...'], process.cwd(), 'utf8', undefined, workers);
+  run('go', ['test', `-p=${workers}`, '-run=^$', './...'], process.cwd(), 'utf8', undefined, workers);
+  const tests = full ? ['-p=1', '-count=1'] : [`-p=${workers}`, '-count=1', '-skip', 'E2E|WarmCommands|LoopbackOverhead'];
+  process.stdout.write(run('go', ['test', ...tests, './...'], process.cwd(), 'utf8', undefined, full ? 1 : workers));
   const verifierTests = readdirSync('scripts').filter(name => name.endsWith('.test.mjs')).map(name => join('scripts', name));
-  process.stdout.write(run(process.execPath, ['--test', `--test-concurrency=${maxWorkers}`, ...verifierTests]));
+  process.stdout.write(run(process.execPath, ['--test', `--test-concurrency=${workers}`, ...verifierTests], process.cwd(), 'utf8', undefined, workers));
   // Only the launcher probe needs POSIX sh and a POSIX working directory.
   const platformArgs = process.platform === 'win32' ? ['--test-skip-pattern=^Impeccable CLI forwards literal targets'] : [];
-  process.stdout.write(run(process.execPath, ['--test', `--test-concurrency=${maxWorkers}`, ...platformArgs, '.agents/checks/impeccable.test.mjs']));
-  if (full || (existsSync('site/node_modules') && [...changed].some(path => path.startsWith('site/')))) {
+  process.stdout.write(run(process.execPath, ['--test', `--test-concurrency=${workers}`, ...platformArgs, '.agents/checks/impeccable.test.mjs'], process.cwd(), 'utf8', undefined, workers));
+  if (selection.suites.siteTests) {
     if (!existsSync('site/node_modules')) throw new Error('Run npm ci --prefix site before --full');
     const tests = readdirSync('site', { withFileTypes: true }).filter(dir => dir.isDirectory() && dir.name !== 'node_modules')
       .flatMap(dir => readdirSync(join('site', dir.name)).filter(file => file.endsWith('.test.mjs')).map(file => join(dir.name, file)));
-    process.stdout.write(run(process.execPath, ['--test', '--test-concurrency=1', ...tests], 'site'));
+    process.stdout.write(run(process.execPath, ['--test', '--test-concurrency=1', ...tests], 'site', 'utf8', undefined, 1));
   }
 }
 
@@ -312,21 +443,25 @@ export function main(args) {
         !(rest.length === 2 && ['claude', 'codex', 'antigravity'].includes(hook))) {
       throw new Error('Usage: node scripts/check.mjs [--full | --hook claude|codex|antigravity] [--plan=json]');
     }
-    if (hook) {
+    if (hook && !planJson) {
       event = JSON.parse(read(0));
       tool = event.toolCall?.name ?? event.tool_name;
       if (skip(event, tool)) return;
     }
-    process.chdir(event.cwd ? run('git', ['rev-parse', '--show-toplevel'], event.cwd).trimEnd() : root);
+    const targetDir = event.cwd ? run('git', ['rev-parse', '--show-toplevel'], event.cwd).trimEnd()
+      : planJson ? run('git', ['rev-parse', '--show-toplevel'], process.cwd()).trimEnd()
+      : root;
+    process.chdir(targetDir);
     verify({ hook, full: rest[0] === '--full', planJson });
   } catch (error) {
-    const reason = boundOutput(`Verification failed: ${error.message}`);
+    const reason = `Verification failed: ${error.message}`;
+    const bounded = reason.length > maxFailureChars + 64 ? boundOutput(reason) : reason;
     if (hook !== 'antigravity' || planJson) {
-      console.error(reason);
+      console.error(bounded);
       process.exitCode = 2;
-    } else if (event?.hookEventName === 'Stop') response = { decision: 'continue', reason };
-    else if (['write_file', 'edit_file'].includes(tool)) response = { overwriteResult: reason };
-    else console.error(reason);
+    } else if (event?.hookEventName === 'Stop') response = { decision: 'continue', reason: bounded };
+    else if (['write_file', 'edit_file'].includes(tool)) response = { overwriteResult: bounded };
+    else console.error(bounded);
   } finally {
     if (hook === 'antigravity' && !planJson) console.log(JSON.stringify(response));
   }
