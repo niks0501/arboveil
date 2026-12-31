@@ -308,7 +308,7 @@ test('Go hook checks both snapshots as data with strict GOROOT gofmt, worker cap
   const initMarker = join(obs.dir, 'init-ran');
   writeFileSync(path(sampleFile), 'package sample\n\nfunc add(a, b int) int { return a + b }\n');
   git('add', sampleFile);
-  writeFileSync(path('staged_root.go'), `package arboveil\n\nimport "os"\n\nfunc init() { _ = os.WriteFile(${JSON.stringify(initMarker)}, []byte("ran"), 0o644) }\n\nfunc bad() { panic("boom") }\n`);
+  writeFileSync(path('staged_root.go'), `package arboveil\n\nimport "os"\n\nfunc init() {\n\t_ = os.WriteFile(${JSON.stringify(initMarker)}, []byte("ran"), 0o644)\n}\n\nfunc bad() { panic("boom") }\n`);
   git('add', 'staged_root.go');
   rmSync(path('staged_root.go'));
   const stagedGuardFail = hook('codex', undefined, obs.obsEnv());
@@ -320,7 +320,7 @@ test('Go hook checks both snapshots as data with strict GOROOT gofmt, worker cap
 
   const guardMarker = join(obs.dir, 'guard-init-ran');
   const workingGuard = readFileSync(path('static_guards_test.go'), 'utf8');
-  writeFileSync(path('static_guards_test.go'), `package arboveil_test\n\nimport "os"\n\n//nolint:errcheck\nfunc init() { _ = os.WriteFile(${JSON.stringify(guardMarker)}, []byte("ran"), 0o644) }\n`);
+  writeFileSync(path('static_guards_test.go'), `package arboveil_test\n\nimport "os"\n\n//nolint:errcheck\nfunc init() {\n\t_ = os.WriteFile(${JSON.stringify(guardMarker)}, []byte("ran"), 0o644)\n}\n`);
   git('add', 'static_guards_test.go');
   writeFileSync(path('static_guards_test.go'), workingGuard);
   const stagedGuardExec = hook('codex', undefined, obs.obsEnv('', { ALLOW_TEST_EDITS: '1' }));
