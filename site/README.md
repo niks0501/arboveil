@@ -30,7 +30,7 @@ Run `node installers/native.mjs` on a matching host. The isolated probe caches a
 
 ## Dependency advisories
 
-Reviewed on 2026-12-25: `npm audit` reports 11 packages (8 high, 3 moderate), none reachable by a site visitor or by outside input. These packages run only while the site is built and checked, on files from this repository and pages built from them. The published site is static files.
+Reviewed on 2026-12-25 and re-reviewed on 2026-12-31 after updating Astro to 7.5.5, marked to 18.4.5 and Ajv to 8.21.0: `npm audit` reports the same 11 packages (8 high, 3 moderate), none reachable by a site visitor or by outside input. These packages run only while the site is built and checked, on files from this repository and pages built from them. The published site is static files.
 
 | Advisory | Severity | Why it is not reachable |
 | --- | --- | --- |

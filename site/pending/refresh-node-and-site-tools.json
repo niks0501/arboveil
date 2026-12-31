@@ -1,0 +1,21 @@
+{
+  "id": "refresh-node-and-site-tools",
+  "category": "Maintenance",
+  "title": "Refresh pinned Node 24 workflow runtimes and site build tools",
+  "impact": "Five workflow jobs now pin Node 24.24.0, the direct-install setup-node comment matches its v7.2.0 SHA, and the site manifest and lock update Astro to 7.5.5, marked to 18.4.5 and Ajv to 8.21.0 without major transitive upgrades. Supported minimums, Node 22 publishing, launcher floors, CI contracts and CLI behavior are unchanged.",
+  "example": "Run npm ci --ignore-scripts, npm test and npm run build in site/ with Node 24.16 or newer.",
+  "guide": "guides/",
+  "review": {
+    "limits": "Re-reviewed npm audit on 2026-12-31: the same 11 build-only advisories (8 high, 3 moderate) remain in parse5, domutils and css-what.",
+    "guideExemption": "Only workflow runtime pins, site build dependencies and the internal site maintainer README change; no published guide prose or CLI contract changes."
+  },
+  "paths": [
+    ".github/workflows/direct-install.yml",
+    ".github/workflows/docs-draft.yml",
+    ".github/workflows/docs-pages.yml",
+    ".github/workflows/release.yml",
+    "site/README.md",
+    "site/package-lock.json",
+    "site/package.json"
+  ]
+}
