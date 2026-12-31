@@ -1,5 +1,6 @@
 import { parseAstroSync } from '@astrojs/compiler-binding';
 import { parseSync } from 'oxc-parser';
+import { checkTestQuality } from './test-quality.mjs';
 
 // Each exception covers one try block containing only the named storage operation.
 const storage = new Map([
@@ -60,6 +61,7 @@ function checkTree(path, text, program, comments, offset = 0) {
     }
   }
   visit(program);
+  if (offset === 0) checkTestQuality(path, text, program);
 }
 
 export function checkJS(path, text) {

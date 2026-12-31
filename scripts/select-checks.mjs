@@ -5,7 +5,7 @@ export const defaultSkipPattern = 'E2E|WarmCommands|LoopbackOverhead';
 
 const byPath = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const pendingNotePattern = /^site\/pending\/[^/]+\.json$/;
-const broadTriggerPattern = /^(?:go\.(?:mod|sum|work|work\.sum)|package(?:-lock)?\.json|\.oxlintrc\.json|\.gitignore|\.github\/|AGENTS\.md$|CLAUDE\.md$|scripts\/(?:check|select-checks|script-policy|proposal)\.mjs$)/;
+const broadTriggerPattern = /^(?:go\.(?:mod|sum|work|work\.sum)|package(?:-lock)?\.json|\.oxlintrc\.json|\.gitignore|\.github\/|AGENTS\.md$|CLAUDE\.md$|scripts\/(?:check|select-checks|script-policy|test-quality|proposal)\.mjs$)/;
 const verifierInputPattern = /^(?:scripts\/|\.agents\/hooks\.json$|\.claude\/|\.codex\/|\.gemini\/|site\/history\/pending\.mjs$|site\/automation\/(?:content|github)\.mjs$|site\/automation\/review\.json$)/;
 const impeccableInputPattern = /^\.agents\/(?:checks|skills\/impeccable)\//;
 const siteSharedInputPattern = /^(?:site\/|DESIGN\.md$|\.agents\/skills\/|docs\/(?:integrations|schemas|packaging)\/)|\.(?:md|css)$/i;
