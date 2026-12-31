@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -75,7 +75,7 @@ test('Go hook rejects staged test-quality violations without modifying working f
       writeFileSync(join(dir, sup), execFileSync('git', ['show', `HEAD:${sup}`], { encoding: 'utf8' }));
     }
     writeFileSync(join(dir, 'static_guards_test.go'), execFileSync('git', ['show', 'HEAD:static_guards_test.go'], { encoding: 'utf8' }));
-    writeFileSync(join(dir, 'test_quality_guards_test.go'), execFileSync('cat', ['test_quality_guards_test.go'], { encoding: 'utf8' }));
+    writeFileSync(join(dir, 'test_quality_guards_test.go'), readFileSync('test_quality_guards_test.go', 'utf8'));
     const cleanGo = [
       'package pkg',
       '',
@@ -116,9 +116,12 @@ test('Go hook rejects staged test-quality violations without modifying working f
     const checkScript = join(process.cwd(), 'scripts/check.mjs');
     const hookInput = JSON.stringify({ cwd: dir, tool_name: 'Write', tool_input: { file_path: join(dir, 'internal/pkg/db_test.go') } });
 
+    const childEnv = { ...process.env, ALLOW_TEST_EDITS: '1', ARBOVEIL_CHECK_BASE: 'HEAD' };
+    delete childEnv.GITHUB_ACTIONS;
+
     // Clean baseline passes.
     execFileSync(process.execPath, [checkScript, '--hook', 'codex'], {
-      cwd: dir, input: hookInput, encoding: 'utf8', env: { ...process.env, ALLOW_TEST_EDITS: '1' },
+      cwd: dir, input: hookInput, encoding: 'utf8', env: childEnv,
     });
 
     // Stage a discarded SQL Exec error while working tree stays clean.
@@ -129,7 +132,7 @@ test('Go hook rejects staged test-quality violations without modifying working f
     assert.throws(() => {
       execFileSync(process.execPath, [checkScript, '--hook', 'codex'], {
         cwd: dir, input: hookInput, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'],
-        env: { ...process.env, ALLOW_TEST_EDITS: '1' },
+        env: childEnv,
       });
     }, /Staged snapshot: TestTestQualityGuards failed/);
   } finally {
