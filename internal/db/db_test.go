@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -44,41 +45,87 @@ func TestSQLiteOnlineBackupUnderActiveWALWritesAndReset(t *testing.T) {
 
 	// Start concurrent WAL writes on the golden DB while cloning both worktrees.
 	stopWriter := make(chan struct{})
+	progressCh := make(chan int64, 1)
+	writerErr := make(chan error, 1)
+	var liveWrites atomic.Int64
 	var wg sync.WaitGroup
+	var stopOnce sync.Once
+	stop := func() {
+		stopOnce.Do(func() { close(stopWriter) })
+		wg.Wait()
+	}
+	defer stop()
+
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		i := 0
-		for {
+		defer close(writerErr)
+		for i := int64(1); ; i++ {
 			select {
 			case <-stopWriter:
 				return
 			default:
-				i++
-				_, _ = goldenDB.Exec(`INSERT INTO items (name) VALUES (?)`, fmt.Sprintf("live-wal-%d", i))
-				time.Sleep(2 * time.Millisecond)
+			}
+			if _, err := goldenDB.Exec(`INSERT INTO items (name) VALUES (?)`, fmt.Sprintf("live-wal-%d", i)); err != nil {
+				writerErr <- err
+				return
+			}
+			liveWrites.Store(i)
+			select {
+			case progressCh <- i:
+			default:
 			}
 		}
 	}()
+
+	waitForWrite := func(step string, after int64) {
+		timer := time.NewTimer(5 * time.Second)
+		defer timer.Stop()
+		for liveWrites.Load() <= after {
+			select {
+			case err, ok := <-writerErr:
+				if ok && err != nil {
+					t.Fatalf("concurrent WAL writer failed %s: %v", step, err)
+				}
+				t.Fatalf("concurrent WAL writer exited without progress %s (writes=%d)", step, liveWrites.Load())
+			case n := <-progressCh:
+				if n > after {
+					return
+				}
+			case <-timer.C:
+				t.Fatalf("timed out waiting for WAL write progress %s (writes=%d)", step, liveWrites.Load())
+			}
+		}
+	}
+
+	waitForWrite("before backup", 0)
+	writesBeforeProvision := liveWrites.Load()
 
 	ctx := context.Background()
 	cfg := config.DatabaseConfig{Mode: "sqlite-backup", EnvKey: "DB_DATABASE", GoldenPath: "database.sqlite"}
 
 	res1, err := Provision(ctx, Options{MainRepoRoot: mainDir, WorktreeRoot: wt1, Project: "demo", Slug: "wt-alpha", Config: cfg}, false)
 	if err != nil {
-		close(stopWriter)
-		wg.Wait()
 		t.Fatalf("Provision wt1 failed: %v", err)
 	}
 	res2, err := Provision(ctx, Options{MainRepoRoot: mainDir, WorktreeRoot: wt2, Project: "demo", Slug: "wt-beta", Config: cfg}, false)
 	if err != nil {
-		close(stopWriter)
-		wg.Wait()
 		t.Fatalf("Provision wt2 failed: %v", err)
 	}
 
-	close(stopWriter)
-	wg.Wait()
+	waitForWrite("during backup exercise", writesBeforeProvision)
+	stop()
+	if err := <-writerErr; err != nil {
+		t.Fatalf("concurrent WAL writer failed: %v", err)
+	}
+	totalLiveWrites := liveWrites.Load()
+	var persistedLive int64
+	if err := goldenDB.QueryRow(`SELECT COUNT(*) FROM items WHERE name LIKE 'live-wal-%'`).Scan(&persistedLive); err != nil {
+		t.Fatalf("count live WAL writes in golden DB: %v", err)
+	}
+	if persistedLive != totalLiveWrites || persistedLive <= writesBeforeProvision {
+		t.Fatalf("expected persisted live WAL writes to match progress: persisted=%d total=%d before=%d", persistedLive, totalLiveWrites, writesBeforeProvision)
+	}
 
 	// Both clones and golden must pass PRAGMA integrity_check = ok.
 	for name, p := range map[string]string{"golden": goldenPath, "wt1": res1.DBPath, "wt2": res2.DBPath} {
