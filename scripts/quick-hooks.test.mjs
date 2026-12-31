@@ -337,6 +337,10 @@ test('Go hook checks both snapshots as data with strict GOROOT gofmt, worker cap
   assert.match(stagedDeleteFail.stderr, /stale unsafe allowance: internal\/supervisor\/job_windows\.go/);
   git('add', 'internal/supervisor/job_windows.go');
 
+  writeFileSync(path(sampleFile), 'package sample\r\n\r\nfunc add(a, b int) int { return a + b }\r\n');
+  assert.equal(hook('codex', undefined, obs.obsEnv()).status, 0);
+  writeFileSync(path(sampleFile), 'package sample\n\nfunc add(a, b int) int { return a + b }\n');
+
   const skippedGuard = hook('codex', undefined, obs.obsEnv('', { GOFLAGS: '-skip=TestStaticGuards' }));
   assert.equal(skippedGuard.status, 2);
   assert.match(skippedGuard.stderr, /TestStaticGuards (?:was skipped|did not report a pass)/);

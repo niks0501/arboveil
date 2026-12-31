@@ -328,7 +328,9 @@ function checkGofmt(goFiles, gofmtBin, workers) {
       const next = error.code === 'ENOENT' ? 'install Go matching go.mod so gofmt is available' : `fix Go syntax in ${shellQuote(path)}`;
       throw new Error(`${label}: gofmt failed\n${detail}\nNext: ${next}`, { cause: error });
     }
-    if (!bytes.equals(formatted)) {
+    // Compare with LF line endings so Windows CRLF checkouts are not flagged as gofmt drift.
+    const normalized = Buffer.from(bytes.toString('utf8').replaceAll('\r\n', '\n'));
+    if (!normalized.equals(formatted)) {
       const quoted = shellQuote(path);
       const next = index
         ? `inspect staged bytes with git show ${shellQuote(`:${path}`)}, format and re-stage`
