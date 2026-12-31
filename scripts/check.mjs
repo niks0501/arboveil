@@ -23,6 +23,7 @@ const lines = text => text ? text.split('\n').length - Number(text.endsWith('\n'
 const read = path => readFileSync(path, 'utf8');
 const byPath = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const shellQuote = value => `'${value.replaceAll("'", "'\\''")}'`;
+const quoteArg = value => /^[A-Za-z0-9._/:=,@+-]+$/.test(value) ? value : shellQuote(value);
 
 function effectiveWorkers() {
   const configured = Number(process.env.GOMAXPROCS);
@@ -60,10 +61,9 @@ function extractFailureLines(text) {
 
 function safeRerun(command, args, full = false) {
   if (command === 'go') {
-    const cmd = ['go', ...args].join(' ');
+    const cmd = ['go', ...args.map(quoteArg)].join(' ');
     if (cmd.length <= 120) return cmd;
-    const pkg = args.at(-1);
-    return `go ${args[0]} ${pkg}`;
+    return `go ${args[0]} ${quoteArg(args.at(-1))}`;
   }
   if (command === process.execPath && args.some(arg => arg.includes('oxlint'))) return 'npm run lint';
   return full ? 'node scripts/check.mjs --full' : 'node scripts/check.mjs';

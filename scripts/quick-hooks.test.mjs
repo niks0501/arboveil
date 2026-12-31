@@ -228,7 +228,7 @@ test('long package test failures keep explicit failure records and package rerun
   assert.equal(finishFail.status, 2);
   assert.match(finishFail.stderr, /--- FAIL: TestNeedleFailure/);
   assert.match(finishFail.stderr, /needle_test\.go:42: expected ok, got boom/);
-  assert.match(finishFail.stderr, /Next: run go test .*\.\/\.\.\./);
+  assert.match(finishFail.stderr, /Next: run go test -p=\d+ -count=1 -skip 'E2E\|WarmCommands\|LoopbackOverhead' \.\/\.\.\./);
   assert.ok(finishFail.stderr.length <= 4100, `expected bounded stderr, got ${finishFail.stderr.length} chars`);
   assert.match(finishFail.stderr, /chars truncated/);
 
@@ -254,6 +254,15 @@ test('finish and full modes execute real broad Go and Node stages with enforced 
   assert.ok(finishCalls.some(c => c.args.includes('--test-concurrency=1') && c.args.includes('.agents/checks/impeccable.test.mjs')));
 
   obs.clearLog();
+  const cappedFinish = runCheck([], { extraEnv: obs.obsEnv('broad-mock', { GITHUB_ACTIONS: 'true', GOMAXPROCS: '8', GOFLAGS: '-p=8' }) });
+  assert.equal(cappedFinish.status, 0, cappedFinish.stderr);
+  const cappedCalls = obs.readLog();
+  assert.ok(cappedCalls.some(c => c.command === 'go' && c.gomaxprocs === '2' && c.goflags === '' && c.args.join(' ') === 'test -p=2 -count=1 -skip E2E|WarmCommands|LoopbackOverhead ./...'));
+  assert.ok(cappedCalls.some(c => c.args.includes('--test-concurrency=2') && c.args.some(a => a.includes('extra.test.mjs'))));
+  assert.ok(cappedCalls.some(c => c.args.includes('--test-concurrency=2') && c.args.includes('.agents/checks/impeccable.test.mjs')));
+  assert.ok(cappedCalls.some(c => c.args.some(a => String(a).includes('oxlint')) && c.args.includes('--threads=2')));
+
+  obs.clearLog();
   const full = runCheck(['--full'], { extraEnv: obs.obsEnv('broad-mock', { GITHUB_ACTIONS: 'true', GOMAXPROCS: '2' }) });
   assert.match(full.stderr, /npm ci --prefix site/);
   const fullCalls = obs.readLog();
@@ -276,10 +285,11 @@ test('Go hook checks both snapshots as data with strict GOROOT gofmt, worker cap
   const unformatted = 'package sample\nfunc   add(a,b int)int{return a+b}\n';
   writeFileSync(path(sampleFile), unformatted);
 
+  obs.clearLog();
   const missingGofmt = hook('codex', undefined, obs.obsEnv('empty-goroot', { TEST_EMPTY_GOROOT: emptyGoroot }));
   assert.equal(missingGofmt.status, 2);
   assert.match(missingGofmt.stderr, /is missing .*gofmt/);
-  assert.doesNotMatch(missingGofmt.stderr, /wrong path gofmt used/);
+  assert.equal(obs.readLog().some(call => /gofmt(?:\.exe)?$/.test(call.command)), false);
 
   const workFail = hook('codex', undefined, obs.obsEnv('fake-path-gofmt'));
   assert.equal(workFail.status, 2);
@@ -310,11 +320,13 @@ test('Go hook checks both snapshots as data with strict GOROOT gofmt, worker cap
 
   const guardMarker = join(obs.dir, 'guard-init-ran');
   const workingGuard = readFileSync(path('static_guards_test.go'), 'utf8');
-  writeFileSync(path('static_guards_test.go'), `package arboveil_test\n\nimport "os"\n\nfunc init() { _ = os.WriteFile(${JSON.stringify(guardMarker)}, []byte("ran"), 0o644) }\n`);
+  writeFileSync(path('static_guards_test.go'), `package arboveil_test\n\nimport "os"\n\n//nolint:errcheck\nfunc init() { _ = os.WriteFile(${JSON.stringify(guardMarker)}, []byte("ran"), 0o644) }\n`);
   git('add', 'static_guards_test.go');
   writeFileSync(path('static_guards_test.go'), workingGuard);
   const stagedGuardExec = hook('codex', undefined, obs.obsEnv('', { ALLOW_TEST_EDITS: '1' }));
-  assert.equal(stagedGuardExec.status, 0, stagedGuardExec.stderr);
+  assert.equal(stagedGuardExec.status, 2);
+  assert.match(stagedGuardExec.stderr, /Staged snapshot: TestStaticGuards failed/);
+  assert.match(stagedGuardExec.stderr, /nolint/);
   assert.equal(existsSync(guardMarker), false);
   git('add', 'static_guards_test.go');
 
