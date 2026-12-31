@@ -572,13 +572,25 @@ func TestE2E_MainCheckoutNonDestructiveAndExecSingleJSON(t *testing.T) {
 	mustWriteFile(t, filepath.Join(repoDir, "node_modules", "pkg", "index.js"), "module.exports = 1;\n")
 	mustWriteFile(t, filepath.Join(repoDir, "package-lock.json"), `{"lockfileVersion":3}`)
 	goldenPath := filepath.Join(repoDir, "database", "golden.sqlite")
-	_ = os.MkdirAll(filepath.Dir(goldenPath), 0o755)
+	if err := os.MkdirAll(filepath.Dir(goldenPath), 0o755); err != nil {
+		t.Fatalf("create golden DB directory: %v", err)
+	}
 	gdb, err := sql.Open("sqlite", fmt.Sprintf("file:%s", filepath.ToSlash(goldenPath)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = gdb.Exec(`CREATE TABLE t (id INTEGER PRIMARY KEY); INSERT INTO t VALUES (1);`)
-	_ = gdb.Close()
+	if _, err := gdb.Exec(`CREATE TABLE t (id INTEGER PRIMARY KEY); INSERT INTO t VALUES (1);`); err != nil {
+		_ = gdb.Close()
+		t.Fatalf("seed golden DB: %v", err)
+	}
+	var seedID int
+	if err := gdb.QueryRow(`SELECT id FROM t WHERE id = 1`).Scan(&seedID); err != nil || seedID != 1 {
+		_ = gdb.Close()
+		t.Fatalf("verify seeded row in golden DB: id=%d err=%v", seedID, err)
+	}
+	if err := gdb.Close(); err != nil {
+		t.Fatalf("close golden DB: %v", err)
+	}
 	origDBBytes, err := os.ReadFile(goldenPath)
 	if err != nil {
 		t.Fatal(err)

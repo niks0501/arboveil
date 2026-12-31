@@ -1,0 +1,16 @@
+{
+  "id": "sqlite-fixture-checks",
+  "category": "Testing",
+  "title": "Verify SQLite test fixture setup and live WAL write progress",
+  "impact": "The main-checkout non-destructive test now checks directory creation, SQLite seeding, seeded-row presence, and close errors before taking its byte snapshot. The SQLite online backup test now coordinates with real background WAL writes, reports writer errors on the parent test goroutine, bounds waits, joins the writer on every exit path, and verifies persisted progress while keeping all existing assertions.",
+  "example": "CGO_ENABLED=0 go test -count=1 -run '^TestSQLiteOnlineBackupUnderActiveWALWritesAndReset$' ./internal/db",
+  "guide": "",
+  "review": {
+    "limits": "Only the two named SQLite test functions change; no production code or other tests are modified.",
+    "guideExemption": "Only test fixtures and assertions change. Runtime behavior, CLI commands, and user guides are unchanged."
+  },
+  "paths": [
+    "internal/cli/e2e_test.go",
+    "internal/db/db_test.go"
+  ]
+}
