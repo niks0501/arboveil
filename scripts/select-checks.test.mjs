@@ -188,8 +188,10 @@ test('selection output is deterministic and sorted across repeated calls', () =>
 
 test('real repository plan=json validates redaction fan-out and historical commit replay', { skip: !hasGo }, () => {
   const runPlan = (cwd, extraEnv = {}) => {
+    const env = { ...process.env, ...extraEnv };
+    if (!('GITHUB_ACTIONS' in extraEnv)) delete env.GITHUB_ACTIONS;
     const res = spawnSync(process.execPath, [checkScript, '--plan=json'], {
-      cwd, encoding: 'utf8', env: { ...process.env, ...extraEnv },
+      cwd, encoding: 'utf8', env,
     });
     assert.equal(res.status, 0, res.stderr);
     return JSON.parse(res.stdout);
