@@ -1,0 +1,13 @@
+{
+  "id": "quick-hooks",
+  "category": "Testing",
+  "title": "Bound edit hooks to changed scripts, check-only gofmt, and static guards",
+  "impact": "Edit hooks check only applicable changed scripts (widening on policy, config, or parser changes), run check-only gofmt and TestStaticGuards on Go edits, cap local workers at 2, bound failure output, and support --plan=json without changing finish, --full, or CI.",
+  "example": "Run node scripts/check.mjs --plan=json --hook codex to inspect the deterministic hook plan.",
+  "guide": "agents/",
+  "review": {
+    "limits": "Full vet, compilation, and package suites still run at finish and in CI rather than on every edit.",
+    "guideExemption": "Only contributor hook verification changes, not the installed commands."
+  },
+  "paths": ["scripts/check.mjs", "scripts/quick-hooks.test.mjs"]
+}
