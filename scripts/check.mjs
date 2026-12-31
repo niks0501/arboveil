@@ -141,26 +141,14 @@ function hasSnapshot(path, staged) {
   return isWorkingRegularFile(path) || Boolean(staged.get(path));
 }
 
-function select({ base, hook, full, changed, staged, files, testEdits, workers }) {
-  const mode = hook ? 'hook' : full ? 'full' : 'finish';
+function buildTargets({ changed, staged, files, hook, widened, wideTriggers }) {
   const sortedRawChanged = [...changed].sort(byPath);
   const sortedChanged = sortedRawChanged.filter(path => !excluded.test(path));
   const cleanHook = Boolean(hook && !changed.size);
-  const wideTriggers = sortedChanged.filter(path => scriptWideTrigger.test(path));
-  const widened = Boolean(hook && wideTriggers.length);
   const checkAllScripts = !hook || widened;
   const scriptPool = checkAllScripts ? new Set([...sortedChanged, ...files]) : new Set(sortedChanged);
-  const hasGoChanges = Boolean(hook && sortedChanged.some(path => path.endsWith('.go')));
   const gofmtTargets = [];
   const targets = [];
-  const reasons = [];
-  if (cleanHook) reasons.push('clean tree');
-  if (widened) reasons.push(`widened script checks: ${wideTriggers.join(', ')}`);
-  if (!hook) reasons.push(full ? 'full local check' : 'broad finish check');
-  if (testEdits.length && process.env.ALLOW_TEST_EDITS !== '1') {
-    reasons.push(`blocked existing test edits: ${testEdits.join(', ')}`);
-  }
-
   const candidatePaths = cleanHook ? [] : [...new Set([...sortedChanged, ...limits.keys(), ...scriptPool])].sort(byPath);
   for (const path of candidatePaths) {
     if (excluded.test(path)) continue;
@@ -188,20 +176,27 @@ function select({ base, hook, full, changed, staged, files, testEdits, workers }
     }
     if (checks.length) targets.push({ path, checks, reasons: targetReasons });
   }
+  return { targets, gofmtTargets, sortedRawChanged, sortedChanged, cleanHook, checkAllScripts };
+}
 
-  const goReasons = [];
-  if (hook) {
-    goReasons.push(hasGoChanges ? 'changed Go source' : 'no Go changes');
-  } else {
-    goReasons.push(full ? 'full local check' : 'broad finish check');
+function select({ base, hook, full, changed, staged, files, testEdits, workers }) {
+  const sortedChanged = [...changed].filter(path => !excluded.test(path)).sort(byPath);
+  const wideTriggers = sortedChanged.filter(path => scriptWideTrigger.test(path));
+  const widened = Boolean(hook && wideTriggers.length);
+  const hasGoChanges = Boolean(hook && sortedChanged.some(path => path.endsWith('.go')));
+  const { targets, gofmtTargets, cleanHook, checkAllScripts } = buildTargets({ changed, staged, files, hook, widened, wideTriggers });
+  const reasons = [];
+  if (cleanHook) reasons.push('clean tree');
+  if (widened) reasons.push(`widened script checks: ${wideTriggers.join(', ')}`);
+  if (testEdits.length && process.env.ALLOW_TEST_EDITS !== '1') {
+    reasons.push(`blocked existing test edits: ${testEdits.join(', ')}`);
   }
-  const siteTests = !hook && (full || (existsSync('site/node_modules') && sortedRawChanged.some(path => path.startsWith('site/'))));
   return {
-    mode,
+    mode: full ? 'full' : 'hook',
     base,
     workers,
     widened,
-    fallback: !hook,
+    fallback: false,
     cleanHook,
     checkAllScripts,
     testEdits,
@@ -211,16 +206,16 @@ function select({ base, hook, full, changed, staged, files, testEdits, workers }
     go: {
       gofmt: gofmtTargets,
       staticGuards: hasGoChanges,
-      vet: !hook,
-      compile: !hook,
-      packages: hook ? (hasGoChanges ? ['.'] : []) : ['./...'],
-      reasons: goReasons,
+      vet: false,
+      compile: false,
+      packages: hasGoChanges ? ['.'] : [],
+      reasons: [hasGoChanges ? 'changed Go source' : 'no Go changes'],
     },
     suites: {
-      proposal: !hook && !(process.env.GITHUB_ACTIONS === 'true' && process.env.ARBOVEIL_CHECK_BASE),
-      verifierTests: !hook,
-      impeccableTest: !hook,
-      siteTests,
+      proposal: false,
+      verifierTests: false,
+      impeccableTest: false,
+      siteTests: false,
     },
   };
 }
@@ -414,7 +409,7 @@ function checkStaticGuards(staged, workers) {
   }
 }
 
-function verify({ hook, full, planJson }) {
+async function verify({ hook, full, broad, planJson }) {
   const base = process.env.ARBOVEIL_CHECK_BASE || 'HEAD';
   if (!['HEAD', 'HEAD^1'].includes(base) && !/^[a-f0-9]{40}$/.test(base)) {
     throw new Error('Expected HEAD, HEAD^1 or a full comparison SHA');
@@ -426,7 +421,42 @@ function verify({ hook, full, planJson }) {
   const files = checkAllScripts && !(hook && !changed.size)
     ? paths('ls-files', '-co', '--exclude-standard', '-z').filter(path => !excluded.test(path))
     : [];
-  const selection = select({ base, hook, full, changed, staged, files, testEdits, workers });
+  let selection;
+  if (hook) {
+    selection = select({ base, hook, full, changed, staged, files, testEdits, workers });
+  } else {
+    const { collectFinishSelection, loadGoGraph, selectFinishPlan } = await import('./select-checks.mjs');
+    const finishInfo = collectFinishSelection({
+      git,
+      readBlob: oid => run('git', ['cat-file', 'blob', oid], process.cwd(), 'buffer'),
+      env: process.env,
+      changed,
+      staged,
+      isWorkingRegularFile,
+      readFile: workingFile,
+    });
+    const needsGraph = !full && !broad && process.env.GITHUB_ACTIONS !== 'true' && finishInfo.selectionAvailable &&
+      finishInfo.selectionPaths.some(p => p.endsWith('.go') || p.startsWith('docs/schemas/') || p === 'site/package-lock.json' ||
+        p.startsWith('docs/packaging/') || p.startsWith('npm/') || p === 'internal/onboarding/SKILL.md' ||
+        p === 'internal/proxy/fleet.html' || p.startsWith('cmd/arboveil/') || p === 'README.md' ||
+        (p.startsWith('internal/') && p.includes('/testdata/')));
+    const goGraph = needsGraph ? loadGoGraph({ run, cwd: process.cwd(), workers }) : null;
+    selection = selectFinishPlan({
+      base,
+      full,
+      broadFlag: broad,
+      env: process.env,
+      workers,
+      changed,
+      staged,
+      files,
+      testEdits,
+      ...finishInfo,
+      goGraph,
+      siteModulesInstalled: existsSync('site/node_modules'),
+      buildTargets: opts => buildTargets(opts).targets,
+    });
+  }
   if (planJson) {
     const { cleanHook: _c, checkAllScripts: _a, ...publicPlan } = selection;
     console.log(JSON.stringify(publicPlan, null, 2));
@@ -444,15 +474,25 @@ function verify({ hook, full, planJson }) {
     }
     return;
   }
-  run('go', ['vet', './...'], process.cwd(), 'utf8', undefined, workers, full);
-  run('go', ['test', `-p=${workers}`, '-run=^$', './...'], process.cwd(), 'utf8', undefined, workers, full);
-  const tests = full ? ['-p=1', '-count=1'] : [`-p=${workers}`, '-count=1', '-skip', 'E2E|WarmCommands|LoopbackOverhead'];
-  process.stdout.write(run('go', ['test', ...tests, './...'], process.cwd(), 'utf8', undefined, full ? 1 : workers, full));
-  const verifierTests = readdirSync('scripts').filter(name => name.endsWith('.test.mjs')).map(name => join('scripts', name));
-  process.stdout.write(run(process.execPath, ['--test', `--test-concurrency=${workers}`, ...verifierTests], process.cwd(), 'utf8', undefined, workers, full));
-  // Only the launcher probe needs POSIX sh and a POSIX working directory.
-  const platformArgs = process.platform === 'win32' ? ['--test-skip-pattern=^Impeccable CLI forwards literal targets'] : [];
-  process.stdout.write(run(process.execPath, ['--test', `--test-concurrency=${workers}`, ...platformArgs, '.agents/checks/impeccable.test.mjs'], process.cwd(), 'utf8', undefined, workers, full));
+  if (selection.go.packages.length) {
+    run('go', ['vet', ...selection.go.packages], process.cwd(), 'utf8', undefined, workers, full);
+    if (selection.fallback) {
+      run('go', ['test', `-p=${workers}`, '-run=^$', ...selection.go.packages], process.cwd(), 'utf8', undefined, workers, full);
+    }
+    const goArgs = full
+      ? ['-p=1', '-count=1', ...selection.go.packages]
+      : [`-p=${workers}`, '-count=1', ...(selection.go.skip ? ['-skip', selection.go.skip] : []), ...selection.go.packages];
+    process.stdout.write(run('go', ['test', ...goArgs], process.cwd(), 'utf8', undefined, full ? 1 : workers, full));
+  }
+  if (selection.suites.verifierTests) {
+    const verifierTests = readdirSync('scripts').filter(name => name.endsWith('.test.mjs')).map(name => join('scripts', name));
+    process.stdout.write(run(process.execPath, ['--test', `--test-concurrency=${workers}`, ...verifierTests], process.cwd(), 'utf8', undefined, workers, full));
+  }
+  if (selection.suites.impeccableTest) {
+    // Only the launcher probe needs POSIX sh and a POSIX working directory.
+    const platformArgs = process.platform === 'win32' ? ['--test-skip-pattern=^Impeccable CLI forwards literal targets'] : [];
+    process.stdout.write(run(process.execPath, ['--test', `--test-concurrency=${workers}`, ...platformArgs, '.agents/checks/impeccable.test.mjs'], process.cwd(), 'utf8', undefined, workers, full));
+  }
   if (selection.suites.siteTests) {
     if (!existsSync('site/node_modules')) throw new Error('Run npm ci --prefix site before --full');
     const tests = readdirSync('site', { withFileTypes: true }).filter(dir => dir.isDirectory() && dir.name !== 'node_modules')
@@ -469,15 +509,16 @@ function skip(event, tool) {
     && !command.includes('--output');
 }
 
-export function main(args) {
+export async function main(args) {
   const planJson = args.includes('--plan=json');
-  const rest = args.filter(arg => arg !== '--plan=json');
+  const broad = args.includes('--broad');
+  const rest = args.filter(arg => arg !== '--plan=json' && arg !== '--broad');
   const hook = rest[0] === '--hook' ? rest[1] : undefined;
   let event = {}, tool, response = {};
   try {
     if (rest.length && !(rest.length === 1 && rest[0] === '--full') &&
         !(rest.length === 2 && ['claude', 'codex', 'antigravity'].includes(hook))) {
-      throw new Error('Usage: node scripts/check.mjs [--full | --hook claude|codex|antigravity] [--plan=json]');
+      throw new Error('Usage: node scripts/check.mjs [--full | --broad | --hook claude|codex|antigravity] [--plan=json]');
     }
     if (hook && !planJson) {
       event = JSON.parse(read(0));
@@ -488,7 +529,7 @@ export function main(args) {
       : planJson ? run('git', ['rev-parse', '--show-toplevel'], process.cwd()).trimEnd()
       : root;
     process.chdir(targetDir);
-    verify({ hook, full: rest[0] === '--full', planJson });
+    await verify({ hook, full: rest[0] === '--full', broad, planJson });
   } catch (error) {
     const reason = `Verification failed: ${error.message}`;
     const bounded = reason.length > maxFailureChars + 64 ? boundOutput(reason) : reason;

@@ -1,0 +1,13 @@
+{
+  "id": "affected-checks",
+  "category": "Testing",
+  "title": "Select local finish checks from the whole proposed change",
+  "impact": "Local finish verification derives a stable, explainable plan from the union of merge-base, staged, working, and untracked paths using the native Go package graph and explicit non-import dependency rules, while keeping CI, --full, proposal checks, and uncertain inputs on the broad path.",
+  "example": "Run node scripts/check.mjs --plan=json to inspect the finish check plan, or node scripts/check.mjs --broad to force broad local verification.",
+  "guide": "agents/",
+  "review": {
+    "limits": "Warm CPU savings and replay coverage are verified on Linux with Go 1.27.5 and Node 24.22.0; CI, live databases, installers, and other platforms keep their existing broad jobs.",
+    "guideExemption": "Only contributor finish verification changes, not the installed commands."
+  },
+  "paths": ["scripts/check.mjs", "scripts/select-checks.mjs", "scripts/select-checks.test.mjs"]
+}
