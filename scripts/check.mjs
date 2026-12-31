@@ -58,10 +58,15 @@ function extractFailureLines(text) {
   return (primary.length ? primary : secondary).slice(0, 12);
 }
 
-function safeRerun(command, args) {
-  if (command === 'go') return `go ${args.slice(0, 2).join(' ')}`;
+function safeRerun(command, args, full = false) {
+  if (command === 'go') {
+    const cmd = ['go', ...args].join(' ');
+    if (cmd.length <= 120) return cmd;
+    const pkg = args.at(-1);
+    return `go ${args[0]} ${pkg}`;
+  }
   if (command === process.execPath && args.some(arg => arg.includes('oxlint'))) return 'npm run lint';
-  return 'node scripts/check.mjs';
+  return full ? 'node scripts/check.mjs --full' : 'node scripts/check.mjs';
 }
 
 function boundOutput(text, nextCommand = '') {
@@ -81,7 +86,7 @@ function boundCommand(command, args) {
   return full.length <= 400 ? full : `${full.slice(0, 320)} ... (${args.length} args)`;
 }
 
-function run(command, args, cwd = process.cwd(), encoding = 'utf8', input, workers = effectiveWorkers()) {
+function run(command, args, cwd = process.cwd(), encoding = 'utf8', input, workers = effectiveWorkers(), full = false) {
   try {
     return execFileSync(command, args, {
       cwd, encoding, input, maxBuffer: 32 * 1024 * 1024,
@@ -89,7 +94,7 @@ function run(command, args, cwd = process.cwd(), encoding = 'utf8', input, worke
     });
   } catch (error) {
     const body = [error.stdout, error.stderr || error.message].filter(Boolean).join('\n');
-    const details = boundOutput([boundCommand(command, args), body].filter(Boolean).join('\n'), safeRerun(command, args));
+    const details = boundOutput([boundCommand(command, args), body].filter(Boolean).join('\n'), safeRerun(command, args, full));
     throw new Error(details, { cause: error });
   }
 }
@@ -333,11 +338,11 @@ function checkGofmt(goFiles, gofmtBin, workers) {
   }
 }
 
-function runStaticGuards(cwd, workers, label) {
+function runStaticGuards(cwd, workers, label, target = '.') {
   let stdout = '';
   let exitError;
   try {
-    stdout = execFileSync('go', ['test', '-json', `-p=${workers}`, '-count=1', '-run', '^TestStaticGuards$', '.'], {
+    stdout = execFileSync('go', ['test', '-json', `-p=${workers}`, '-count=1', '-run', '^TestStaticGuards$', target], {
       cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
       env: workerEnv(workers), stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -383,22 +388,25 @@ function checkStaticGuards(staged, workers) {
       writeFileSync(target, bytes);
     };
     const readIndex = path => run('git', ['show', `:${path}`], process.cwd(), 'buffer');
-    // Keep staged Go sources as data under internal/ so go test . never compiles
-    // or executes staged root init() or TestMain code.
+    // Pass static_guards_test.go as the sole compiled file so staged Go sources
+    // stay at their real paths as data without executing staged init() or TestMain.
     const indexGo = new Set([
       ...paths('ls-files', '--cached', '-z', '--', 'internal/supervisor/*.go'),
       ...stagedGoPaths.filter(path => staged.get(path)),
     ]);
     for (const path of indexGo) {
-      if (excluded.test(path) || path === 'static_guards_test.go') continue;
-      const dest = path.includes('/') ? path : `internal/__root_staged__/${path}`;
-      write(dest, readIndex(path));
+      if (excluded.test(path)) continue;
+      if (path === 'static_guards_test.go') {
+        let alias = 'static_guards_staged_test.go';
+        while (indexGo.has(alias)) alias = `_${alias}`;
+        write(alias, readIndex(path));
+      } else {
+        write(path, readIndex(path));
+      }
     }
     write('go.mod', staged.has('go.mod') && staged.get('go.mod') ? readIndex('go.mod') : readFileSync('go.mod'));
-    write('static_guards_test.go', staged.has('static_guards_test.go') && staged.get('static_guards_test.go')
-      ? readIndex('static_guards_test.go')
-      : readFileSync('static_guards_test.go'));
-    runStaticGuards(mirror.path, workers, 'Staged snapshot');
+    write('static_guards_test.go', readFileSync('static_guards_test.go'));
+    runStaticGuards(mirror.path, workers, 'Staged snapshot', 'static_guards_test.go');
   } finally {
     mirror.remove();
   }
@@ -434,20 +442,20 @@ function verify({ hook, full, planJson }) {
     }
     return;
   }
-  run('go', ['vet', './...'], process.cwd(), 'utf8', undefined, workers);
-  run('go', ['test', `-p=${workers}`, '-run=^$', './...'], process.cwd(), 'utf8', undefined, workers);
+  run('go', ['vet', './...'], process.cwd(), 'utf8', undefined, workers, full);
+  run('go', ['test', `-p=${workers}`, '-run=^$', './...'], process.cwd(), 'utf8', undefined, workers, full);
   const tests = full ? ['-p=1', '-count=1'] : [`-p=${workers}`, '-count=1', '-skip', 'E2E|WarmCommands|LoopbackOverhead'];
-  process.stdout.write(run('go', ['test', ...tests, './...'], process.cwd(), 'utf8', undefined, full ? 1 : workers));
+  process.stdout.write(run('go', ['test', ...tests, './...'], process.cwd(), 'utf8', undefined, full ? 1 : workers, full));
   const verifierTests = readdirSync('scripts').filter(name => name.endsWith('.test.mjs')).map(name => join('scripts', name));
-  process.stdout.write(run(process.execPath, ['--test', `--test-concurrency=${workers}`, ...verifierTests], process.cwd(), 'utf8', undefined, workers));
+  process.stdout.write(run(process.execPath, ['--test', `--test-concurrency=${workers}`, ...verifierTests], process.cwd(), 'utf8', undefined, workers, full));
   // Only the launcher probe needs POSIX sh and a POSIX working directory.
   const platformArgs = process.platform === 'win32' ? ['--test-skip-pattern=^Impeccable CLI forwards literal targets'] : [];
-  process.stdout.write(run(process.execPath, ['--test', `--test-concurrency=${workers}`, ...platformArgs, '.agents/checks/impeccable.test.mjs'], process.cwd(), 'utf8', undefined, workers));
+  process.stdout.write(run(process.execPath, ['--test', `--test-concurrency=${workers}`, ...platformArgs, '.agents/checks/impeccable.test.mjs'], process.cwd(), 'utf8', undefined, workers, full));
   if (selection.suites.siteTests) {
     if (!existsSync('site/node_modules')) throw new Error('Run npm ci --prefix site before --full');
     const tests = readdirSync('site', { withFileTypes: true }).filter(dir => dir.isDirectory() && dir.name !== 'node_modules')
       .flatMap(dir => readdirSync(join('site', dir.name)).filter(file => file.endsWith('.test.mjs')).map(file => join(dir.name, file)));
-    process.stdout.write(run(process.execPath, ['--test', '--test-concurrency=1', ...tests], 'site', 'utf8', undefined, 1));
+    process.stdout.write(run(process.execPath, ['--test', '--test-concurrency=1', ...tests], 'site', 'utf8', undefined, 1, full));
   }
 }
 

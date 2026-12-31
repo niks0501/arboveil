@@ -1,33 +1,75 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 
 const root = resolve(import.meta.dirname, '..');
 const script = join(root, 'scripts/check.mjs');
+const hasGo = spawnSync('go', ['version'], { stdio: 'ignore' }).status === 0;
 
-function findBinary(name) {
-  const exe = process.platform === 'win32' ? `${name}.exe` : name;
-  for (const dir of (process.env.PATH || '').split(delimiter)) {
-    const candidate = join(dir, exe);
-    if (dir && existsSync(candidate)) return candidate;
+function createObserver(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'arboveil-obs-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const logFile = join(dir, 'calls.log');
+  const preload = join(dir, 'preload.mjs');
+  writeFileSync(preload, `
+import cp from 'node:child_process';
+import { appendFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+
+const mode = process.env.TEST_OBS_MODE || '';
+const logFile = process.env.TEST_OBS_LOG;
+const realExec = cp.execFileSync;
+
+cp.execFileSync = function patchedExecFileSync(command, args = [], options = {}) {
+  if (logFile && (command === 'go' || command.endsWith('gofmt') || command.endsWith('gofmt.exe') || args.some(a => String(a).includes('oxlint') || String(a).startsWith('--test-concurrency=')))) {
+    const env = options.env || process.env;
+    appendFileSync(logFile, JSON.stringify({ command, args, gomaxprocs: env.GOMAXPROCS, goflags: env.GOFLAGS || '' }) + '\\n');
   }
-  return null;
-}
-
-const realGo = findBinary('go');
-
-function writeShim(dir, name, jsFile) {
-  if (process.platform === 'win32') {
-    writeFileSync(join(dir, `${name}.cmd`), `@echo off\r\n"${process.execPath}" "${jsFile}" %*\r\n`);
-  } else {
-    const file = join(dir, name);
-    writeFileSync(file, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(jsFile)} "$@"\n`);
-    chmodSync(file, 0o755);
+  if (mode === 'empty-goroot' && command === 'go' && args[0] === 'env' && args[1] === 'GOROOT') {
+    return process.env.TEST_EMPTY_GOROOT + '\\n';
   }
+  if (mode === 'verbose-pkg-fail' && command === 'go') {
+    if (args[0] === 'vet' || args.includes('-run=^$')) return '';
+    if (args[0] === 'test') {
+      const lines = [];
+      for (let i = 0; i < 60; i++) lines.push('helper.go:' + (i + 1) + ': verbose trace ok');
+      for (let i = 0; i < 120; i++) lines.push('--- PASS: TestOk' + i + ' (0.01s)');
+      lines.push('--- FAIL: TestNeedleFailure (0.02s)');
+      lines.push('    needle_test.go:42: expected ok, got boom');
+      for (let i = 0; i < 120; i++) lines.push('--- PASS: TestAfter' + i + ' (0.01s)');
+      const err = new Error('exit 1');
+      err.stdout = lines.join('\\n') + '\\n';
+      err.stderr = '';
+      throw err;
+    }
+  }
+  if (mode === 'broad-mock' && command === 'go') {
+    return '';
+  }
+  if (mode === 'fake-path-gofmt' && (command === 'gofmt' || command === 'gofmt.exe')) {
+    const err = new Error('wrong path gofmt used');
+    err.stderr = 'wrong path gofmt used';
+    throw err;
+  }
+  return realExec.call(this, command, args, options);
+};
+syncBuiltinESMExports();
+`);
+  const readLog = () => existsSync(logFile)
+    ? readFileSync(logFile, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
+    : [];
+  const clearLog = () => writeFileSync(logFile, '');
+  const obsEnv = (mode = '', extra = {}) => ({
+    NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`,
+    TEST_OBS_LOG: logFile,
+    TEST_OBS_MODE: mode,
+    ...extra,
+  });
+  return { dir, readLog, clearLog, obsEnv };
 }
 
 function checkout(t, files = {}) {
@@ -82,12 +124,7 @@ test('hook mode skips unrelated broken scripts, observes oxlint worker cap and w
     'site/src/ok.js': 'export const ok = 1;\n',
     'notes.md': 'hello\n',
   });
-  const obsDir = mkdtempSync(join(tmpdir(), 'arboveil-node-obs-'));
-  t.after(() => rmSync(obsDir, { recursive: true, force: true }));
-  const nodeLog = join(obsDir, 'node.log');
-  const preload = join(obsDir, 'preload.mjs');
-  writeFileSync(preload, `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(nodeLog)}, JSON.stringify(process.argv.slice(1)) + '\\n');\n`);
-  const obsEnv = { NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`, GOMAXPROCS: '1' };
+  const obs = createObserver(t);
 
   appendFileSync(path('notes.md'), 'world\n');
   const narrow = plan(['--hook', 'codex']);
@@ -101,11 +138,14 @@ test('hook mode skips unrelated broken scripts, observes oxlint worker cap and w
   assert.equal(hook('codex').status, 0);
 
   appendFileSync(path('site/src/ok.js'), '\n');
-  writeFileSync(nodeLog, '');
-  assert.equal(hook('codex', undefined, obsEnv).status, 0);
-  const recorded = readFileSync(nodeLog, 'utf8');
-  assert.match(recorded, /oxlint.*--deny-warnings.*--threads=1.*site\/src\/ok\.js/);
-  assert.doesNotMatch(recorded, /unchanged-bad\.js/);
+  obs.clearLog();
+  assert.equal(hook('codex', undefined, obs.obsEnv('', { GOMAXPROCS: '1' })).status, 0);
+  const oxlintCalls = obs.readLog().filter(call => call.args.some(arg => String(arg).includes('oxlint')));
+  assert.equal(oxlintCalls.length, 1);
+  assert.ok(oxlintCalls[0].args.includes('--deny-warnings'));
+  assert.ok(oxlintCalls[0].args.includes('--threads=1'));
+  assert.ok(oxlintCalls[0].args.includes('site/src/ok.js'));
+  assert.equal(oxlintCalls[0].args.includes('unchanged-bad.js'), false);
 
   appendFileSync(path('.oxlintrc.json'), '\n');
   const wideRoot = plan(['--hook', 'codex']);
@@ -179,101 +219,69 @@ test('standalone plan=json handles clean hooks, deleted files, site testdata and
   assert.equal(full.suites.siteTests, true);
 });
 
-test('long failures prioritize explicit test failure records over generic file:line noise', t => {
+test('long package test failures keep explicit failure records and package rerun scope', t => {
   const { path, runCheck } = checkout(t);
-  const shimDir = mkdtempSync(join(tmpdir(), 'arboveil-verbose-shim-'));
-  t.after(() => rmSync(shimDir, { recursive: true, force: true }));
-  const goShim = join(shimDir, 'go-shim.mjs');
-  writeFileSync(goShim, `
-for (let i = 0; i < 60; i++) console.log('helper.go:' + (i + 1) + ': verbose trace ok');
-for (let i = 0; i < 120; i++) console.log('--- PASS: TestOk' + i + ' (0.01s)');
-console.log('--- FAIL: TestNeedleFailure (0.02s)');
-console.log('    needle_test.go:42: expected ok, got boom');
-for (let i = 0; i < 120; i++) console.log('--- PASS: TestAfter' + i + ' (0.01s)');
-process.exit(1);
-`);
-  writeShim(shimDir, 'go', goShim);
+  const obs = createObserver(t);
   writeFileSync(path('notes.md'), 'changed\n');
-  const result = runCheck([], { extraEnv: { GITHUB_ACTIONS: 'true', PATH: `${shimDir}${delimiter}${process.env.PATH}` } });
-  assert.equal(result.status, 2);
-  assert.match(result.stderr, /--- FAIL: TestNeedleFailure/);
-  assert.match(result.stderr, /needle_test\.go:42: expected ok, got boom/);
-  assert.match(result.stderr, /Next: run go vet/);
-  assert.ok(result.stderr.length <= 4100, `expected bounded stderr, got ${result.stderr.length} chars`);
-  assert.match(result.stderr, /chars truncated/);
+
+  const finishFail = runCheck([], { extraEnv: obs.obsEnv('verbose-pkg-fail', { GITHUB_ACTIONS: 'true' }) });
+  assert.equal(finishFail.status, 2);
+  assert.match(finishFail.stderr, /--- FAIL: TestNeedleFailure/);
+  assert.match(finishFail.stderr, /needle_test\.go:42: expected ok, got boom/);
+  assert.match(finishFail.stderr, /Next: run go test .*\.\/\.\.\./);
+  assert.ok(finishFail.stderr.length <= 4100, `expected bounded stderr, got ${finishFail.stderr.length} chars`);
+  assert.match(finishFail.stderr, /chars truncated/);
+
+  const fullFail = runCheck(['--full'], { extraEnv: obs.obsEnv('verbose-pkg-fail', { GITHUB_ACTIONS: 'true' }) });
+  assert.equal(fullFail.status, 2);
+  assert.match(fullFail.stderr, /Next: run go test -p=1 -count=1 \.\/\.\.\./);
 });
 
-test('finish and full modes execute real broad Go stages and honor serial full budget', t => {
+test('finish and full modes execute real broad Go and Node stages with enforced worker limits', t => {
   const { path, runCheck } = checkout(t);
-  const shimDir = mkdtempSync(join(tmpdir(), 'arboveil-broad-shim-'));
-  t.after(() => rmSync(shimDir, { recursive: true, force: true }));
-  const logFile = join(shimDir, 'go.log');
-  const goShim = join(shimDir, 'go-shim.mjs');
-  writeFileSync(goShim, `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(logFile)}, 'GOMAXPROCS=' + process.env.GOMAXPROCS + ' args=' + process.argv.slice(2).join(' ') + '\\n');\n`);
-  writeShim(shimDir, 'go', goShim);
+  const obs = createObserver(t);
   mkdirSync(path('.agents/checks'), { recursive: true });
-  writeFileSync(path('.agents/checks/impeccable.test.mjs'), "import test from 'node:test'; test('ok', () => {});\n");
-  const env = { GITHUB_ACTIONS: 'true', PATH: `${shimDir}${delimiter}${process.env.PATH}` };
+  writeFileSync(path('.agents/checks/impeccable.test.mjs'), "import assert from 'node:assert/strict';\nimport test from 'node:test';\ntest('value check', () => assert.equal(2 + 2, 4));\n");
+  writeFileSync(path('scripts/extra.test.mjs'), "import assert from 'node:assert/strict';\nimport test from 'node:test';\ntest('extra verifier check', () => assert.equal(3 * 3, 9));\n");
 
-  const finish = runCheck([], { extraEnv: env });
+  const finish = runCheck([], { extraEnv: obs.obsEnv('broad-mock', { GITHUB_ACTIONS: 'true', GOMAXPROCS: '1' }) });
   assert.equal(finish.status, 0, finish.stderr);
-  const finishCalls = readFileSync(logFile, 'utf8');
-  assert.match(finishCalls, /args=vet \.\/\.\.\./);
-  assert.match(finishCalls, /args=test -p=\d+ -run=\^\$ \.\/\.\.\./);
-  assert.match(finishCalls, /args=test -p=\d+ -count=1 -skip E2E\|WarmCommands\|LoopbackOverhead \.\/\.\.\./);
+  const finishCalls = obs.readLog();
+  assert.ok(finishCalls.some(c => c.command === 'go' && c.args.join(' ') === 'vet ./...'));
+  assert.ok(finishCalls.some(c => c.command === 'go' && c.args.join(' ') === 'test -p=1 -run=^$ ./...'));
+  assert.ok(finishCalls.some(c => c.command === 'go' && c.args.join(' ') === 'test -p=1 -count=1 -skip E2E|WarmCommands|LoopbackOverhead ./...'));
+  assert.ok(finishCalls.some(c => c.args.includes('--test-concurrency=1') && c.args.some(a => a.includes('extra.test.mjs'))));
+  assert.ok(finishCalls.some(c => c.args.includes('--test-concurrency=1') && c.args.includes('.agents/checks/impeccable.test.mjs')));
 
-  writeFileSync(logFile, '');
-  const full = runCheck(['--full'], { extraEnv: { ...env, GOMAXPROCS: '2' } });
+  obs.clearLog();
+  const full = runCheck(['--full'], { extraEnv: obs.obsEnv('broad-mock', { GITHUB_ACTIONS: 'true', GOMAXPROCS: '2' }) });
   assert.match(full.stderr, /npm ci --prefix site/);
-  const fullCalls = readFileSync(logFile, 'utf8');
-  assert.match(fullCalls, /GOMAXPROCS=1 args=test -p=1 -count=1 \.\/\.\.\./);
+  const fullCalls = obs.readLog();
+  assert.ok(fullCalls.some(c => c.command === 'go' && c.gomaxprocs === '1' && c.args.join(' ') === 'test -p=1 -count=1 ./...'));
 });
 
-test('Go hook checks both snapshots as data with strict GOROOT gofmt, worker cap and required guard pass', { skip: !realGo }, t => {
+test('Go hook checks both snapshots as data with strict GOROOT gofmt, worker cap and required guard pass', { skip: !hasGo }, t => {
   const supervisorFiles = Object.fromEntries([
     'internal/supervisor/job_windows.go',
     'internal/supervisor/memory_windows.go',
     'internal/supervisor/tree_windows.go',
   ].map(name => [name, readFileSync(join(root, name), 'utf8')]));
   const { path, git, hook } = checkout(t, supervisorFiles);
-
-  const shimDir = mkdtempSync(join(tmpdir(), 'arboveil-go-shim-'));
+  const obs = createObserver(t);
   const emptyGoroot = mkdtempSync(join(tmpdir(), 'arboveil-empty-goroot-'));
-  t.after(() => {
-    rmSync(shimDir, { recursive: true, force: true });
-    rmSync(emptyGoroot, { recursive: true, force: true });
-  });
-  const logFile = join(shimDir, 'calls.log');
-  const goShim = join(shimDir, 'go-shim.mjs');
-  const badFmtShim = join(shimDir, 'bad-fmt.mjs');
-  writeFileSync(goShim, `
-import { appendFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
-const args = process.argv.slice(2);
-appendFileSync(${JSON.stringify(logFile)}, 'go GOMAXPROCS=' + process.env.GOMAXPROCS + ' GOFLAGS=' + (process.env.GOFLAGS || '') + ' args=' + args.join(' ') + '\\n');
-if (process.env.FAKE_EMPTY_GOROOT && args[0] === 'env' && args[1] === 'GOROOT') {
-  console.log(${JSON.stringify(emptyGoroot)});
-  process.exit(0);
-}
-const res = spawnSync(${JSON.stringify(realGo)}, args, { stdio: 'inherit', env: process.env });
-process.exit(res.status ?? 1);
-`);
-  writeFileSync(badFmtShim, `console.error('wrong path gofmt used'); process.exit(99);\n`);
-  writeShim(shimDir, 'go', goShim);
-  writeShim(shimDir, 'gofmt', badFmtShim);
-  const shimmedEnv = { PATH: `${shimDir}${delimiter}${process.env.PATH}` };
+  t.after(() => rmSync(emptyGoroot, { recursive: true, force: true }));
 
   const sampleFile = 'internal/sample/sample.go';
   mkdirSync(dirname(path(sampleFile)), { recursive: true });
   const unformatted = 'package sample\nfunc   add(a,b int)int{return a+b}\n';
   writeFileSync(path(sampleFile), unformatted);
 
-  const missingGofmt = hook('codex', undefined, { ...shimmedEnv, FAKE_EMPTY_GOROOT: '1' });
+  const missingGofmt = hook('codex', undefined, obs.obsEnv('empty-goroot', { TEST_EMPTY_GOROOT: emptyGoroot }));
   assert.equal(missingGofmt.status, 2);
   assert.match(missingGofmt.stderr, /is missing .*gofmt/);
   assert.doesNotMatch(missingGofmt.stderr, /wrong path gofmt used/);
 
-  const workFail = hook('codex', undefined, shimmedEnv);
+  const workFail = hook('codex', undefined, obs.obsEnv('fake-path-gofmt'));
   assert.equal(workFail.status, 2);
   assert.match(workFail.stderr, /internal\/sample\/sample\.go: gofmt formatting mismatch/);
   assert.match(workFail.stderr, /gofmt.*-w -- 'internal\/sample\/sample\.go'/);
@@ -282,43 +290,59 @@ process.exit(res.status ?? 1);
   // Stage an unformatted version while leaving the working copy formatted.
   git('add', sampleFile);
   writeFileSync(path(sampleFile), 'package sample\n\nfunc add(a, b int) int { return a + b }\n');
-  const stagedFmtFail = hook('codex', undefined, shimmedEnv);
+  const stagedFmtFail = hook('codex', undefined, obs.obsEnv('fake-path-gofmt'));
   assert.equal(stagedFmtFail.status, 2);
   assert.match(stagedFmtFail.stderr, /Staged internal\/sample\/sample\.go: gofmt formatting mismatch/);
 
-  // Stage a formatted root file with an init side effect and a panic while keeping the working copy clean.
-  const initMarker = join(shimDir, 'init-ran');
+  // Stage a formatted root file and guard file with init side effects while keeping working tree safe.
+  const initMarker = join(obs.dir, 'init-ran');
   writeFileSync(path(sampleFile), 'package sample\n\nfunc add(a, b int) int { return a + b }\n');
   git('add', sampleFile);
   writeFileSync(path('staged_root.go'), `package arboveil\n\nimport "os"\n\nfunc init() { _ = os.WriteFile(${JSON.stringify(initMarker)}, []byte("ran"), 0o644) }\n\nfunc bad() { panic("boom") }\n`);
   git('add', 'staged_root.go');
   rmSync(path('staged_root.go'));
-  const stagedGuardFail = hook('codex', undefined, shimmedEnv);
+  const stagedGuardFail = hook('codex', undefined, obs.obsEnv());
   assert.equal(stagedGuardFail.status, 2);
   assert.match(stagedGuardFail.stderr, /Staged snapshot: TestStaticGuards failed/);
-  assert.match(stagedGuardFail.stderr, /production panic/);
+  assert.match(stagedGuardFail.stderr, /staged_root\.go:.*production panic/);
   assert.equal(existsSync(initMarker), false);
   git('rm', '-q', '--cached', 'staged_root.go');
 
+  const guardMarker = join(obs.dir, 'guard-init-ran');
+  const workingGuard = readFileSync(path('static_guards_test.go'), 'utf8');
+  writeFileSync(path('static_guards_test.go'), `package arboveil_test\n\nimport "os"\n\nfunc init() { _ = os.WriteFile(${JSON.stringify(guardMarker)}, []byte("ran"), 0o644) }\n`);
+  git('add', 'static_guards_test.go');
+  writeFileSync(path('static_guards_test.go'), workingGuard);
+  const stagedGuardExec = hook('codex', undefined, obs.obsEnv('', { ALLOW_TEST_EDITS: '1' }));
+  assert.equal(stagedGuardExec.status, 0, stagedGuardExec.stderr);
+  assert.equal(existsSync(guardMarker), false);
+  git('add', 'static_guards_test.go');
+
   // Stage deletion of an unsafe allowance file while keeping it on disk.
   git('rm', '-q', '--cached', 'internal/supervisor/job_windows.go');
-  const stagedDeleteFail = hook('codex', undefined, shimmedEnv);
+  const stagedDeleteFail = hook('codex', undefined, obs.obsEnv());
   assert.equal(stagedDeleteFail.status, 2);
   assert.match(stagedDeleteFail.stderr, /stale unsafe allowance: internal\/supervisor\/job_windows\.go/);
   git('add', 'internal/supervisor/job_windows.go');
 
-  writeFileSync(path(sampleFile), 'package sample\n\nfunc add(a, b int) int { return a + b }\n');
-  git('add', sampleFile);
-  const skippedGuard = hook('codex', undefined, { ...shimmedEnv, GOFLAGS: '-skip=TestStaticGuards' });
+  const skippedGuard = hook('codex', undefined, obs.obsEnv('', { GOFLAGS: '-skip=TestStaticGuards' }));
   assert.equal(skippedGuard.status, 2);
   assert.match(skippedGuard.stderr, /TestStaticGuards (?:was skipped|did not report a pass)/);
 
-  writeFileSync(logFile, '');
-  const ok = hook('codex', undefined, { ...shimmedEnv, GOMAXPROCS: '1', GOFLAGS: '-p=8' });
+  obs.clearLog();
+  const ok = hook('codex', undefined, obs.obsEnv('', { GOMAXPROCS: '1', GOFLAGS: '-p=8' }));
   assert.equal(ok.status, 0, ok.stderr);
-  const lines = readFileSync(logFile, 'utf8').trim().split('\n');
-  assert.equal(lines.length, 3, lines.join('\n'));
-  assert.match(lines[0], /args=env GOROOT/);
-  assert.match(lines[1], /GOMAXPROCS=1 GOFLAGS= args=test -json -p=1 -count=1 -run \^TestStaticGuards\$ \./);
-  assert.match(lines[2], /GOMAXPROCS=1 GOFLAGS= args=test -json -p=1 -count=1 -run \^TestStaticGuards\$ \./);
+  const calls = obs.readLog();
+  assert.equal(calls.length, 4, JSON.stringify(calls));
+  assert.equal(calls[0].command, 'go');
+  assert.deepEqual(calls[0].args, ['env', 'GOROOT']);
+  assert.match(calls[1].command, /gofmt(?:\.exe)?$/);
+  assert.equal(calls[2].command, 'go');
+  assert.equal(calls[2].gomaxprocs, '1');
+  assert.equal(calls[2].goflags, '');
+  assert.deepEqual(calls[2].args, ['test', '-json', '-p=1', '-count=1', '-run', '^TestStaticGuards$', '.']);
+  assert.equal(calls[3].command, 'go');
+  assert.equal(calls[3].gomaxprocs, '1');
+  assert.equal(calls[3].goflags, '');
+  assert.deepEqual(calls[3].args, ['test', '-json', '-p=1', '-count=1', '-run', '^TestStaticGuards$', 'static_guards_test.go']);
 });
